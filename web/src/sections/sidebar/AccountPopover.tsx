@@ -177,7 +177,7 @@ function SettingsPopover({
             orientation="reverse"
             icon={SvgOnyxLogo}
             title={markdown(
-              `[Onyx ${
+              `[${settings.appName} ${
                 settings.version ?? "dev"
               }](https://docs.onyx.app/changelog)`
             )}

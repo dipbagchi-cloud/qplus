@@ -575,9 +575,9 @@
    Sidebar-Heavy — Selected
    --------------------------------------------------------------------------- */
 .interactive[data-interactive-variant="sidebar-heavy"][data-interactive-state="selected"] {
-  @apply bg-background-tint-00;
-  --interactive-foreground: var(--text-04);
-  --interactive-foreground-icon: var(--text-03);
+  @apply bg-action-link-01;
+  --interactive-foreground: var(--theme-primary-05);
+  --interactive-foreground-icon: var(--theme-primary-05);
 }
 .interactive[data-interactive-variant="sidebar-heavy"][data-interactive-state="selected"]:hover:not(
     [data-disabled]

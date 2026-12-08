@@ -1,12 +1,16 @@
 "use client";
 
 import {
+  createContext,
   useCallback,
+  useContext,
   useMemo,
   useRef,
   useState,
   useEffect,
+  type Dispatch,
   type ReactNode,
+  type SetStateAction,
 } from "react";
 import { RootLayout, RootLayoutRightPanelSlotContext } from "@opal/layouts";
 import { cn, markdown } from "@opal/utils";
@@ -24,15 +28,20 @@ import {
 import { handleMoveOperation } from "@/lib/sidebar/svc";
 import { LOCAL_STORAGE_KEYS } from "@/lib/sidebar/constants";
 import { deleteChatSession } from "@/app/app/services/lib";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { motion } from "motion/react";
+import WorkspaceAppLauncher from "@/components/WorkspaceAppLauncher";
+import WorkspaceThemeSwitcher from "@/components/WorkspaceThemeSwitcher";
+import FloatingWorkspaceDock from "@/components/FloatingWorkspaceDock";
+import { useUser } from "@/providers/UserProvider";
+import { Plus, Settings as SettingsIcon } from "lucide-react";
 import MoveCustomAgentChatModal from "@/sections/modals/MoveCustomAgentChatModal";
 import ConfirmationModalLayout from "@/refresh-components/layouts/ConfirmationModalLayout";
 import FrostedDiv from "@/refresh-components/FrostedDiv";
 import {
   Button,
   LineItemButton,
-  OpenButton,
-  Popover,
   PopoverMenu,
   Text,
 } from "@opal/components";
@@ -80,7 +89,6 @@ function Header() {
   const [searchTerm, setSearchTerm] = useState("");
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [popoverItems, setPopoverItems] = useState<React.ReactNode[]>([]);
-  const [modePopoverOpen, setModePopoverOpen] = useState(false);
   const {
     projects,
     fetchProjects,
@@ -89,7 +97,29 @@ function Header() {
   } = useProjectsContext();
   const { currentChatSession, refreshChatSessions, removeSession } =
     useChatSessions();
+  const { user } = useUser();
+  const pathname = usePathname();
   const router = useRouter();
+
+  const userInitial = (
+    user?.personalization?.name?.trim()?.[0] ||
+    user?.email?.trim()?.[0] ||
+    "Q"
+  ).toUpperCase();
+
+  const notebookTitle = (() => {
+    if (appFocus.isChat() && currentChatSession?.name) {
+      return currentChatSession.name;
+    }
+    if (pathname.startsWith("/app/agents/create")) return "New Agent Studio";
+    if (pathname.startsWith("/app/agents/edit")) return "Edit Agent Studio";
+    if (pathname.startsWith("/app/agents")) return "Explore Agents";
+    if (pathname.startsWith("/app/persona")) return "My Persona";
+    if (pathname.startsWith("/app/workspaces")) return "Workspace";
+    if (pathname.startsWith("/app/settings")) return "Workspace Settings";
+    if (appFocus.isProject()) return "Project Notebook";
+    return "Untitled notebook";
+  })();
 
   const customHeaderContent = settings.enterprise?.custom_header_content;
   const pageWithHeaderContent =
@@ -279,147 +309,150 @@ function Header() {
         </ConfirmationModalLayout>
       )}
 
-      {(appFocus.isChat() ||
-        appFocus.isNewSession() ||
-        appFocus.isAgent() ||
-        appFocus.isProject() ||
-        isMobile) &&
-        !appFocus.isSharedChat() && (
-          <RootLayout.Header>
-            <div className="w-full h-full flex flex-row flex-wrap justify-center items-center p-2 sm:px-4">
-              {/*
-          Left:
-          - (mobile) sidebar toggle
-          - app-mode (for Unified S+C [EE gated])
-        */}
-              <div className="flex-1 flex flex-row items-center gap-2">
-                {isMobile && (
-                  <Button
-                    prominence="internal"
-                    icon={SvgSidebar}
-                    onClick={() => setFolded(false)}
-                  />
-                )}
-                {businessTier &&
-                  isSearchModeAvailable &&
-                  appFocus.isNewSession() &&
-                  state.phase === "idle" && (
-                    <Popover
-                      open={modePopoverOpen}
-                      onOpenChange={setModePopoverOpen}
-                    >
-                      <Popover.Trigger asChild>
-                        <OpenButton
-                          aria-label="Change app mode"
-                          icon={
-                            effectiveMode === "search"
-                              ? SvgSearchMenu
-                              : SvgBubbleText
-                          }
-                        >
-                          {effectiveMode === "search" ? "Search" : "Chat"}
-                        </OpenButton>
-                      </Popover.Trigger>
-                      <Popover.Content align="start" width="lg">
-                        <Popover.Menu>
-                          <LineItemButton
-                            sizePreset="main-ui"
-                            rounding="sm"
-                            icon={SvgSearchMenu}
-                            state={
-                              effectiveMode === "search" ? "selected" : "empty"
-                            }
-                            title="Search"
-                            description="Quick search for documents"
-                            onClick={noProp(() => {
-                              setAppMode("search");
-                              setModePopoverOpen(false);
-                            })}
-                          />
-                          <LineItemButton
-                            sizePreset="main-ui"
-                            rounding="sm"
-                            icon={SvgBubbleText}
-                            state={
-                              effectiveMode === "chat" ? "selected" : "empty"
-                            }
-                            title="Chat"
-                            description="Conversation and research"
-                            onClick={noProp(() => {
-                              setAppMode("chat");
-                              setModePopoverOpen(false);
-                            })}
-                          />
-                        </Popover.Menu>
-                      </Popover.Content>
-                    </Popover>
-                  )}
+      {!appFocus.isSharedChat() && (
+        <RootLayout.Header>
+          <div className="w-full h-full px-2.5 sm:px-4 pt-2 pb-0.5">
+            <div className="w-full h-full flex flex-row justify-between items-center px-3 sm:px-4 rounded-16 bg-background-neutral-00/78 backdrop-blur-xl border border-border-01/85 shadow-[0_10px_28px_-14px_rgba(10,10,10,0.14)] gap-3">
+            {/* Left: Mobile drawer toggle + Dynamic Notebook Title + Chat/Search switcher */}
+            <div className="flex items-center gap-2.5 min-w-0">
+              {isMobile && (
+                <Button
+                  prominence="internal"
+                  icon={SvgSidebar}
+                  onClick={() => setFolded(false)}
+                />
+              )}
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="hidden sm:inline-flex items-center rounded-full bg-[#ECEEFF] text-[#343CED] dark:bg-[#23295E] dark:text-[#8E96FF] px-2.5 py-0.5 text-[11px] font-bold shrink-0">
+                  {settings.appName}
+                </span>
+                <span className="text-sm sm:text-base font-semibold text-text-05 truncate max-w-[180px] sm:max-w-[300px]">
+                  {notebookTitle}
+                </span>
               </div>
-
-              {/*
-          Center:
-          - custom-header-content
-          - Wraps to its own row below left/right on mobile when content is present
-        */}
-              <div
-                className={cn(
-                  "flex flex-col items-center overflow-hidden",
-                  pageWithHeaderContent && customHeaderContent
-                    ? "order-last basis-full py-2 sm:py-0 sm:order-0 sm:basis-auto sm:flex-1"
-                    : "flex-1"
-                )}
-              >
-                {pageWithHeaderContent && customHeaderContent && (
-                  <span className="text-center w-full">
-                    <Text color="text-03">{customHeaderContent}</Text>
-                  </span>
-                )}
-              </div>
-
-              {/*
-          Right:
-          - share button
-          - more-options buttons
-        */}
-              <div className="flex flex-1 justify-end items-center">
-                {appFocus.isChat() && currentChatSession && (
-                  <FrostedDiv className="flex shrink flex-row items-center">
-                    <Button
-                      icon={SvgShare}
-                      prominence="tertiary"
-                      interaction={showShareModal ? "hover" : "rest"}
-                      responsiveHideText
-                      onClick={() => setShowShareModal(true)}
-                      aria-label="share-chat-button"
+              {businessTier &&
+                isSearchModeAvailable &&
+                appFocus.isNewSession() &&
+                state.phase === "idle" && (
+                  <div
+                    role="tablist"
+                    aria-label="App mode"
+                    className="hidden md:inline-flex items-center rounded-full bg-background-tint-02 border border-border-01 p-0.5 gap-0.5 ml-1"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={effectiveMode === "chat"}
+                      onClick={() => setAppMode("chat")}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-all duration-150 cursor-pointer",
+                        effectiveMode === "chat"
+                          ? "bg-theme-primary-05 text-text-light-05 shadow-xs"
+                          : "text-text-03 hover:text-text-05"
+                      )}
                     >
-                      Share
-                    </Button>
-                    <SimplePopover
-                      trigger={
-                        <Button
-                          icon={SvgMoreHorizontal}
-                          prominence="tertiary"
-                          interaction={popoverOpen ? "hover" : "rest"}
-                        />
-                      }
-                      onOpenChange={(state) => {
-                        setPopoverOpen(state);
-                        if (!state) {
-                          setShowMoveOptions(false);
-                          setSearchTerm("");
-                        }
-                      }}
-                      side="bottom"
-                      align="end"
+                      <SvgBubbleText size={13} className="stroke-current" />
+                      <span>Chat</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={effectiveMode === "search"}
+                      onClick={() => setAppMode("search")}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-all duration-150 cursor-pointer",
+                        effectiveMode === "search"
+                          ? "bg-theme-primary-05 text-text-light-05 shadow-xs"
+                          : "text-text-03 hover:text-text-05"
+                      )}
                     >
-                      <PopoverMenu>{popoverItems}</PopoverMenu>
-                    </SimplePopover>
-                  </FrostedDiv>
+                      <SvgSearchMenu size={13} className="stroke-current" />
+                      <span>Search</span>
+                    </button>
+                  </div>
                 )}
-              </div>
             </div>
-          </RootLayout.Header>
-        )}
+
+            {/* Center: Optional Enterprise custom header content */}
+            {pageWithHeaderContent && customHeaderContent && (
+              <div className="hidden lg:flex flex-col items-center overflow-hidden flex-1">
+                <span className="text-center w-full truncate">
+                  <Text color="text-03">{customHeaderContent}</Text>
+                </span>
+              </div>
+            )}
+
+            {/* Right: Gemini Notebook Utility Cluster (+ New, Share/More, Settings, 9-dot Launcher, Avatar) */}
+            <div className="flex items-center justify-end gap-1.5 sm:gap-2 shrink-0">
+              {appFocus.isChat() && currentChatSession && (
+                <FrostedDiv className="flex shrink flex-row items-center">
+                  <Button
+                    icon={SvgShare}
+                    prominence="tertiary"
+                    interaction={showShareModal ? "hover" : "rest"}
+                    responsiveHideText
+                    onClick={() => setShowShareModal(true)}
+                    aria-label="share-chat-button"
+                  >
+                    Share
+                  </Button>
+                  <SimplePopover
+                    trigger={
+                      <Button
+                        icon={SvgMoreHorizontal}
+                        prominence="tertiary"
+                        interaction={popoverOpen ? "hover" : "rest"}
+                      />
+                    }
+                    onOpenChange={(state) => {
+                      setPopoverOpen(state);
+                      if (!state) {
+                        setShowMoveOptions(false);
+                        setSearchTerm("");
+                      }
+                    }}
+                    side="bottom"
+                    align="end"
+                  >
+                    <PopoverMenu>{popoverItems}</PopoverMenu>
+                  </SimplePopover>
+                </FrostedDiv>
+              )}
+
+              <Link
+                href="/app"
+                title="New notebook session"
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-border-01 bg-background-tint-01 hover:bg-background-tint-02 px-3 py-1 text-xs font-semibold text-text-04 hover:text-text-05 transition-colors"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>New</span>
+              </Link>
+
+              <WorkspaceThemeSwitcher compact />
+
+              <Link
+                href="/app/settings/general"
+                title="Workspace Settings"
+                aria-label="Workspace Settings"
+                className="hidden sm:inline-flex h-8 w-8 items-center justify-center rounded-full text-text-03 hover:bg-background-tint-02 hover:text-text-05 transition-colors"
+              >
+                <SettingsIcon className="h-4 w-4" />
+              </Link>
+
+              <WorkspaceAppLauncher />
+
+              <Link
+                href="/app/settings/general"
+                title={user?.email ?? "Account Settings"}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#141414] dark:bg-[#343CED] text-white text-xs font-semibold ring-2 ring-[#343CED]/25 hover:opacity-90 transition-opacity"
+              >
+                {userInitial}
+              </Link>
+            </div>
+            </div>
+          </div>
+        </RootLayout.Header>
+      )}
     </>
   );
 }
@@ -466,12 +499,28 @@ function Footer() {
 // AppChrome
 // ---------------------------------------------------------------------------
 
+export interface StudioDockControls {
+  showStudioToggle: boolean;
+  studioOpen: boolean;
+  onToggleStudio: () => void;
+}
+
+const StudioDockControlsContext = createContext<
+  Dispatch<SetStateAction<StudioDockControls | null>> | undefined
+>(undefined);
+
+export function useSetStudioDockControls() {
+  return useContext(StudioDockControlsContext);
+}
+
 interface AppChromeProps {
   children: React.ReactNode;
 }
 
 export default function AppChrome({ children }: AppChromeProps) {
   const [rightPanel, setRightPanel] = useState<ReactNode>(null);
+  const [studioControls, setStudioControls] =
+    useState<StudioDockControls | null>(null);
 
   const appFocus = useAppFocus();
   const { hasBackground, appBackgroundUrl } = useAppBackground();
@@ -520,6 +569,7 @@ export default function AppChrome({ children }: AppChromeProps) {
   }, []);
 
   return (
+    <StudioDockControlsContext.Provider value={setStudioControls}>
     <RootLayoutRightPanelSlotContext.Provider value={setRightPanel}>
       <RootLayout.App
         data-main-container
@@ -577,6 +627,25 @@ export default function AppChrome({ children }: AppChromeProps) {
               </>
             )}
 
+            {/* Animated Living Luminescence Canvas Orbs */}
+            {!showBackground && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 z-[-1] overflow-hidden"
+              >
+                <motion.div
+                  animate={{ x: [0, 36, -18, 0], y: [0, 24, -14, 0], scale: [1, 1.1, 0.96, 1] }}
+                  transition={{ duration: 18, repeat: Infinity, ease: "easeInOut" }}
+                  className="absolute -top-28 left-[10%] h-96 w-96 rounded-full bg-[#343CED]/14 dark:bg-[#4850F2]/20 blur-3xl"
+                />
+                <motion.div
+                  animate={{ x: [0, -32, 20, 0], y: [0, -24, 14, 0], scale: [1, 1.12, 0.95, 1] }}
+                  transition={{ duration: 22, repeat: Infinity, ease: "easeInOut" }}
+                  className="absolute bottom-[-12%] right-[12%] h-88 w-88 rounded-full bg-[#D8FD49]/26 dark:bg-[#D8FD49]/8 blur-3xl"
+                />
+              </div>
+            )}
+
             {/* Header */}
             <Header />
             <RootLayout.MainContent>{children}</RootLayout.MainContent>
@@ -584,7 +653,13 @@ export default function AppChrome({ children }: AppChromeProps) {
           </div>
           {rightPanel}
         </div>
+        <FloatingWorkspaceDock
+          showStudioToggle={studioControls?.showStudioToggle ?? false}
+          studioOpen={studioControls?.studioOpen ?? false}
+          onToggleStudio={studioControls?.onToggleStudio}
+        />
       </RootLayout.App>
     </RootLayoutRightPanelSlotContext.Provider>
+    </StudioDockControlsContext.Provider>
   );
 }

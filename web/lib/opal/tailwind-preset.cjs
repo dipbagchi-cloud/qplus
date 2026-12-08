@@ -56,8 +56,10 @@ module.exports = {
         "collapsible-up": "collapsible-up 0.2s ease-out",
       },
       fontFamily: {
-        sans: ["Hanken Grotesk", "sans-serif"],
-        hanken: ["Hanken Grotesk", "sans-serif"],
+        sans: ["var(--font-host-grotesk)", "Host Grotesk", "sans-serif"],
+        hanken: ["var(--font-host-grotesk)", "Host Grotesk", "sans-serif"],
+        serif: ["var(--font-newsreader)", "Newsreader", "Georgia", "serif"],
+        mono: ["var(--font-jetbrains-mono)", "JetBrains Mono", "monospace"],
       },
       colors: {
         "text-05": "var(--text-05)",

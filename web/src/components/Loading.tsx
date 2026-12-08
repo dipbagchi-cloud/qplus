@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import "./loading.css";
-import { ThreeDots } from "react-loader-spinner";
+import { SvgOnyxPreloader } from "@opal/logos";
 import { cn } from "@opal/utils";
 
 interface LoadingAnimationProps {
@@ -45,21 +45,14 @@ export const LoadingAnimation: React.FC<LoadingAnimationProps> = ({
   );
 };
 
-export const ThreeDotsLoader = () => {
+export const QPlusBlockLoader = ({ size = 36 }: { size?: number }) => {
   return (
-    <div className="flex my-auto">
-      <div className="mx-auto">
-        <ThreeDots
-          height="30"
-          width="50"
-          color="#3b82f6"
-          ariaLabel="grid-loading"
-          radius="12.5"
-          wrapperStyle={{}}
-          wrapperClass=""
-          visible={true}
-        />
-      </div>
+    <div className="flex my-auto items-center justify-center">
+      <SvgOnyxPreloader size={size} aria-label="grid-loading" />
     </div>
   );
+};
+
+export const ThreeDotsLoader = () => {
+  return <QPlusBlockLoader size={36} />;
 };

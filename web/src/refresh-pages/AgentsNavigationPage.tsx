@@ -1,6 +1,9 @@
 "use client";
 
 import { useMemo, useState, useRef } from "react";
+import Link from "next/link";
+import { motion } from "motion/react";
+import { Bot, Sparkles, Zap } from "lucide-react";
 import AgentCard from "@/sections/agents/AgentCard";
 import { useUser } from "@/providers/UserProvider";
 import { checkUserOwnsAgent } from "@/lib/agents/utils";
@@ -136,6 +139,106 @@ export default function AgentsNavigationPage() {
 
       {/* Agents List */}
       <SettingsLayouts.Body>
+        {/* Agents Studio Ecosystem Infographic Banner */}
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.35 }}
+          className="mb-6 rounded-20 border border-border-01 bg-gradient-to-br from-background-neutral-00 via-background-tint-01 to-[#ECEEFF]/55 dark:to-[#1C224F]/45 p-5 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-5"
+        >
+          <div className="flex items-center gap-4">
+            {/* Animated SVG Agent Network Emblem */}
+            <svg viewBox="0 0 96 96" className="h-20 w-20 shrink-0">
+              <circle
+                cx="48"
+                cy="48"
+                r="40"
+                fill="none"
+                stroke="#343CED"
+                strokeOpacity="0.2"
+                strokeWidth="1.5"
+                strokeDasharray="4 4"
+              />
+              <line x1="48" y1="48" x2="20" y2="24" stroke="#343CED" strokeOpacity="0.45" strokeWidth="1.5" />
+              <line x1="48" y1="48" x2="78" y2="26" stroke="#343CED" strokeOpacity="0.45" strokeWidth="1.5" />
+              <line x1="48" y1="48" x2="22" y2="74" stroke="#343CED" strokeOpacity="0.45" strokeWidth="1.5" />
+              <line x1="48" y1="48" x2="76" y2="72" stroke="#343CED" strokeOpacity="0.45" strokeWidth="1.5" />
+              <motion.circle
+                cx="20"
+                cy="24"
+                r="6"
+                fill="#D8FD49"
+                stroke="#0A0A0A"
+                strokeWidth="1.5"
+                animate={{ scale: [1, 1.18, 1] }}
+                transition={{ duration: 2.2, repeat: Infinity }}
+              />
+              <circle cx="78" cy="26" r="5" fill="#343CED" />
+              <circle cx="22" cy="74" r="5" fill="#0B875B" />
+              <circle cx="76" cy="72" r="5" fill="#343CED" />
+              <rect x="33" y="33" width="30" height="30" rx="10" fill="#0A0A0A" />
+              <text
+                x="48"
+                y="52"
+                textAnchor="middle"
+                fill="#D8FD49"
+                fontSize="11"
+                fontWeight="800"
+              >
+                Q+
+              </text>
+            </svg>
+
+            <div className="flex flex-col gap-1">
+              <div className="inline-flex items-center gap-2">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#D8FD49] text-[#0A0A0A] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider">
+                  <Sparkles className="h-3 w-3" />
+                  Agent Studio
+                </span>
+                <span className="text-xs font-medium text-text-03">
+                  Multi-source orchestration
+                </span>
+              </div>
+              <h2 className="text-base font-bold text-text-05">
+                {nonBuiltinAgents.length} Custom Agents Ready in Workspace
+              </h2>
+              <div className="flex flex-wrap items-center gap-3 text-xs text-text-03 mt-0.5">
+                <span className="inline-flex items-center gap-1 font-semibold text-text-04">
+                  <Bot className="h-3.5 w-3.5 text-[#343CED]" />
+                  {featuredAgents.length} Featured
+                </span>
+                <span className="inline-flex items-center gap-1 font-semibold text-text-04">
+                  <Zap className="h-3.5 w-3.5 text-emerald-600" />
+                  {nonBuiltinAgents.filter((a) => checkUserOwnsAgent(user, a)).length} Created by you
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Floating Quick Blueprints */}
+          <div className="flex flex-col gap-2 lg:items-end">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-text-03">
+              Launch Blueprint
+            </span>
+            <div className="flex flex-wrap lg:justify-end gap-2">
+              {[
+                "Research Analyst",
+                "Engineering Triage",
+                "Executive Brief",
+              ].map((preset) => (
+                <Link
+                  key={preset}
+                  href="/app/agents/create"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-border-01 bg-background-neutral-00 hover:border-[#343CED] hover:text-[#343CED] px-3 py-1.5 text-xs font-semibold text-text-04 shadow-xs transition-all"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#343CED]" />
+                  {preset}
+                </Link>
+              ))}
+            </div>
+          </div>
+        </motion.div>
+
         {agentCount === 0 ? (
           <Text
             as="p"
@@ -158,6 +261,7 @@ export default function AgentsNavigationPage() {
             />
           </>
         )}
+        <div className="pb-20" />
       </SettingsLayouts.Body>
     </SettingsLayouts.Root>
   );

@@ -20,9 +20,9 @@
    Default + Primary
    --------------------------------------------------------------------------- */
 .interactive[data-interactive-variant="default"][data-interactive-prominence="primary"] {
-  @apply bg-[var(--theme-primary-05)];
-  --interactive-foreground: var(--text-inverted-05);
-  --interactive-foreground-icon: var(--text-inverted-05);
+  @apply bg-[var(--theme-primary-05)] shadow-xs;
+  --interactive-foreground: var(--text-light-05);
+  --interactive-foreground-icon: var(--text-light-05);
 }
 .interactive[data-interactive-variant="default"][data-interactive-prominence="primary"]:hover:not(
     [data-disabled]
@@ -41,9 +41,9 @@
   @apply bg-[var(--theme-primary-06)];
 }
 .interactive[data-interactive-variant="default"][data-interactive-prominence="primary"][data-disabled] {
-  @apply bg-background-neutral-04;
-  --interactive-foreground: var(--text-inverted-04);
-  --interactive-foreground-icon: var(--text-inverted-04);
+  @apply bg-background-neutral-04 shadow-none;
+  --interactive-foreground: var(--text-light-03);
+  --interactive-foreground-icon: var(--text-light-03);
 }
 
 /* ---------------------------------------------------------------------------

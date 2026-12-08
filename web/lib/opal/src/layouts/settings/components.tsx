@@ -113,7 +113,13 @@ function SettingsHeader({
       ref={headerRef}
       className={cn(
         "w-full",
-        isSticky && "sticky top-0 z-settings-header bg-background-tint-01",
+        isSticky &&
+          cn(
+            "sticky top-2 z-settings-header rounded-20 transition-all",
+            showShadow
+              ? "bg-background-neutral-00/85 backdrop-blur-xl border border-border-01/85 shadow-sm"
+              : "bg-transparent"
+          ),
         showBackButton && "md:pt-4"
       )}
     >

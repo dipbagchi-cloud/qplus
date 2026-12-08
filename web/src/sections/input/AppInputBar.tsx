@@ -66,10 +66,12 @@ import {
 } from "@/app/app/stores/useChatSessionStore";
 import QueuedMessageBar from "@/sections/input/QueuedMessageBar";
 import { handleInputNavKeys } from "@/sections/input/inputBarKeys";
+import ContextOperationBar from "@/sections/input/ContextOperationBar";
 
 export interface AppInputBarHandle {
   reset: () => void;
   focus: () => void;
+  setText: (text: string) => void;
 }
 
 export interface AppInputBarProps {
@@ -92,6 +94,7 @@ export interface AppInputBarProps {
   isMultiModelActive?: boolean;
   disabled: boolean;
   awaitingPreferredSelection?: boolean;
+  connectedSourcesCount?: number;
   ref?: React.Ref<AppInputBarHandle>;
   // Side panel tab reading
   tabReadingEnabled?: boolean;
@@ -118,6 +121,7 @@ const AppInputBar = React.memo(
     setPresentingDocument,
     disabled,
     awaitingPreferredSelection = false,
+    connectedSourcesCount = 0,
     ref,
     tabReadingEnabled,
     currentTabUrl,
@@ -242,6 +246,11 @@ const AppInputBar = React.memo(
       focus: () => {
         inputRef.current?.focus();
         setCursorToEnd();
+      },
+      setText: (text: string) => {
+        setMessage(text);
+        inputRef.current?.focus();
+        requestAnimationFrame(() => setCursorToEnd());
       },
     }));
 
@@ -676,7 +685,16 @@ const AppInputBar = React.memo(
         </div>
 
         {/* Bottom right controls */}
-        <div className="flex flex-row items-center gap-1">
+        <div className="flex flex-row items-center gap-1.5">
+          <span
+            title="Attached files and connected workspace sources"
+            className="hidden sm:inline-flex items-center rounded-full bg-background-tint-01 border border-border-01 px-2.5 py-0.5 text-[11px] font-medium text-text-03 select-none"
+          >
+            {currentMessageFiles.length + connectedSourcesCount}{" "}
+            {currentMessageFiles.length + connectedSourcesCount === 1
+              ? "source"
+              : "sources"}
+          </span>
           {showMicButton &&
             (sttEnabled ? (
               <MicrophoneButton
@@ -768,7 +786,7 @@ const AppInputBar = React.memo(
             ref={containerRef}
             id="onyx-chat-input"
             className={cn(
-              "relative w-full flex flex-col shadow-01 bg-background-neutral-00 rounded-16"
+              "relative w-full flex flex-col bg-background-neutral-00 border border-border-01 focus-within:border-theme-primary-05 shadow-[0_14px_38px_-14px_rgba(10,10,10,0.15)] focus-within:shadow-[0_14px_38px_-12px_rgba(52,60,237,0.22)] rounded-20 transition-all duration-150"
               // # Note (from @raunakab):
               //
               // `shadow-01` extends ~14px below the element (2px offset + 12px blur).
@@ -1013,6 +1031,18 @@ const AppInputBar = React.memo(
             )}
           </div>
         </Disabled>
+
+        {!isSearchMode && (
+          <ContextOperationBar
+            message={message}
+            llmManager={llmManager}
+            selectedAgent={selectedAgent}
+            attachedFiles={currentMessageFiles}
+            sessionFileTokenCount={currentSessionFileTokenCount}
+            availableContextTokens={availableContextTokens}
+            isNewSession={isNewSession}
+          />
+        )}
       </>
     );
   }

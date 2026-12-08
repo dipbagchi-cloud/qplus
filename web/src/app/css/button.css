@@ -19,17 +19,17 @@
 }
 
 .button-main-primary-text {
-  color: var(--text-inverted-05) !important;
+  color: var(--text-light-05) !important;
 }
 .button-main-primary:disabled .button-main-primary-text {
-  color: var(--text-inverted-04) !important;
+  color: var(--text-light-03) !important;
 }
 
 .button-main-primary-icon {
-  stroke: var(--text-inverted-05);
+  stroke: var(--text-light-05);
 }
 .button-main-primary:disabled .button-main-primary-icon {
-  stroke: var(--text-inverted-04);
+  stroke: var(--text-light-03);
 }
 
 /* ============================================================================

@@ -20,9 +20,12 @@
    --------------------------------------------------------------------------- */
 
 .opal-sidebar-root__column {
-  @apply h-screen flex flex-col bg-background-tint-02 pb-2 shrink-0;
+  @apply h-screen flex flex-col bg-transparent p-2.5 pr-1.5 shrink-0;
   width: var(--sidebar-width-expanded);
-  transition: width 200ms ease-in-out;
+  transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.opal-sidebar-root__column > .opal-sidebar-root__inner {
+  @apply rounded-20 bg-background-neutral-00/84 backdrop-blur-xl border border-border-01/90 shadow-[0_20px_50px_-18px_rgba(10,10,10,0.16)] overflow-hidden pb-2;
 }
 .opal-sidebar-root__column[data-folded="true"] {
   width: var(--sidebar-width-folded);
@@ -34,9 +37,9 @@
 
 /* Shared visual column styles for overlaid sidebar */
 .opal-sidebar-root__overlay {
-  @apply flex flex-col bg-background-tint-02 pb-2;
+  @apply flex flex-col bg-background-neutral-00/95 backdrop-blur-xl border-r border-border-01 rounded-r-20 shadow-2xl pb-2;
   width: var(--sidebar-width-expanded);
-  transition: width 200ms ease-in-out;
+  transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .opal-sidebar-root__overlay[data-folded="true"] {
   width: var(--sidebar-width-folded);
@@ -148,7 +151,7 @@
   background: linear-gradient(
     to bottom,
     transparent,
-    var(--background-tint-02)
+    color-mix(in srgb, var(--background-neutral-00) 65%, transparent)
   );
 }
 

@@ -13,6 +13,7 @@ import { cn } from "@opal/utils";
 import IconButton from "@/refresh-components/buttons/IconButton";
 import { SvgCheckCircle, SvgEdit, SvgUser } from "@opal/icons";
 import { ContentAction } from "@opal/layouts";
+import { useSettings } from "@/lib/settings/hooks";
 import { Hoverable } from "@opal/core";
 
 export interface NameStepProps {
@@ -22,6 +23,7 @@ export interface NameStepProps {
 
 const NameStep = React.memo(
   ({ state: onboardingState, actions: onboardingActions }: NameStepProps) => {
+    const { appName } = useSettings();
     const { userName } = onboardingState.data;
     const { updateName, goToStep, setButtonActive, nextStep } =
       onboardingActions;
@@ -48,7 +50,7 @@ const NameStep = React.memo(
       >
         <ContentAction
           icon={SvgUser}
-          title="What should Onyx call you?"
+          title={`What should ${appName} call you?`}
           description="We will display this name in the app."
           sizePreset="main-ui"
           variant="section"

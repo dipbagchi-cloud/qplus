@@ -62,24 +62,27 @@ export default function Logo({
     includeName: boolean;
   }) => {
     return (
-      <div className="flex min-w-0 gap-2">
+      <div className="flex items-center min-w-0 gap-2">
         {opts.includeLogo && logo}
         {!folded && (
-          /* H3 text is 4px larger (28px) than the Logo icon (24px), so negative margin hack. */
-          <div className="flex flex-1 flex-col -mt-0.5">
+          <div className="flex flex-1 flex-col">
             {opts.includeName && (
               <Truncated headingH3>{applicationName}</Truncated>
             )}
             {!NEXT_PUBLIC_DO_NOT_USE_TOGGLE_OFF_DANSWER_POWERED &&
               !enterprise?.hide_onyx_branding && (
-                <Text
-                  secondaryBody
-                  text03
-                  className={"line-clamp-1 truncate"}
-                  nowrap
-                >
-                  Powered by Onyx
-                </Text>
+                <span className="mt-0.5 inline-flex items-center gap-1 text-[9.5px] font-medium text-text-03 leading-none whitespace-nowrap">
+                  <span>Powered by</span>
+                  <span className="inline-flex items-center rounded-[5px] bg-[#252a39] px-1.5 py-[2px] ring-1 ring-black/10 dark:ring-white/15">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src="/arquon-powered.png"
+                      alt="arQuon"
+                      className="h-3.5 w-auto object-contain block"
+                      draggable={false}
+                    />
+                  </span>
+                </span>
               )}
           </div>
         )}

@@ -154,8 +154,8 @@ const iconClasses = (transient: boolean | undefined) =>
   ({
     main: {
       primary: {
-        enabled: ["stroke-text-inverted-05"],
-        disabled: ["stroke-text-inverted-05"],
+        enabled: ["stroke-text-light-05"],
+        disabled: ["stroke-text-light-03"],
       },
       secondary: {
         enabled: [

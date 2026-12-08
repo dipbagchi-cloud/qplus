@@ -1,49 +1,28 @@
 import type { IconProps } from "@opal/types";
-const SvgOnyxLogo = ({ size, ...props }: IconProps) => (
+
+const SvgOnyxLogo = ({ size = 16, ...props }: IconProps) => (
   <svg
     width={size}
     height={size}
-    viewBox="0 0 16 16"
+    viewBox="0 0 24 24"
     fill="none"
-    stroke="currentColor"
     xmlns="http://www.w3.org/2000/svg"
     {...props}
   >
-    <g clipPath="url(#clip0_586_577)">
-      <path
-        d="M8 4.00001L4.5 2.50002L8 1.00002L11.5 2.50002L8 4.00001Z"
-        strokeOpacity={0.75}
-        strokeWidth={1.5}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M8 12L11.5 13.5L8 15L4.5 13.5L8 12Z"
-        strokeOpacity={0.75}
-        strokeWidth={1.5}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M4 8L2.5 11.5L1 8L2.5 4.50002L4 8Z"
-        strokeOpacity={0.75}
-        strokeWidth={1.5}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M12 8.00002L13.5 4.50002L15 8.00001L13.5 11.5L12 8.00002Z"
-        strokeOpacity={0.75}
-        strokeWidth={1.5}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </g>
-    <defs>
-      <clipPath id="clip0_586_577">
-        <rect width={16} height={16} fill="white" />
-      </clipPath>
-    </defs>
+    <path
+      d="M10.8 3.2C11.15 2.95 11.58 2.82 12.02 2.82H20.3C20.9 2.82 21.14 3.58 20.65 3.93L12.8 9.4H4.2C3.6 9.4 3.36 8.64 3.85 8.29L10.8 3.2Z"
+      fill="currentColor"
+    />
+    <path
+      d="M12.2 10.6H20.3C20.9 10.6 21.14 11.36 20.65 11.71L12.8 17.18H4.2C3.6 17.18 3.36 16.42 3.85 16.07L11.7 10.6H12.2Z"
+      fill="currentColor"
+      fillOpacity={0.72}
+    />
+    <path
+      d="M12.2 18.38H17.1C17.68 18.38 17.92 19.13 17.44 19.47L12.5 22.8H4.2C3.6 22.8 3.36 22.04 3.85 21.69L11.7 18.38H12.2Z"
+      fill="currentColor"
+    />
   </svg>
 );
+
 export default SvgOnyxLogo;

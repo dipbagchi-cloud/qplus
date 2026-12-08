@@ -61,6 +61,7 @@ export { default as SvgOllama } from "@opal/logos/ollama";
 export { default as SvgOnedrive } from "@opal/logos/onedrive";
 export { default as SvgOnyxLogo } from "@opal/logos/onyx-logo";
 export { default as SvgOnyxLogoTyped } from "@opal/logos/onyx-logo-typed";
+export { default as SvgOnyxPreloader } from "@opal/logos/onyx-preloader";
 export { default as SvgOnyxTyped } from "@opal/logos/onyx-typed";
 export { default as SvgOpenai } from "@opal/logos/openai";
 export { default as SvgOpenrouter } from "@opal/logos/openrouter";

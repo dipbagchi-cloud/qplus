@@ -11,8 +11,9 @@ import {
   WebVitals,
 } from "@/lib/analytics/shared";
 import Script from "next/script";
-import { DM_Mono, Hanken_Grotesk } from "next/font/google";
+import { Host_Grotesk, JetBrains_Mono, Newsreader } from "next/font/google";
 import { ThemeProvider } from "next-themes";
+import { WorkspaceThemeProvider } from "@/providers/WorkspaceThemeProvider";
 import { TooltipProvider } from "@radix-ui/react-tooltip";
 import StatsOverlayLoader from "@/components/dev/StatsOverlayLoader";
 import { cn } from "@opal/utils";
@@ -20,10 +21,12 @@ import AppHealthBanner from "@/sections/AppHealthBanner";
 import LicenseExpiryBanner from "@/sections/LicenseExpiryBanner";
 import ProductGatingWrapper from "@/providers/ProductGatingWrapper";
 import SWRConfigProvider from "@/providers/SWRConfigProvider";
+import { QPlusPreloaderOverlay } from "@/components/QPlusPreloader";
 
-const hankenGrotesk = Hanken_Grotesk({
+const hostGrotesk = Host_Grotesk({
   subsets: ["latin"],
-  variable: "--font-hanken-grotesk",
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-host-grotesk",
   display: "swap",
   fallback: [
     "-apple-system",
@@ -34,10 +37,19 @@ const hankenGrotesk = Hanken_Grotesk({
   ],
 });
 
-const dmMono = DM_Mono({
-  weight: "400",
+const newsreader = Newsreader({
   subsets: ["latin"],
-  variable: "--font-dm-mono",
+  weight: ["400", "500", "600"],
+  style: ["normal", "italic"],
+  variable: "--font-newsreader",
+  display: "swap",
+  fallback: ["Georgia", "serif"],
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  weight: ["400", "500", "600"],
+  subsets: ["latin"],
+  variable: "--font-jetbrains-mono",
   display: "swap",
   fallback: [
     "SF Mono",
@@ -45,7 +57,6 @@ const dmMono = DM_Mono({
     "Cascadia Code",
     "Roboto Mono",
     "Consolas",
-    "Courier New",
     "monospace",
   ],
 });
@@ -64,7 +75,11 @@ export default function Layout({ children }: LayoutProps) {
   return (
     <html
       lang="en"
-      className={cn(hankenGrotesk.variable, dmMono.variable)}
+      className={cn(
+        hostGrotesk.variable,
+        newsreader.variable,
+        jetbrainsMono.variable
+      )}
       suppressHydrationWarning
     >
       <head>
@@ -90,13 +105,14 @@ export default function Layout({ children }: LayoutProps) {
         )}
       </head>
 
-      <body className={`relative font-hanken`}>
+      <body className="relative font-hanken antialiased selection:bg-[#343CED]/15 selection:text-[#343CED]">
         <ThemeProvider
           attribute="class"
-          defaultTheme="system"
+          defaultTheme="light"
           enableSystem
           disableTransitionOnChange
         >
+          <WorkspaceThemeProvider>
           <div className="text-text min-h-screen bg-background">
             <TooltipProvider>
               <PHProvider>
@@ -108,6 +124,7 @@ export default function Layout({ children }: LayoutProps) {
                     <PostHogRuntimeInitializer />
                     <CustomAnalyticsScript />
                     <PostHogPageTracker />
+                    <QPlusPreloaderOverlay />
                     <div id={MODAL_ROOT_ID} className="h-screen w-screen">
                       <ProductGatingWrapper>{children}</ProductGatingWrapper>
                     </div>
@@ -120,6 +137,7 @@ export default function Layout({ children }: LayoutProps) {
               </PHProvider>
             </TooltipProvider>
           </div>
+          </WorkspaceThemeProvider>
         </ThemeProvider>
       </body>
     </html>

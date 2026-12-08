@@ -1,0 +1,19 @@
+/* Qplus Custom Logos */
+svg:has(path[d^="M19.1795"]) {
+    content: url(/logotype.png) !important;
+    display: inline-block !important;
+    height: 32px !important;
+    width: auto !important;
+}
+svg:has(path[d^="M53.5264"]) {
+    content: url(/logo.png) !important;
+    display: inline-block !important;
+    height: 44px !important;
+    width: 44px !important;
+}
+svg:has(path[d^="M10.4014"]) {
+    content: url(/logo.png) !important;
+    display: inline-block !important;
+    height: 32px !important;
+    width: 32px !important;
+}

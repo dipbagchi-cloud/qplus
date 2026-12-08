@@ -108,8 +108,6 @@ server {
         proxy_send_timeout ${NGINX_PROXY_SEND_TIMEOUT}s;
         proxy_read_timeout ${NGINX_PROXY_READ_TIMEOUT}s;
 
-        # we don't want nginx trying to do something clever with
-        # redirects, we set the Host: header above already.
         proxy_redirect off;
         proxy_pass http://web_server;
     }

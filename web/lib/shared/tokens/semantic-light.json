@@ -9,19 +9,19 @@
       "type": "color"
     },
     "text-05": {
-      "value": "{alpha-grey-100-90}",
+      "value": "#0a0a0a",
       "type": "color"
     },
     "text-04": {
-      "value": "{alpha-grey-100-75}",
+      "value": "#242422",
       "type": "color"
     },
     "text-03": {
-      "value": "{alpha-grey-100-55}",
+      "value": "#5c5a54",
       "type": "color"
     },
     "text-02": {
-      "value": "{alpha-grey-100-45}",
+      "value": "#8a877e",
       "type": "color"
     },
     "text-01": {
@@ -165,23 +165,23 @@
       "type": "color"
     },
     "border-01": {
-      "value": "{grey-10}",
+      "value": "#e4e0d5",
       "type": "color"
     },
     "border-02": {
-      "value": "{grey-20}",
+      "value": "#cfc9b8",
       "type": "color"
     },
     "border-03": {
-      "value": "{grey-40}",
+      "value": "#9e9888",
       "type": "color"
     },
     "border-04": {
-      "value": "{grey-50}",
+      "value": "#5c5a54",
       "type": "color"
     },
     "border-05": {
-      "value": "{grey-100}",
+      "value": "{blue-50}",
       "type": "color"
     },
     "border-inverted-05": {
@@ -205,15 +205,15 @@
       "type": "color"
     },
     "theme-primary-06": {
-      "value": "{onyx-ink-100}",
+      "value": "{blue-60}",
       "type": "color"
     },
     "theme-primary-05": {
-      "value": "{onyx-ink-95}",
+      "value": "{blue-50}",
       "type": "color"
     },
     "theme-primary-04": {
-      "value": "{onyx-ink-90}",
+      "value": "{blue-45}",
       "type": "color"
     },
     "theme-gradient-05": {
@@ -553,15 +553,15 @@
       "type": "color"
     },
     "shadow-01": {
-      "value": "{alpha-grey-100-05}",
+      "value": "#0a0a0a0a",
       "type": "color"
     },
     "shadow-02": {
-      "value": "{alpha-grey-100-10}",
+      "value": "#343ced14",
       "type": "color"
     },
     "shadow-03": {
-      "value": "{alpha-grey-100-20}",
+      "value": "#0a0a0a22",
       "type": "color"
     },
     "mask-01": {

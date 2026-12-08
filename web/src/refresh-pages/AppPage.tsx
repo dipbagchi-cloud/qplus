@@ -70,6 +70,8 @@ import useScreenSize from "@/hooks/useScreenSize";
 import { useSidebarState } from "@opal/layouts";
 import { useQueryController } from "@/providers/QueryControllerProvider";
 import WelcomeMessage from "@/app/app/components/WelcomeMessage";
+import NotebookStudioRail from "@/components/NotebookStudioRail";
+import { useSetStudioDockControls } from "@/layouts/chromes/AppChrome";
 import ChatUI from "@/sections/chat/ChatUI";
 import { paidTierGated } from "@/ce";
 import EESearchUI from "@/ee/sections/SearchUI";
@@ -237,6 +239,8 @@ export default function AppPage({ firstMessage }: ChatPageProps) {
 
   const [presentingDocument, setPresentingDocument] =
     useState<MinimalOnyxDocument | null>(null);
+  const [studioOpen, setStudioOpen] = useState(true);
+  const setStudioDockControls = useSetStudioDockControls();
 
   const llmManager = useLlmManager(currentChatSession ?? undefined, liveAgent);
 
@@ -668,6 +672,37 @@ export default function AppPage({ firstMessage }: ChatPageProps) {
     setTimeout(() => updateCurrentDocumentSidebarVisible(false), 300);
   }, [updateCurrentDocumentSidebarVisible]);
 
+  const toggleStudioPanel = useCallback(() => {
+    if (retrievalEnabled && documentSidebarVisible) {
+      handleDesktopDocumentSidebarClose();
+      setStudioOpen(true);
+    } else {
+      setStudioOpen((prev) => !prev);
+    }
+  }, [
+    retrievalEnabled,
+    documentSidebarVisible,
+    handleDesktopDocumentSidebarClose,
+  ]);
+  const isProjectView = appFocus.isProject();
+  useEffect(() => {
+    if (!setStudioDockControls) return;
+    setStudioDockControls({
+      showStudioToggle: !isMobile && !isProjectView,
+      studioOpen: studioOpen && !(retrievalEnabled && documentSidebarVisible),
+      onToggleStudio: toggleStudioPanel,
+    });
+    return () => setStudioDockControls(null);
+  }, [
+    setStudioDockControls,
+    isMobile,
+    isProjectView,
+    studioOpen,
+    retrievalEnabled,
+    documentSidebarVisible,
+    toggleStudioPanel,
+  ]);
+
   // When no chat session exists but a project is selected, fetch the
   // total tokens for the project's files so upload UX can compare
   // against available context similar to session-based flows.
@@ -705,6 +740,12 @@ export default function AppPage({ firstMessage }: ChatPageProps) {
 
   const hasAgentStarterMessages =
     (liveAgent?.starter_messages?.length ?? 0) > 0;
+
+  const isPreChatIdle =
+    (appFocus.isNewSession() || appFocus.isAgent()) &&
+    !isSearch &&
+    (state.phase === "idle" || state.phase === "classifying") &&
+    !sessionFetchError;
 
   const gridStyle = {
     // minmax(0, 1fr) (instead of "1fr") lets the single column shrink to the
@@ -764,20 +805,38 @@ export default function AppPage({ firstMessage }: ChatPageProps) {
 
       <FederatedOAuthModal />
 
-      {!(noAgents && !isLoadingAgents) && retrievalEnabled && !isMobile && (
+      {!(noAgents && !isLoadingAgents) && !isMobile && (
         <RootLayout.RightPanel>
           <div
             className={cn(
-              "overflow-hidden transition-all duration-300 ease-in-out h-full",
-              documentSidebarVisible ? "w-100" : "w-0"
+              "overflow-hidden transition-all duration-300 ease-in-out h-full flex",
+              retrievalEnabled && documentSidebarVisible
+                ? "w-100"
+                : !appFocus.isProject() && studioOpen
+                  ? "w-0 lg:w-80 xl:w-88"
+                  : "w-0"
             )}
           >
-            <DocumentsSidebar
-              setPresentingDocument={setPresentingDocument}
-              modal={false}
-              closeSidebar={handleDesktopDocumentSidebarClose}
-              selectedDocuments={selectedDocuments}
-            />
+            {retrievalEnabled && documentSidebarVisible ? (
+              <DocumentsSidebar
+                setPresentingDocument={setPresentingDocument}
+                modal={false}
+                closeSidebar={handleDesktopDocumentSidebarClose}
+                selectedDocuments={selectedDocuments}
+              />
+            ) : !appFocus.isProject() && studioOpen ? (
+              <NotebookStudioRail
+                connectedSourcesCount={sources.length}
+                attachedFilesCount={currentMessageFiles.length}
+                sessionsCount={chatSessions.length}
+                agentsCount={agents.length}
+                onSelectStudioPrompt={(prompt) => {
+                  chatInputBarRef.current?.setText(prompt);
+                  document.getElementById("onyx-chat-input-textbox")?.focus();
+                }}
+                onClose={() => setStudioOpen(false)}
+              />
+            ) : null}
           </div>
         </RootLayout.RightPanel>
       )}
@@ -794,13 +853,25 @@ export default function AppPage({ firstMessage }: ChatPageProps) {
               className="h-full w-full flex flex-col items-center outline-hidden relative"
               {...getRootProps({ tabIndex: -1 })}
             >
-              {/* Main content grid — 3 rows, animated */}
+              {/* Main content — scrollable stack in pre-chat idle, 3-row grid for chat/search/project */}
               <div
-                className="flex-1 w-full grid min-h-0 transition-[grid-template-rows] duration-150 ease-in-out"
-                style={gridStyle}
+                className={cn(
+                  "flex-1 w-full min-h-0 transition-[grid-template-rows] duration-150 ease-in-out",
+                  isPreChatIdle
+                    ? "overflow-y-auto flex flex-col items-center gap-4 px-3 sm:px-6 py-4 sm:py-6"
+                    : "grid"
+                )}
+                style={isPreChatIdle ? undefined : gridStyle}
               >
                 {/* ── Top row: ChatUI / WelcomeMessage / ProjectUI ── */}
-                <div className="row-start-1 min-h-0 overflow-hidden flex flex-col items-center px-2 sm:px-4">
+                <div
+                  className={cn(
+                    "flex flex-col items-center",
+                    isPreChatIdle
+                      ? "w-full max-w-(--app-page-main-content-width) mt-auto shrink-0"
+                      : "row-start-1 min-h-0 overflow-hidden px-2 sm:px-4"
+                  )}
+                >
                   {/* ChatUI */}
                   <Fade
                     show={
@@ -893,39 +964,28 @@ export default function AppPage({ firstMessage }: ChatPageProps) {
                       (appFocus.isNewSession() || appFocus.isAgent()) &&
                       (state.phase === "idle" || state.phase === "classifying")
                     }
-                    className="w-full flex-1 flex flex-col items-center justify-end"
+                    className="w-full flex flex-col items-center"
                   >
-                    <Section
-                      flexDirection="row"
-                      justifyContent="between"
-                      alignItems="end"
-                      className="max-w-(--app-page-main-content-width)"
-                    >
+                    <div className="w-full max-w-(--app-page-main-content-width)">
                       <WelcomeMessage
                         agent={liveAgent}
                         isDefaultAgent={isDefaultAgent}
+                        connectedSourcesCount={sources.length}
+                        onSelectPrompt={(text) =>
+                          chatInputBarRef.current?.setText(text)
+                        }
                       />
-                      {!isSearch &&
-                        !(
-                          state.phase === "idle" && state.appMode === "search"
-                        ) &&
-                        liveAgent && (
-                          <MultiModelSelector
-                            selectedModels={multiModel.selectedModels}
-                            onAdd={multiModel.addModel}
-                            onRemove={multiModel.removeModel}
-                            onReplace={multiModel.replaceModel}
-                          />
-                        )}
-                    </Section>
-                    <Spacer rem={1.5} />
+                    </div>
                   </Fade>
                 </div>
 
                 {/* ── Middle-center: AppInputBar ── */}
                 <div
                   className={cn(
-                    "row-start-2 flex flex-col items-center px-2 sm:px-4",
+                    "flex flex-col items-center",
+                    isPreChatIdle
+                      ? "w-full max-w-(--app-page-main-content-width) shrink-0"
+                      : "row-start-2 px-2 sm:px-4",
                     sessionFetchError && "hidden"
                   )}
                 >
@@ -982,16 +1042,18 @@ export default function AppPage({ firstMessage }: ChatPageProps) {
                           isSearch ? "h-[14px]" : "h-0"
                         )}
                       />
-                      {appFocus.isChat() && liveAgent && (
-                        <div className="pb-1">
-                          <MultiModelSelector
-                            selectedModels={multiModel.selectedModels}
-                            onAdd={multiModel.addModel}
-                            onRemove={multiModel.removeModel}
-                            onReplace={multiModel.replaceModel}
-                          />
-                        </div>
-                      )}
+                      {(appFocus.isChat() || isPreChatIdle) &&
+                        !(state.phase === "idle" && state.appMode === "search") &&
+                        liveAgent && (
+                          <div className="pb-1.5 flex justify-end">
+                            <MultiModelSelector
+                              selectedModels={multiModel.selectedModels}
+                              onAdd={multiModel.addModel}
+                              onRemove={multiModel.removeModel}
+                              onReplace={multiModel.replaceModel}
+                            />
+                          </div>
+                        )}
                       <AppInputBar
                         ref={chatInputBarRef}
                         deepResearchEnabled={
@@ -1028,6 +1090,7 @@ export default function AppPage({ firstMessage }: ChatPageProps) {
                               OnboardingStep.Complete)
                         }
                         awaitingPreferredSelection={awaitingPreferredSelection}
+                        connectedSourcesCount={sources.length}
                       />
                       <div
                         className={cn(
@@ -1040,7 +1103,14 @@ export default function AppPage({ firstMessage }: ChatPageProps) {
                 </div>
 
                 {/* ── Bottom: SearchResults + SourceFilter / Suggestions / ProjectChatList ── */}
-                <div className="row-start-3 min-h-0 overflow-hidden flex flex-col items-center w-full px-2 sm:px-4">
+                <div
+                  className={cn(
+                    "flex flex-col items-center w-full",
+                    isPreChatIdle
+                      ? "max-w-(--app-page-main-content-width) mb-auto shrink-0"
+                      : "row-start-3 min-h-0 overflow-hidden px-2 sm:px-4"
+                  )}
+                >
                   {/* Agent description below input */}
                   {(appFocus.isNewSession() || appFocus.isAgent()) &&
                     !isDefaultAgent && (
@@ -1083,6 +1153,7 @@ export default function AppPage({ firstMessage }: ChatPageProps) {
           )}
         </Dropzone>
       </div>
-    </>
+
+</>
   );
 }

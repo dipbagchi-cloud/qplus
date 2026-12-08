@@ -52,7 +52,7 @@ function RemoveButton({ onRemove }: RemoveButtonProps) {
           className={cn(
             "h-4 w-4",
             "flex items-center justify-center",
-            "rounded-full bg-theme-primary-05 text-text-inverted-05",
+            "rounded-full bg-theme-primary-05 text-text-light-05",
             "pointer-events-auto"
           )}
         >

@@ -1,5 +1,5 @@
-import { redirect } from "next/navigation";
+import GleanHomePage from "@/components/marketing/GleanHomePage";
 
-export default async function Page() {
-  redirect("/app");
+export default function Page() {
+  return <GleanHomePage />;
 }

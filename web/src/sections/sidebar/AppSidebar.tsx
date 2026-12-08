@@ -1,8 +1,13 @@
 "use client";
 
 import { useCallback, memo, useMemo, useState, useEffect, useRef } from "react";
+import Link from "next/link";
+import type { Route } from "next";
+import { Activity, Bot, Cable, ChevronRight, FolderOpen, MessageSquarePlus, Plus, Search, SlidersHorizontal, Sparkles, UserCircle2, Users } from "lucide-react";
+import NewWorkspaceModal from "@/sections/modals/NewWorkspaceModal";
+import { useWorkspaces } from "@/lib/workspaces/svc";
 import useNotifications from "@/hooks/useNotifications";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useSettings } from "@/lib/settings/hooks";
 import { MinimalAgent } from "@/lib/agents/types";
 import Text from "@/refresh-components/texts/Text";
@@ -38,6 +43,13 @@ import {
 } from "@/lib/agents/hooks";
 import ProjectFolderButton from "@/sections/sidebar/ProjectFolderButton";
 import CreateProjectModal from "@/sections/modals/CreateProjectModal";
+import UserFilesModal from "@/sections/modals/UserFilesModal";
+import PreviewModal from "@/sections/modals/PreviewModal";
+import { SvgFiles, SvgUser } from "@opal/icons";
+import type { ProjectFile } from "@/providers/ProjectsContext";
+import type { MinimalOnyxDocument } from "@/lib/search/interfaces";
+import { toast } from "@/hooks/useToast";
+import { UserFileStatus } from "@/app/app/projects/projectsService";
 import MoveCustomAgentChatModal from "@/sections/modals/MoveCustomAgentChatModal";
 import { useProjectsContext } from "@/providers/ProjectsContext";
 import { removeChatSessionFromProject } from "@/app/app/projects/projectsService";
@@ -162,7 +174,7 @@ function RecentsSection({
         isOver && "bg-background-tint-03"
       )}
     >
-      <SidebarLayouts.Section title="Recents">
+      <SidebarLayouts.Section title="Your Chats">
         {chatSessions.length === 0 ? (
           <Text as="p" text01 className="px-3">
             Try sending a message! Your chat history will appear here.
@@ -201,7 +213,8 @@ const AppSidebar = memo(function AppSidebarInner() {
   const router = useRouter();
   const combinedSettingsData = useSettings();
   const { newTenantInfo, invitationInfo } = useModalContext();
-  const { setAppMode, reset } = useQueryController();
+  const pathname = usePathname();
+  const { state: queryState, setAppMode, reset } = useQueryController();
 
   // Use SWR hooks for data fetching
   const {
@@ -233,8 +246,17 @@ const AppSidebar = memo(function AppSidebarInner() {
     isLoadingPinnedAgents;
 
   // Still need some context for stateful operations
-  const { refreshCurrentProjectDetails, currentProjectId } =
-    useProjectsContext();
+  const {
+    refreshCurrentProjectDetails,
+    currentProjectId,
+    allRecentFiles,
+    currentMessageFiles,
+    setCurrentMessageFiles,
+    beginUpload,
+    deleteUserFile,
+  } = useProjectsContext();
+  const [previewLibraryFile, setPreviewLibraryFile] =
+    useState<MinimalOnyxDocument | null>(null);
 
   // State for custom agent modal
   const [pendingMoveChatSession, setPendingMoveChatSession] =
@@ -471,6 +493,10 @@ const AppSidebar = memo(function AppSidebarInner() {
   const { isAdmin, isCurator, user } = useUser();
   const activeSidebarTab = useAppFocus();
   const createProjectModal = useCreateModal();
+  const newWorkspaceModal = useCreateModal();
+  const { workspaces } = useWorkspaces();
+  const [workspacesOpen, setWorkspacesOpen] = useState(true);
+  const libraryModal = useCreateModal();
   const showLogoWhenFolded = useShowLogoWhenFolded();
   const defaultAppMode =
     (user?.preferences?.default_app_mode?.toLowerCase() as "chat" | "search") ??
@@ -493,7 +519,7 @@ const AppSidebar = memo(function AppSidebarInner() {
             reset();
           }}
         >
-          New Session
+          New Chat
         </SidebarTab>
       </div>
     );
@@ -574,6 +600,14 @@ const AppSidebar = memo(function AppSidebarInner() {
   const settingsButton = useMemo(
     () => (
       <div>
+        <SidebarTab
+          href="/app/settings/general"
+          icon={SvgSettings}
+          folded={folded}
+          selected={pathname === "/app/settings/general"}
+        >
+          Settings
+        </SidebarTab>
         {(isAdmin || isCurator) && (
           <SidebarTab
             href={
@@ -595,7 +629,7 @@ const AppSidebar = memo(function AppSidebarInner() {
         />
       </div>
     ),
-    [folded, isAdmin, isCurator, handleShowBuildIntro, isOnyxCraftEnabled]
+    [folded, pathname, isAdmin, isCurator, handleShowBuildIntro, isOnyxCraftEnabled]
   );
 
   return (
@@ -603,6 +637,65 @@ const AppSidebar = memo(function AppSidebarInner() {
       <createProjectModal.Provider>
         <CreateProjectModal />
       </createProjectModal.Provider>
+
+      <newWorkspaceModal.Provider>
+        <NewWorkspaceModal />
+      </newWorkspaceModal.Provider>
+
+      {previewLibraryFile && (
+        <PreviewModal
+          presentingDocument={previewLibraryFile}
+          onClose={() => setPreviewLibraryFile(null)}
+        />
+      )}
+
+      <libraryModal.Provider>
+        <UserFilesModal
+          title="Library & Files"
+          description="Browse uploaded documents and images, upload new sources, or attach them directly to your active chat."
+          recentFiles={allRecentFiles}
+          selectedFileIds={currentMessageFiles.map((f) => f.id)}
+          handleUploadChange={(e) => {
+            const picked = e.target.files ? Array.from(e.target.files) : [];
+            if (picked.length > 0) {
+              void beginUpload(picked, currentProjectId);
+            }
+            e.target.value = "";
+          }}
+          onPickRecent={(file: ProjectFile) => {
+            setCurrentMessageFiles((prev) =>
+              prev.some((f) => f.id === file.id) ? prev : [...prev, file]
+            );
+            toast.success(`Attached "${file.name}" to current chat`);
+          }}
+          onUnpickRecent={(file: ProjectFile) => {
+            setCurrentMessageFiles((prev) =>
+              prev.filter((f) => f.id !== file.id)
+            );
+          }}
+          onView={(file: ProjectFile) => {
+            setPreviewLibraryFile({
+              document_id: file.file_id || file.id,
+              semantic_identifier: file.name,
+            });
+          }}
+          onDelete={(file: ProjectFile) => {
+            if (file.status === UserFileStatus.DELETING) return;
+            void deleteUserFile(file.id)
+              .then((res) => {
+                if (!res.has_associations) {
+                  setCurrentMessageFiles((prev) =>
+                    prev.filter((f) => f.id !== file.id)
+                  );
+                  toast.success("File deleted from Library");
+                } else {
+                  toast.error("File is currently used by a project or agent.");
+                }
+              })
+              .catch(() => toast.error("Failed to delete file"));
+          }}
+        />
+      </libraryModal.Provider>
 
       {showMoveCustomAgentModal && (
         <MoveCustomAgentChatModal
@@ -665,25 +758,236 @@ const AppSidebar = memo(function AppSidebarInner() {
           showLogoWhenFolded={showLogoWhenFolded}
           logo={renderAppLogo}
         >
-          <div className="flex flex-col">
-            {newSessionButton}
-            {searchChatsButton}
-            {isOnyxCraftEnabled && buildButton}
-            {folded && moreAgentsButton}
-            {folded && newProjectButton}
-          </div>
+          {folded ? (
+            <div className="flex flex-col">
+              <SidebarTab
+                icon={SvgUser}
+                href="/app/persona"
+                folded
+                selected={pathname === "/app/persona"}
+              >
+                My Persona
+              </SidebarTab>
+              {newSessionButton}
+              {searchChatsButton}
+              <SidebarTab
+                icon={SvgFiles}
+                folded
+                onClick={() => libraryModal.toggle(true)}
+              >
+                Library
+              </SidebarTab>
+              {isOnyxCraftEnabled && buildButton}
+              {moreAgentsButton}
+              {newProjectButton}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2">
+              <Link
+                href="/app/persona"
+                className={cn(
+                  "flex items-center justify-between gap-2 rounded-12 px-2.5 py-1.5 text-[13px] transition-colors",
+                  pathname === "/app/persona"
+                    ? "bg-[#343CED]/10 text-[#343CED] font-semibold shadow-[inset_2px_0_0_0_#343CED] dark:bg-[#8B94FF]/15 dark:text-[#A5ADFF]"
+                    : "font-medium text-text-04 hover:bg-[#F5F3EC] dark:hover:bg-background-tint-02 hover:text-text-05"
+                )}
+              >
+                <span className="inline-flex items-center gap-2 truncate">
+                  <UserCircle2 className="h-4 w-4 shrink-0 text-[#343CED] dark:text-[#8B94FF]" />
+                  <span className="truncate">My persona</span>
+                </span>
+                <span className="rounded-full bg-[#343CED]/10 text-[#343CED] dark:text-[#8B94FF] px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide">
+                  Brain
+                </span>
+              </Link>
+              <div className="flex items-center gap-1.5">
+                <div data-testid="AppSidebar/new-session" className="flex-1 min-w-0">
+                  <Link
+                    href={
+                      combinedSettingsData?.disable_default_assistant && currentAgent
+                        ? `/app?agentId=${currentAgent.id}`
+                        : "/app"
+                    }
+                    onClick={() => {
+                      if (!activeSidebarTab.isNewSession()) return;
+                      setAppMode(defaultAppMode);
+                      reset();
+                    }}
+                    className="group relative flex items-center justify-between gap-2 rounded-16 bg-[#141414] hover:bg-[#23232A] dark:bg-[#343CED] dark:hover:bg-[#272EB8] text-[#FAF9F6] px-3.5 py-2.5 text-[13px] font-semibold shadow-[0_8px_20px_-10px_rgba(20,20,20,0.45)] transition-all"
+                  >
+                    <span className="inline-flex items-center gap-2 truncate">
+                      <MessageSquarePlus className="h-3.5 w-3.5 shrink-0 text-[#8B94FF] dark:text-white" />
+                      <span className="truncate">New Chat</span>
+                    </span>
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#8B94FF] dark:bg-white/90 shrink-0 group-hover:scale-125 transition-transform" />
+                  </Link>
+                </div>
+
+                <ChatSearchCommandMenu
+                  trigger={
+                    <button
+                      type="button"
+                      title="Search Chats"
+                      aria-label="Search Chats"
+                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-16 border border-border-01 bg-background-tint-01/90 hover:bg-background-tint-02 hover:border-[#343CED]/50 text-text-04 hover:text-[#343CED] transition-all cursor-pointer shadow-xs"
+                    >
+                      <Search className="h-3.5 w-3.5" />
+                    </button>
+                  }
+                />
+              </div>
+              {isOnyxCraftEnabled && buildButton}
+            </div>
+          )}
         </SidebarLayouts.Header>
 
         <SidebarLayouts.Body scrollKey="app-sidebar">
           {isLoadingDynamicContent ? null : (
             <>
+              {/* Ether-Precision Workspace Navigation Menu */}
+              {!folded && (
+                <div className="mx-0.5 mt-1 mb-1.5 flex flex-col gap-0.5 rounded-16 border border-[#E6E3DA] dark:border-border-01/80 bg-[#F6F4EE]/75 dark:bg-background-tint-01/65 p-1.5">
+                  <button
+                    type="button"
+                    onClick={() => libraryModal.toggle(true)}
+                    className="flex items-center justify-between gap-2 rounded-12 px-2.5 py-1.5 text-[13px] font-medium text-text-04 hover:bg-background-neutral-00 hover:text-[#343CED] transition-colors cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2.5 truncate">
+                      <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[#343CED] dark:text-[#8B94FF]" />
+                      <span className="truncate">Library &amp; Files</span>
+                    </span>
+                    <span className="rounded-full bg-background-neutral-00 border border-[#E6E3DA] dark:border-border-01 px-1.5 py-0.5 text-[10px] font-mono text-text-03">
+                      {allRecentFiles.length}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAppMode("search");
+                      if (pathname !== "/app") router.push("/app");
+                    }}
+                    className={cn(
+                      "flex items-center justify-between gap-2 rounded-12 px-2.5 py-1.5 text-[13px] transition-colors cursor-pointer",
+                      pathname === "/app" && "appMode" in queryState && queryState.appMode === "search"
+                        ? "bg-[#343CED]/10 text-[#343CED] font-semibold shadow-[inset_2px_0_0_0_#343CED] dark:bg-[#8B94FF]/15 dark:text-[#A5ADFF]"
+                        : "font-medium text-text-04 hover:bg-background-neutral-00 hover:text-[#0B875B]"
+                    )}
+                  >
+                    <span className="inline-flex items-center gap-2.5 truncate">
+                      <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#0B875B] dark:text-[#34D399]" />
+                      <span className="truncate">Deep Research &amp; Search</span>
+                    </span>
+                  </button>
+
+                  <Link
+                    href="/app/agents"
+                    className={cn(
+                      "flex items-center justify-between gap-2 rounded-12 px-2.5 py-1.5 text-[13px] transition-colors",
+                      pathname.startsWith("/app/agents")
+                        ? "bg-[#6D28D9]/10 text-[#6D28D9] font-semibold shadow-[inset_2px_0_0_0_#6D28D9] dark:bg-[#A78BFA]/15 dark:text-[#C4B5FD]"
+                        : "font-medium text-text-04 hover:bg-background-neutral-00 hover:text-[#6D28D9]"
+                    )}
+                  >
+                    <span className="inline-flex items-center gap-2.5 truncate">
+                      <Bot className="h-3.5 w-3.5 shrink-0 text-[#6D28D9] dark:text-[#A78BFA]" />
+                      <span className="truncate">Explore GPTs / Agents</span>
+                    </span>
+                  </Link>
+
+                  <Link
+                    href="/app/settings/connectors"
+                    className={cn(
+                      "flex items-center justify-between gap-2 rounded-12 px-2.5 py-1.5 text-[13px] transition-colors",
+                      pathname === "/app/settings/connectors"
+                        ? "bg-[#0284C7]/10 text-[#0284C7] font-semibold shadow-[inset_2px_0_0_0_#0284C7] dark:bg-[#38BDF8]/15 dark:text-[#7DD3FC]"
+                        : "font-medium text-text-04 hover:bg-background-neutral-00 hover:text-[#0284C7]"
+                    )}
+                  >
+                    <span className="inline-flex items-center gap-2.5 truncate">
+                      <Cable className="h-3.5 w-3.5 shrink-0 text-[#0284C7] dark:text-[#38BDF8]" />
+                      <span className="truncate">Apps &amp; Connectors</span>
+                    </span>
+                  </Link>
+
+                  <Link
+                    href="/app/settings/chat-preferences"
+                    className={cn(
+                      "flex items-center justify-between gap-2 rounded-12 px-2.5 py-1.5 text-[13px] transition-colors",
+                      pathname === "/app/settings/chat-preferences"
+                        ? "bg-[#B45309]/10 text-[#B45309] font-semibold shadow-[inset_2px_0_0_0_#B45309] dark:bg-[#FBBF24]/15 dark:text-[#FCD34D]"
+                        : "font-medium text-text-04 hover:bg-background-neutral-00 hover:text-[#B45309]"
+                    )}
+                  >
+                    <span className="inline-flex items-center gap-2.5 truncate">
+                      <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-[#B45309] dark:text-[#FBBF24]" />
+                      <span className="truncate">Customize AI</span>
+                    </span>
+                  </Link>
+                </div>
+              )}
+
+              {/* Live Workspace Pulse Mini-Card */}
+              {!folded && (
+                <div className="mx-0.5 mt-1 mb-2 rounded-16 border border-[#E6E3DA] dark:border-border-01/85 bg-gradient-to-br from-[#FAF9F6] via-[#F4F1EA] to-[#EEF0FD] dark:from-[#12141E] dark:via-[#161928] dark:to-[#1C2138] p-2.5 shadow-2xs">
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-[#343CED] dark:text-[#8B94FF]">
+                      <Activity className="h-3 w-3" />
+                      Workspace Pulse
+                    </span>
+                    <svg viewBox="0 0 42 14" className="h-3 w-8 shrink-0">
+                      <rect x="2" y="6" width="4" height="8" rx="1.5" fill="#343CED" opacity="0.45" />
+                      <rect x="10" y="3" width="4" height="11" rx="1.5" fill="#343CED" />
+                      <rect x="18" y="5" width="4" height="9" rx="1.5" fill="#0B875B" />
+                      <rect x="26" y="1" width="4" height="13" rx="1.5" fill="#6D28D9" />
+                      <rect x="34" y="6" width="4" height="8" rx="1.5" fill="#343CED" opacity="0.65" />
+                    </svg>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5 text-center">
+                    <div className="rounded-12 bg-white/85 dark:bg-white/6 border border-[#E6E3DA]/80 dark:border-white/10 px-1.5 py-1">
+                      <span className="block text-xs font-bold font-mono text-[#141414] dark:text-white">
+                        {chatSessions.length}
+                      </span>
+                      <span className="block text-[9px] text-text-03">Chats</span>
+                    </div>
+                    <div className="rounded-12 bg-white/85 dark:bg-white/6 border border-[#E6E3DA]/80 dark:border-white/10 px-1.5 py-1">
+                      <span className="block text-xs font-bold font-mono text-[#0B875B] dark:text-[#34D399]">
+                        {projects.length}
+                      </span>
+                      <span className="block text-[9px] text-text-03">Projects</span>
+                    </div>
+                    <Link
+                      href="/app/agents"
+                      className="rounded-12 bg-white/85 dark:bg-white/6 hover:bg-[#ECEEFF] dark:hover:bg-white/12 border border-[#E6E3DA]/80 dark:border-white/10 px-1.5 py-1 transition-colors"
+                    >
+                      <span className="block text-xs font-bold font-mono text-[#343CED] dark:text-[#8B94FF]">
+                        {visibleAgents.length}
+                      </span>
+                      <span className="block text-[9px] text-text-03">Agents</span>
+                    </Link>
+                  </div>
+                </div>
+              )}
+
               {/* Agents */}
               <DndContext
                 sensors={sensors}
                 collisionDetection={closestCenter}
                 onDragEnd={handleAgentDragEnd}
               >
-                <SidebarLayouts.Section title="Agents">
+                <SidebarLayouts.Section
+                  title="GPTs & Agents"
+                  action={
+                    <Link
+                      href="/app/agents/create"
+                      title="Create New Agent"
+                      aria-label="Create New Agent"
+                      className="inline-flex h-6 w-6 items-center justify-center rounded-08 text-text-03 hover:bg-background-tint-02 hover:text-[#343CED] transition-colors"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </Link>
+                  }
+                >
                   <SortableContext
                     items={visibleAgentIds}
                     strategy={verticalListSortingStrategy}
@@ -724,6 +1028,62 @@ const AppSidebar = memo(function AppSidebarInner() {
                   ))}
                   {projects.length === 0 && newProjectButton}
                 </SidebarLayouts.Section>
+
+                {/* Workspaces */}
+                {!folded && (
+                  <div className="px-1 pt-2 pb-1">
+                    <button
+                      type="button"
+                      onClick={() => setWorkspacesOpen((prev) => !prev)}
+                      className="w-full flex items-center justify-between px-2 py-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-text-03 hover:text-text-05 transition-colors"
+                    >
+                      <span>WORKSPACES</span>
+                      <ChevronRight
+                        className={cn(
+                          "h-3.5 w-3.5 transition-transform duration-150",
+                          workspacesOpen && "rotate-90"
+                        )}
+                      />
+                    </button>
+                    {workspacesOpen && (
+                      <div className="mt-1 space-y-0.5">
+                        {workspaces.map((ws) => {
+                          const wsHref = `/app/workspaces/${ws.id}`;
+                          const isActive = pathname === wsHref;
+                          return (
+                            <Link
+                              key={ws.id}
+                              href={wsHref as Route}
+                              className={cn(
+                                "flex items-center justify-between gap-2 rounded-12 px-2.5 py-1.5 text-[13px] transition-colors",
+                                isActive
+                                  ? "bg-[#343CED]/10 text-[#343CED] font-semibold dark:bg-[#343CED]/20 dark:text-[#A5B4FC]"
+                                  : "font-medium text-text-04 hover:bg-background-tint-02 hover:text-text-05"
+                              )}
+                            >
+                              <span className="inline-flex items-center gap-2 truncate">
+                                <Users className="h-3.5 w-3.5 shrink-0 text-text-03" />
+                                <span className="truncate">{ws.name}</span>
+                              </span>
+                              <span className="text-[11px] text-text-03 shrink-0">
+                                {ws.member_count}
+                              </span>
+                            </Link>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          data-testid="AppSidebar/new-workspace"
+                          onClick={() => newWorkspaceModal.toggle(true)}
+                          className="w-full flex items-center gap-2 rounded-12 px-2.5 py-1.5 text-[13px] font-medium text-text-03 hover:bg-background-tint-02 hover:text-text-05 transition-colors text-left"
+                        >
+                          <Plus className="h-3.5 w-3.5 shrink-0" />
+                          <span>New workspace</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Recents */}
                 <RecentsSection

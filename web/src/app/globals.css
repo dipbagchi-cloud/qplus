@@ -14,22 +14,128 @@
 @import "./css/z-index.css" layer(base);
 @config '../../tailwind.config.js';
 
-/*
-  The default border color has changed to `currentcolor` in Tailwind CSS v4,
-  so we've added these compatibility styles to make sure everything still
-  looks the same as it did with Tailwind CSS v3.
+/* Ether-Inspired & Enterprise Precision Design Tokens */
+:root {
+  --glean-blue: #343ced;
+  --glean-blue-hover: #4850f2;
+  --glean-blue-active: #272eb8;
+  --glean-volt: #d8fd49;
+  --glean-oatmeal: #faf9f6;
+  --glean-oatmeal-2: #f2efe7;
+  --glean-ink: #141414;
+  --ether-sand-border: #e6e3da;
+  --ether-emerald: #0b875b;
+  --ether-violet: #6d28d9;
+  --ether-amber: #b45309;
+  --font-dm-sans: var(--font-host-grotesk), "Host Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-hanken-grotesk: var(--font-host-grotesk), "Host Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-dm-mono: var(--font-jetbrains-mono), "JetBrains Mono", "SF Mono", Menlo, monospace;
+  --font-editorial: var(--font-newsreader), Georgia, serif;
+}
 
-  If we ever want to remove these styles, we need to add an explicit border
-  color utility to any element that depends on these defaults.
-*/
-@layer base {
-  *,
-  ::after,
-  ::before,
-  ::backdrop,
-  ::file-selector-button {
-    border-color: var(--color-gray-200, currentcolor);
-  }
+@utility font-editorial {
+  font-family: var(--font-newsreader), Georgia, serif;
+}
+
+.dark {
+  --theme-primary-06: var(--blue-50);
+  --theme-primary-05: var(--blue-45);
+  --theme-primary-04: var(--blue-40);
+}
+
+@utility qplus-hero-surface {
+  background: radial-gradient(
+      circle at 90% 15%,
+      rgba(52, 60, 237, 0.09) 0%,
+      rgba(216, 253, 73, 0.1) 28%,
+      transparent 58%
+    ),
+    linear-gradient(155deg, #ffffff 0%, #f6f3eb 62%, #efebe0 100%);
+}
+
+.dark .qplus-hero-surface {
+  background: radial-gradient(
+      circle at 90% 15%,
+      rgba(72, 80, 242, 0.18) 0%,
+      rgba(216, 253, 73, 0.06) 32%,
+      transparent 60%
+    ),
+    linear-gradient(155deg, #131318 0%, #1b1b22 65%, #191a2e 100%);
+}
+
+/* Luminous Qplus+ Ambient Workspace & Inner-Page Canvas */
+.opal-root-layout {
+  background-color: #faf9f6;
+  background-image:
+    radial-gradient(680px circle at 14% 8%, rgba(52, 60, 237, 0.075), transparent 64%),
+    radial-gradient(560px circle at 88% 84%, rgba(109, 40, 217, 0.055), transparent 62%),
+    radial-gradient(circle, rgba(20, 20, 20, 0.045) 1px, transparent 1px),
+    linear-gradient(155deg, #fcfcfa 0%, #faf9f6 58%, #f3f1ea 100%);
+  background-size:
+    100% 100%,
+    100% 100%,
+    24px 24px,
+    100% 100%;
+}
+
+.dark .opal-root-layout {
+  background-color: #0b0c12;
+  background-image:
+    radial-gradient(640px circle at 18% 10%, rgba(72, 80, 242, 0.19), transparent 65%),
+    radial-gradient(560px circle at 86% 84%, rgba(216, 253, 73, 0.065), transparent 60%),
+    radial-gradient(circle, rgba(255, 255, 255, 0.05) 1px, transparent 1px),
+    linear-gradient(155deg, #0b0c12 0%, #11131c 58%, #151728 100%);
+  background-size:
+    100% 100%,
+    100% 100%,
+    24px 24px,
+    100% 100%;
+}
+
+.opal-root-layout__app,
+.opal-root-layout__main {
+  background: transparent;
+}
+
+.opal-root-layout__header {
+  position: relative;
+  z-index: 30;
+}
+
+/* Inner-Page Theme Presets (controlled by data-qplus-theme on html) */
+html[data-qplus-theme="oatmeal"] .opal-root-layout {
+  background-color: #f6f3eb;
+  background-image:
+    radial-gradient(560px circle at 82% 14%, rgba(216, 253, 73, 0.2), transparent 62%),
+    radial-gradient(circle, rgba(10, 10, 10, 0.06) 1px, transparent 1px),
+    linear-gradient(155deg, #fbf9f4 0%, #f6f3eb 65%, #ede7d7 100%);
+  background-size: 100% 100%, 24px 24px, 100% 100%;
+}
+
+html[data-qplus-theme="volt"] .opal-root-layout {
+  background-color: #f0f6ea;
+  background-image:
+    radial-gradient(660px circle at 85% 15%, rgba(216, 253, 73, 0.42), transparent 62%),
+    radial-gradient(560px circle at 12% 85%, rgba(52, 60, 237, 0.14), transparent 60%),
+    radial-gradient(circle, rgba(11, 135, 91, 0.12) 1px, transparent 1px),
+    linear-gradient(150deg, #f8fcf2 0%, #eef5e6 60%, #e5efe9 100%);
+  background-size: 100% 100%, 100% 100%, 22px 22px, 100% 100%;
+}
+
+html[data-qplus-theme="midnight"] .opal-root-layout,
+html.dark[data-qplus-theme="midnight"] .opal-root-layout {
+  background-color: #070b1a;
+  background-image:
+    radial-gradient(720px circle at 16% 12%, rgba(52, 60, 237, 0.28), transparent 62%),
+    radial-gradient(600px circle at 86% 80%, rgba(216, 253, 73, 0.1), transparent 58%),
+    radial-gradient(circle, rgba(143, 162, 255, 0.08) 1px, transparent 1px),
+    linear-gradient(155deg, #070b1a 0%, #0d1638 58%, #0a0f24 100%);
+  background-size: 100% 100%, 100% 100%, 24px 24px, 100% 100%;
+}
+
+@utility qplus-card-elevated {
+  @apply bg-background-neutral-00 border border-border-01 rounded-16 transition-all duration-200;
+  box-shadow: 0 6px 24px -8px rgba(10, 10, 10, 0.06);
 }
 
 @utility no-scrollbar {
@@ -65,6 +171,11 @@
 @layer base {
   * {
     @apply border-border;
+  }
+
+  html,
+  body {
+    font-family: var(--font-host-grotesk), "Host Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   }
 
   body {
@@ -300,4 +411,45 @@ textarea {
 
 .container {
   margin-bottom: 1rem;
+}
+
+/* Qplus+ 3-Block Logo Preloader Cascade Animation */
+.qplus-preloader-block {
+  opacity: 0;
+  will-change: opacity, transform;
+  animation: qplus-block-cascade 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite both;
+}
+
+.qplus-preloader-block-1 {
+  animation-delay: 0s;
+}
+
+.qplus-preloader-block-2 {
+  animation-delay: 0.16s;
+}
+
+.qplus-preloader-block-3 {
+  animation-delay: 0.32s;
+}
+
+@keyframes qplus-block-cascade {
+  0%,
+  8% {
+    opacity: 0;
+  }
+  24%,
+  58% {
+    opacity: 1;
+  }
+  74%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qplus-preloader-block {
+    animation: none;
+    opacity: 1;
+  }
 }

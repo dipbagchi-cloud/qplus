@@ -2,12 +2,14 @@ import { IconFunctionComponent } from "@opal/types";
 import {
   SvgActions,
   SvgActivity,
+  SvgArrowExchange,
   SvgAudio,
   SvgShareWebhook,
   SvgBarChart,
   SvgBookOpen,
   SvgBubbleText,
   SvgClipboard,
+  SvgClock,
   SvgCpu,
   SvgDownload,
   SvgEmpty,
@@ -17,6 +19,7 @@ import {
   SvgHistory,
   SvgImage,
   SvgMcp,
+  SvgNetworkGraph,
   SvgOnyxOctagon,
   SvgPaintBrush,
   SvgProgressBars,
@@ -65,6 +68,12 @@ export const ADMIN_ROUTES = {
     title: "Document Sets",
     sidebarLabel: "Document Sets",
   },
+  KNOWLEDGE_GRAPH: {
+    path: "/admin/kg",
+    icon: SvgNetworkGraph,
+    title: "Knowledge Graph",
+    sidebarLabel: "Knowledge Graph",
+  },
   DOCUMENT_EXPLORER: {
     path: "/admin/documents/explorer",
     icon: SvgZoomIn,
@@ -82,6 +91,12 @@ export const ADMIN_ROUTES = {
     icon: SvgOnyxOctagon,
     title: "Agents",
     sidebarLabel: "Agents",
+  },
+  WORKFLOWS: {
+    path: "/admin/workflows",
+    icon: SvgClock,
+    title: "Workflows",
+    sidebarLabel: "Workflows",
   },
   SLACK_BOTS: {
     path: "/admin/bots",
@@ -160,6 +175,12 @@ export const ADMIN_ROUTES = {
     icon: SvgSearchMenu,
     title: "Index Settings",
     sidebarLabel: "Index Settings",
+  },
+  DOCUMENT_INDEX_MIGRATION: {
+    path: "/admin/configuration/index-migration",
+    icon: SvgArrowExchange,
+    title: "Document Index Migration",
+    sidebarLabel: "Document Index Migration",
   },
   DOCUMENT_PROCESSING: {
     path: "/admin/configuration/document-processing",
@@ -273,6 +294,7 @@ export const VECTOR_DB_REQUIRED_ROUTE_PREFIXES: readonly string[] = [
   // Covers /sets, /explorer, and /feedback — all require a vector DB.
   ADMIN_ROUTES.DOCUMENTS.path,
   ADMIN_ROUTES.INDEX_SETTINGS.path,
+  ADMIN_ROUTES.DOCUMENT_INDEX_MIGRATION.path,
   "/admin/connector",
   "/admin/federated",
 ];

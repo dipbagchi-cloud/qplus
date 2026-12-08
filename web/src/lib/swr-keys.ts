@@ -81,6 +81,8 @@ export const SWR_KEYS = {
 
   // ── Projects & Files ──────────────────────────────────────────────────────
   userProjects: "/api/user/projects",
+  workspaces: "/api/workspaces",
+  workspaceDetail: (id: string) => `/api/workspaces/${id}`,
   recentFiles: "/api/user/files/recent",
   userPats: "/api/user/pats",
   userPatScopes: "/api/user/pats/scopes",

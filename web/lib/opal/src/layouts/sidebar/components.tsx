@@ -48,7 +48,9 @@ function SidebarRoot({ foldable = false, children }: SidebarRootProps) {
   const closeSidebar = useCallback(() => setFolded(true), [setFolded]);
 
   useEffect(() => {
-    if (!isMobile && !isMediumScreen && !foldable) {
+    if (isMobile) {
+      setFolded(true);
+    } else if (!isMediumScreen && !foldable) {
       setFolded(false);
     }
   }, [isMobile, isMediumScreen, foldable, setFolded]);

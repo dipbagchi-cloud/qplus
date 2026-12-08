@@ -12,10 +12,12 @@ import InputAvatar from "@/refresh-components/inputs/InputAvatar";
 import { cn } from "@opal/utils";
 import { SvgCheckCircle, SvgEdit, SvgUser, SvgX } from "@opal/icons";
 import { ContentAction } from "@opal/layouts";
+import { useSettings } from "@/lib/settings/hooks";
 import { Hoverable } from "@opal/core";
 
 export default function NonAdminStep() {
   const inputRef = useRef<HTMLInputElement>(null);
+  const { appName } = useSettings();
   const { user, refreshUser } = useUser();
   const [name, setName] = useState("");
   const [showHeader, setShowHeader] = useState(false);
@@ -95,7 +97,7 @@ export default function NonAdminStep() {
         >
           <ContentAction
             icon={SvgUser}
-            title="What should Onyx call you?"
+            title={`What should ${appName} call you?`}
             description="We will display this name in the app."
             sizePreset="main-ui"
             variant="section"
