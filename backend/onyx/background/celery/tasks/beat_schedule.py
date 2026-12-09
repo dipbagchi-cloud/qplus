@@ -177,6 +177,26 @@ beat_task_templates: list[dict] = [
             "queue": OnyxCeleryQueues.PRIMARY,
         },
     },
+    {
+        "name": "dispatch-due-agent-workflows",
+        "task": OnyxCeleryTask.AGENT_WORKFLOWS_DISPATCH_DUE,
+        "schedule": timedelta(seconds=30),
+        "options": {
+            "priority": OnyxCeleryPriority.MEDIUM,
+            "expires": 60,
+            "queue": OnyxCeleryQueues.PRIMARY,
+        },
+    },
+    {
+        "name": "check-new-docs-agent-workflows",
+        "task": OnyxCeleryTask.AGENT_WORKFLOWS_CHECK_NEW_DOCS,
+        "schedule": timedelta(seconds=60),
+        "options": {
+            "priority": OnyxCeleryPriority.LOW,
+            "expires": 120,
+            "queue": OnyxCeleryQueues.PRIMARY,
+        },
+    },
     # Sandbox sweep: background-snapshot changed sessions, sleep idle sandboxes.
     {
         "name": "cleanup-idle-sandboxes",

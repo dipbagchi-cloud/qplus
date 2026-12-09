@@ -59,7 +59,7 @@ export default function InfographicShowcase({
                 : "text-[#4A4945] hover:text-[#0A0A0A]"
             )}
           >
-            Qplus+ Context Graph
+            q.core Context Graph
           </button>
           <button
             type="button"

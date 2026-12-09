@@ -64,7 +64,8 @@ export default function Layout({ children }: LayoutProps) {
       <SettingsLayouts.Body>
         <div className="flex flex-col gap-6 pb-20">
           {/* Fluid Floating Pill Navigation */}
-          <div className="sticky top-2 z-20 flex flex-wrap items-center justify-between gap-3 rounded-20 bg-background-neutral-00/85 backdrop-blur-xl border border-border-01 px-3 py-2 shadow-[0_12px_32px_-12px_rgba(10,10,10,0.16)]">
+          <div className="sticky top-0 z-20 pt-2 pb-1 -mx-1 px-1 bg-background-tint-01/90 backdrop-blur-md">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-20 bg-background-neutral-00/90 backdrop-blur-xl border border-border-01 px-3 py-2 shadow-[0_12px_32px_-12px_rgba(10,10,10,0.16)]">
             <nav
               data-testid="settings-left-tab-navigation"
               aria-label="Settings sections"
@@ -110,6 +111,7 @@ export default function Layout({ children }: LayoutProps) {
               <Sparkles className="h-3.5 w-3.5" />
               <span>Return to Notebook</span>
             </Link>
+          </div>
           </div>
 
           {/* Visual Status Infographic Strip */}

@@ -73,7 +73,7 @@ export default function Logo({
               !enterprise?.hide_onyx_branding && (
                 <span className="mt-0.5 inline-flex items-center gap-1 text-[9.5px] font-medium text-text-03 leading-none whitespace-nowrap">
                   <span>Powered by</span>
-                  <span className="inline-flex items-center rounded-[5px] bg-[#252a39] px-1.5 py-[2px] ring-1 ring-black/10 dark:ring-white/15">
+                  <span className="inline-flex items-center rounded-full bg-[#1E2436] px-2 py-[2.5px] ring-1 ring-black/10 dark:ring-white/15 shadow-2xs">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src="/arquon-powered.png"

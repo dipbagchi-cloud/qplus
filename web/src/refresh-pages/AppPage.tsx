@@ -990,18 +990,6 @@ export default function AppPage({ firstMessage }: ChatPageProps) {
                   )}
                 >
                   <div className="relative w-full max-w-(--app-page-main-content-width) flex flex-col">
-                    {/* Scroll to bottom button - positioned absolutely above AppInputBar */}
-                    {appFocus.isChat() && showScrollButton && (
-                      <div className="absolute -top-14 self-center">
-                        <Button
-                          icon={SvgChevronDown}
-                          onClick={handleScrollToBottom}
-                          aria-label="Scroll to bottom"
-                          prominence="secondary"
-                        />
-                      </div>
-                    )}
-
                     {/* OnboardingUI */}
                     {(appFocus.isNewSession() || appFocus.isAgent()) &&
                       (state.phase === "idle" ||
@@ -1045,7 +1033,16 @@ export default function AppPage({ firstMessage }: ChatPageProps) {
                       {(appFocus.isChat() || isPreChatIdle) &&
                         !(state.phase === "idle" && state.appMode === "search") &&
                         liveAgent && (
-                          <div className="pb-1.5 flex justify-end">
+                          <div
+                            className={cn(
+                              "flex justify-end overflow-hidden transition-all duration-150",
+                              currentChatState === "streaming" ||
+                                currentChatState === "loading" ||
+                                currentChatState === "toolBuilding"
+                                ? "max-h-0 opacity-0 pb-0 pointer-events-none"
+                                : "max-h-12 opacity-100 pb-1.5"
+                            )}
+                          >
                             <MultiModelSelector
                               selectedModels={multiModel.selectedModels}
                               onAdd={multiModel.addModel}
@@ -1054,7 +1051,19 @@ export default function AppPage({ firstMessage }: ChatPageProps) {
                             />
                           </div>
                         )}
-                      <AppInputBar
+                      <div className="relative flex flex-col">
+                        {/* Scroll to bottom button - positioned cleanly above AppInputBar */}
+                        {appFocus.isChat() && showScrollButton && (
+                          <div className="absolute -top-10 self-center z-20 transition-all duration-150">
+                            <Button
+                              icon={SvgChevronDown}
+                              onClick={handleScrollToBottom}
+                              aria-label="Scroll to bottom"
+                              prominence="secondary"
+                            />
+                          </div>
+                        )}
+                        <AppInputBar
                         ref={chatInputBarRef}
                         deepResearchEnabled={
                           deepResearchEnabledForCurrentWorkflow
@@ -1092,10 +1101,17 @@ export default function AppPage({ firstMessage }: ChatPageProps) {
                         awaitingPreferredSelection={awaitingPreferredSelection}
                         connectedSourcesCount={sources.length}
                       />
+                      </div>
                       <div
                         className={cn(
                           "transition-all duration-150 ease-in-out overflow-hidden",
-                          appFocus.isChat() ? "h-[14px]" : "h-0"
+                          appFocus.isChat()
+                            ? currentChatState === "streaming" ||
+                              currentChatState === "loading" ||
+                              currentChatState === "toolBuilding"
+                              ? "h-[6px]"
+                              : "h-[10px]"
+                            : "h-0"
                         )}
                       />
                     </div>

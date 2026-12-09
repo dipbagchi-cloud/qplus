@@ -69,7 +69,7 @@ export default function NotebookStudioRail({
 
   useEffect(() => {
     try {
-      const saved = window.localStorage.getItem("qplus_studio_modules_order");
+      const saved = window.localStorage.getItem("qcore_studio_modules_order");
       if (saved) {
         const ids = JSON.parse(saved) as string[];
         const sorted = ids
@@ -88,7 +88,7 @@ export default function NotebookStudioRail({
     setModules(next);
     try {
       window.localStorage.setItem(
-        "qplus_studio_modules_order",
+        "qcore_studio_modules_order",
         JSON.stringify(next.map((m) => m.id))
       );
     } catch {
@@ -298,10 +298,10 @@ export default function NotebookStudioRail({
             </text>
           </g>
 
-          {/* Center Qplus Core */}
+          {/* Center q.core */}
           <circle cx="130" cy="55" r="21" fill="#343CED" />
-          <text x="130" y="58" textAnchor="middle" fontSize="9.5" fontWeight="800" fill="#FFFFFF">
-            Q+ AI
+          <text x="130" y="58" textAnchor="middle" fontSize="9" fontWeight="800" fill="#FFFFFF">
+            q.core
           </text>
 
           {/* Right Outputs */}

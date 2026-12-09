@@ -1,4 +1,4 @@
-/* Qplus Custom Logos */
+/* q.core Custom Logos */
 svg:has(path[d^="M19.1795"]) {
     content: url(/logotype.png) !important;
     display: inline-block !important;

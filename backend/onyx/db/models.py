@@ -6324,3 +6324,425 @@ class SharedWorkspaceChat(Base):
             name="uq_shared_workspace_chat_ws_session",
         ),
     )
+
+
+class AgentWorkflow(Base):
+    """Per-agent (Persona) workflow, schedule, and event-trigger configuration."""
+
+    __tablename__ = "agent_workflow"
+
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, default=uuid4
+    )
+    persona_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("persona.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    )
+    user_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("user.id", ondelete="SET NULL"), nullable=True
+    )
+    mode: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="simple", server_default="simple"
+    )
+    task_prompt: Mapped[str] = mapped_column(
+        Text, nullable=False, default="", server_default=""
+    )
+    steps_json: Mapped[dict | None] = mapped_column(
+        postgresql.JSONB(), nullable=True
+    )
+    review_before_acting: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+
+    # Schedule configuration
+    schedule_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    schedule_frequency: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="weekdays", server_default="weekdays"
+    )
+    schedule_hour: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=8, server_default="8"
+    )
+    schedule_minute: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    schedule_weekdays: Mapped[list[int] | None] = mapped_column(
+        postgresql.JSONB(), nullable=True
+    )
+    schedule_day_of_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    schedule_interval_minutes: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
+    schedule_cron: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    schedule_timezone: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="UTC", server_default="UTC"
+    )
+    next_run_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    # New documents trigger configuration
+    trigger_on_new_docs: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    new_docs_config: Mapped[dict | None] = mapped_column(
+        postgresql.JSONB(), nullable=True
+    )
+
+    catalog_template_id: Mapped[str | None] = mapped_column(
+        String(128), nullable=True
+    )
+    last_run_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    persona: Mapped["Persona"] = relationship("Persona")
+    runs: Mapped[list["AgentWorkflowRun"]] = relationship(
+        "AgentWorkflowRun",
+        back_populates="workflow",
+        cascade="all, delete-orphan",
+    )
+
+    __table_args__ = (
+        Index(
+            "ix_agent_workflow_due",
+            "schedule_enabled",
+            "next_run_at",
+        ),
+    )
+
+
+class AgentWorkflowRun(Base):
+    """Single execution record for an AgentWorkflow."""
+
+    __tablename__ = "agent_workflow_run"
+
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, default=uuid4
+    )
+    workflow_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("agent_workflow.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    persona_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("persona.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    triggered_by_user_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("user.id", ondelete="SET NULL"), nullable=True
+    )
+    chat_session_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("chat_session.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    trigger_source: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="manual", server_default="manual"
+    )
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="queued", server_default="queued"
+    )
+    resolved_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    draft_output: Mapped[str | None] = mapped_column(Text, nullable=True)
+    step_trace: Mapped[list[dict] | None] = mapped_column(
+        postgresql.JSONB(), nullable=True
+    )
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    finished_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    workflow: Mapped["AgentWorkflow"] = relationship(
+        "AgentWorkflow", back_populates="runs"
+    )
+
+    __table_args__ = (
+        Index(
+            "ix_agent_workflow_run_persona_started",
+            "persona_id",
+            desc("started_at"),
+        ),
+        Index(
+            "ix_agent_workflow_run_workflow_started",
+            "workflow_id",
+            desc("started_at"),
+        ),
+    )
+
+
+class LLMTelemetryEvent(Base):
+    """Per-request LLM execution telemetry for cost, tokens, latency, and errors."""
+
+    __tablename__ = "llm_telemetry_event"
+
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, default=uuid4
+    )
+    timestamp: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    user_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("user.id", ondelete="SET NULL"), nullable=True
+    )
+    chat_session_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("chat_session.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    workflow_run_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("agent_workflow_run.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    persona_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("persona.id", ondelete="SET NULL"), nullable=True
+    )
+    provider: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="unknown", server_default="unknown"
+    )
+    model_name: Mapped[str] = mapped_column(
+        String(160), nullable=False, default="unknown", server_default="unknown"
+    )
+    input_tokens: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    output_tokens: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    cached_tokens: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    cost_usd: Mapped[float] = mapped_column(
+        Float, nullable=False, default=0.0, server_default="0.0"
+    )
+    ttft_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="ok", server_default="ok"
+    )
+    error_category: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    citation_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+
+    __table_args__ = (
+        Index("ix_llm_telemetry_timestamp", desc("timestamp")),
+        Index("ix_llm_telemetry_user_time", "user_id", desc("timestamp")),
+        Index("ix_llm_telemetry_model_status", "model_name", "status"),
+    )
+
+
+class InsightsBudgetCap(Base):
+    """Spend and token threshold cap per scope (global, group, user, or model)."""
+
+    __tablename__ = "insights_budget_cap"
+
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, default=uuid4
+    )
+    scope_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    scope_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    scope_label: Mapped[str] = mapped_column(String(160), nullable=False)
+    monthly_limit_usd: Mapped[float] = mapped_column(Float, nullable=False)
+    monthly_token_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    soft_threshold_pct: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=80, server_default="80"
+    )
+    hard_stop: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+
+class InsightsAlertRule(Base):
+    """Alert trigger rule for spend, error rate, latency SLA, or connector health."""
+
+    __tablename__ = "insights_alert_rule"
+
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, default=uuid4
+    )
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    metric: Mapped[str] = mapped_column(String(48), nullable=False)
+    operator: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="gte", server_default="gte"
+    )
+    threshold: Mapped[float] = mapped_column(Float, nullable=False)
+    window_minutes: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=60, server_default="60"
+    )
+    channel: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="in_app", server_default="in_app"
+    )
+    target: Mapped[str] = mapped_column(
+        String(256), nullable=False, default="", server_default=""
+    )
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    last_triggered_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class BrainEvent(Base):
+    """Operational telemetry event for Project Brains and User Brains."""
+
+    __tablename__ = "brain_event"
+
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, default=uuid4
+    )
+    timestamp: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    scope: Mapped[str] = mapped_column(String(16), nullable=False)  # project | user
+    event_type: Mapped[str] = mapped_column(
+        String(24), nullable=False
+    )  # capture | think | search | preinject | learn
+    kind: Mapped[str] = mapped_column(
+        String(48), nullable=False, default="Workspace Note", server_default="Workspace Note"
+    )
+    source: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="Chat", server_default="Chat"
+    )
+    user_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("user.id", ondelete="SET NULL"), nullable=True
+    )
+    project_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("user_project.id", ondelete="SET NULL"), nullable=True
+    )
+    chat_session_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("chat_session.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    hit_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    context_tokens: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    synthesis_tokens: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    cost_usd: Mapped[float] = mapped_column(
+        Float, nullable=False, default=0.0, server_default="0.0"
+    )
+
+    __table_args__ = (
+        Index("ix_brain_event_scope_ts", "scope", desc("timestamp")),
+        Index("ix_brain_event_project_ts", "project_id", desc("timestamp")),
+        Index("ix_brain_event_user_ts", "user_id", desc("timestamp")),
+    )
+
+
+class BrainSettings(Base):
+    """Singleton operational switches for User Brains and Nightly Dreaming."""
+
+    __tablename__ = "brain_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    user_brain_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    auto_capture_facts: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    preinject_persona_context: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    project_cross_sync: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    nightly_pass_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    memory_decay_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    dreaming_grace_period_days: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=3, server_default="3"
+    )
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+
+class BrainNightlyRun(Base):
+    """Audit log of automated nightly or manual User Brain memory consolidation runs."""
+
+    __tablename__ = "brain_nightly_run"
+
+    id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), primary_key=True, default=uuid4
+    )
+    started_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    finished_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    mode: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="nightly", server_default="nightly"
+    )
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="done", server_default="done"
+    )
+    users_processed: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    pages_rewritten: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    pages_merged: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    pages_added: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    pages_archived: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    tokens_used: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    cost_usd: Mapped[float] = mapped_column(
+        Float, nullable=False, default=0.0, server_default="0.0"
+    )

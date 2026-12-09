@@ -297,6 +297,9 @@ class NotificationType(str, Enum):
     SCHEDULED_TASK_AWAITING_APPROVAL = "scheduled_task_awaiting_approval"
     SCHEDULED_TASK_PRE_APPROVED_ACTION = "scheduled_task_pre_approved_action"
     APPROVAL_REQUESTED = "approval_requested"
+    AGENT_WORKFLOW_COMPLETED = "agent_workflow_completed"
+    AGENT_WORKFLOW_FAILED = "agent_workflow_failed"
+    AGENT_WORKFLOW_AWAITING_APPROVAL = "agent_workflow_awaiting_approval"
 
 
 class BlobType(str, Enum):
@@ -645,6 +648,11 @@ class OnyxCeleryTask:
     SCHEDULED_TASKS_DISPATCH_DUE = "scheduled_tasks_dispatch_due"
     SCHEDULED_TASKS_RUN = "scheduled_tasks_run"
     SCHEDULED_TASKS_CLEANUP_STUCK = "scheduled_tasks_cleanup_stuck"
+
+    # Agent workflows & schedules
+    AGENT_WORKFLOWS_DISPATCH_DUE = "agent_workflows_dispatch_due"
+    AGENT_WORKFLOWS_CHECK_NEW_DOCS = "agent_workflows_check_new_docs"
+    AGENT_WORKFLOW_RUN = "agent_workflow_run"
 
     CHECK_FOR_DOCUMENTS_FOR_OPENSEARCH_MIGRATION_TASK = (
         "check_for_documents_for_opensearch_migration_task"

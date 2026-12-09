@@ -22,13 +22,62 @@
 .opal-sidebar-root__column {
   @apply h-screen flex flex-col bg-transparent p-2.5 pr-1.5 shrink-0;
   width: var(--sidebar-width-expanded);
+  font-family: var(--font-hanken-grotesk);
   transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .opal-sidebar-root__column > .opal-sidebar-root__inner {
-  @apply rounded-20 bg-background-neutral-00/84 backdrop-blur-xl border border-border-01/90 shadow-[0_20px_50px_-18px_rgba(10,10,10,0.16)] overflow-hidden pb-2;
+  @apply relative rounded-20 backdrop-blur-xl overflow-hidden pb-2;
+  background: linear-gradient(
+    180deg,
+    #f6f9fe 0%,
+    #f9fbfe 42%,
+    #f4f7fc 100%
+  );
+  border: 1px solid rgba(26, 115, 232, 0.13);
+  box-shadow:
+    0 12px 34px -16px rgba(60, 64, 67, 0.16),
+    0 2px 6px rgba(60, 64, 67, 0.05);
+}
+.dark .opal-sidebar-root__column > .opal-sidebar-root__inner {
+  background: linear-gradient(
+    180deg,
+    rgba(24, 28, 38, 0.96) 0%,
+    rgba(19, 22, 30, 0.97) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 16px 40px -18px rgba(0, 0, 0, 0.55);
+}
+.opal-sidebar-root__column > .opal-sidebar-root__inner::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 130px;
+  pointer-events: none;
+  background: radial-gradient(
+    130% 95% at 20% 0%,
+    rgba(66, 133, 244, 0.14) 0%,
+    rgba(161, 66, 244, 0.07) 45%,
+    rgba(52, 168, 83, 0.04) 75%,
+    transparent 95%
+  );
 }
 .opal-sidebar-root__column[data-folded="true"] {
   width: var(--sidebar-width-folded);
+}
+.opal-sidebar-root__column[data-folded="true"] > .opal-sidebar-root__inner {
+  border-radius: 18px;
+}
+.opal-sidebar-root__column[data-folded="true"] .opal-sidebar-header {
+  @apply gap-2 pb-1.5;
+}
+.opal-sidebar-root__column[data-folded="true"] .opal-sidebar-header__topbar {
+  @apply justify-center px-1.5 pt-2.5;
+}
+.opal-sidebar-root__column[data-folded="true"] .opal-sidebar-header__content {
+  @apply px-1.5 flex flex-col items-center;
+}
+.opal-sidebar-root__column[data-folded="true"] .opal-sidebar-footer {
+  @apply px-1.5 flex flex-col items-center;
 }
 
 /* ---------------------------------------------------------------------------
@@ -86,15 +135,15 @@
    --------------------------------------------------------------------------- */
 
 .opal-sidebar-header {
-  @apply flex flex-col gap-4 pb-2;
+  @apply flex flex-col gap-3 pb-2;
 }
 
 .opal-sidebar-header__topbar {
-  @apply flex flex-row justify-between items-start pt-3 px-2;
+  @apply flex flex-row justify-between items-center pt-3 px-3;
 }
 
 .opal-sidebar-header__content {
-  @apply px-2;
+  @apply px-2.5;
 }
 
 /* Logo: visible by default, hidden on hover while folded */
@@ -120,7 +169,17 @@
    --------------------------------------------------------------------------- */
 
 .opal-sidebar-footer {
-  @apply pt-4 px-2;
+  @apply pt-2 px-2.5 mt-1;
+  border-top: 1px solid rgba(26, 115, 232, 0.1);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.45) 0%,
+    rgba(240, 244, 249, 0.75) 100%
+  );
+}
+.dark .opal-sidebar-footer {
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.02);
 }
 
 /* ---------------------------------------------------------------------------
@@ -134,24 +193,66 @@
 .opal-sidebar-body__scroll {
   @apply flex-1 min-h-0 overflow-y-auto flex flex-col;
 }
+@supports not selector(::-webkit-scrollbar) {
+  .opal-sidebar-body__scroll {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(60, 64, 67, 0.18) transparent;
+  }
+}
+.opal-sidebar-body__scroll::-webkit-scrollbar {
+  width: 4px;
+}
+.opal-sidebar-body__scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.opal-sidebar-body__scroll::-webkit-scrollbar-thumb {
+  background-color: transparent;
+  border-radius: 9999px;
+}
+.opal-sidebar-body__scroll:hover::-webkit-scrollbar-thumb {
+  background-color: rgba(60, 64, 67, 0.22);
+}
+.dark .opal-sidebar-body__scroll:hover::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, 0.2);
+}
 
 .opal-sidebar-body__content {
-  @apply flex-1 flex flex-col px-2 gap-2;
+  @apply flex-1 flex flex-col px-2.5 gap-1.5;
 }
 .opal-sidebar-body__content[data-folded="true"] {
   @apply hidden;
 }
 
 .opal-sidebar-body__spacer {
-  min-height: 2rem;
+  min-height: 1.25rem;
+}
+
+/* Unify typography across SidebarTab, Section headers, and custom menu links */
+.opal-sidebar-root__inner .font-main-ui-body,
+.opal-sidebar-root__inner .font-main-ui-action {
+  font-family: var(--font-hanken-grotesk);
+  font-size: 0.8125rem;
+  line-height: 1.15rem;
+  letter-spacing: -0.006em;
+}
+
+.opal-sidebar-root__inner .font-secondary-body {
+  font-family: var(--font-hanken-grotesk);
 }
 
 .opal-sidebar-body__fade {
-  @apply absolute bottom-0 left-0 right-0 h-4 z-20 pointer-events-none;
+  @apply absolute bottom-0 left-0 right-0 h-6 z-20 pointer-events-none;
   background: linear-gradient(
     to bottom,
     transparent,
-    color-mix(in srgb, var(--background-neutral-00) 65%, transparent)
+    rgba(244, 247, 252, 0.92)
+  );
+}
+.dark .opal-sidebar-body__fade {
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    rgba(19, 22, 30, 0.9)
   );
 }
 
@@ -160,9 +261,22 @@
    --------------------------------------------------------------------------- */
 
 .opal-sidebar-section__header {
-  @apply pl-2 pb-1 pt-2 flex flex-row justify-between items-center;
+  @apply px-2.5 pb-1 pt-3 flex flex-row justify-between items-center;
 }
 
 .opal-sidebar-section__title {
-  @apply flex p-0.5;
+  @apply flex items-center;
+}
+
+.opal-sidebar-section__title .font-secondary-body {
+  font-family: var(--font-hanken-grotesk);
+  font-size: 0.6875rem;
+  line-height: 1rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #5f6368;
+}
+.dark .opal-sidebar-section__title .font-secondary-body {
+  color: #9aa0a6;
 }

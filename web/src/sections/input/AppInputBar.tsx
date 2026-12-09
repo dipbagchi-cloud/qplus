@@ -146,6 +146,47 @@ const AppInputBar = React.memo(
     const { user, isAdmin } = useUser();
     const isAutoSending = useRef(false);
     const inputWrapperRef = useRef<HTMLDivElement>(null);
+    const appFocus = useAppFocus();
+    const isNewSession = appFocus.isNewSession();
+    const { state } = useQueryController();
+    const isClassifying = state.phase === "classifying";
+    const isSearchActive =
+      state.phase === "searching" || state.phase === "search-results";
+    const appMode = state.phase === "idle" ? state.appMode : undefined;
+    const isSearchMode =
+      (isNewSession && appMode === "search") || isSearchActive;
+    const {
+      stopTTS,
+      isTTSPlaying,
+      isManualTTSPlaying,
+      isTTSLoading,
+      isAwaitingAutoPlaybackStart,
+      isTTSMuted,
+      toggleTTSMute,
+    } = useVoiceMode();
+    const isVoicePlaybackActive =
+      isTTSPlaying || isTTSLoading || isAwaitingAutoPlaybackStart;
+    const { currentMessageFiles, setCurrentMessageFiles, currentProjectId } =
+      useProjectsContext();
+    const showFiles = !isSearchMode && currentMessageFiles.length > 0;
+    const [hasInputText, setHasInputText] = useState(
+      Boolean(initialMessage?.trim())
+    );
+    const [expandedWhileGenerating, setExpandedWhileGenerating] =
+      useState(false);
+    const isGenerating =
+      chatState === "streaming" ||
+      chatState === "loading" ||
+      chatState === "toolBuilding";
+    const isSqueezed =
+      !isSearchMode &&
+      isGenerating &&
+      !expandedWhileGenerating &&
+      !hasInputText &&
+      !showFiles &&
+      !isRecording &&
+      !isVoicePlaybackActive;
+
     const {
       ref: inputRef,
       message,
@@ -158,6 +199,7 @@ const AppInputBar = React.memo(
       handleCopy,
       handleCut,
       setCursorToEnd,
+      resize,
       handleTileMouseDown,
       handleTileClick,
       handleTileKeyDown,
@@ -168,8 +210,22 @@ const AppInputBar = React.memo(
     } = useContentEditable({
       initialContent: initialMessage,
       wrapperRef: inputWrapperRef,
+      minHeight: isSqueezed ? 34 : 44,
       pasteTilesEnabled: user?.preferences?.paste_as_tile ?? false,
+      onContentChange: (text) => setHasInputText(Boolean(text.trim())),
     });
+
+    const wasGeneratingRef = useRef(isGenerating);
+    useEffect(() => {
+      if (!isGenerating || (!wasGeneratingRef.current && isGenerating)) {
+        setExpandedWhileGenerating(false);
+      }
+      wasGeneratingRef.current = isGenerating;
+    }, [isGenerating]);
+
+    useEffect(() => {
+      resize();
+    }, [isSqueezed, resize]);
 
     // Keyboard navigation + highlight state for the queued-message bar
     // (shared with the Craft input bar).
@@ -183,31 +239,11 @@ const AppInputBar = React.memo(
     const filesWrapperRef = useRef<HTMLDivElement>(null);
     const filesContentRef = useRef<HTMLDivElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
-    const { state } = useQueryController();
-    const isClassifying = state.phase === "classifying";
-    const isSearchActive =
-      state.phase === "searching" || state.phase === "search-results";
-    const {
-      stopTTS,
-      isTTSPlaying,
-      isManualTTSPlaying,
-      isTTSLoading,
-      isAwaitingAutoPlaybackStart,
-      isTTSMuted,
-      toggleTTSMute,
-    } = useVoiceMode();
     const { sttEnabled } = useVoiceStatus();
     // Show mic button: always if STT configured, or greyed-out for admins to prompt setup
     const showMicButton = sttEnabled || isAdmin;
-    const isVoicePlaybackActive =
-      isTTSPlaying || isTTSLoading || isAwaitingAutoPlaybackStart;
     const isVoicePlaybackControllable = isVoicePlaybackActive && !isRecording;
     const isTTSActuallySpeaking = isTTSPlaying || isManualTTSPlaying;
-    const appFocus = useAppFocus();
-    const isNewSession = appFocus.isNewSession();
-    const appMode = state.phase === "idle" ? state.appMode : undefined;
-    const isSearchMode =
-      (isNewSession && appMode === "search") || isSearchActive;
 
     const handleRecordingChange = useCallback((nextIsRecording: boolean) => {
       setIsRecording((prevIsRecording) => {
@@ -221,6 +257,8 @@ const AppInputBar = React.memo(
     // Wrapper for onSubmit that stops TTS first to prevent overlapping voices
     const handleSubmit = useCallback(
       (text: string) => {
+        setExpandedWhileGenerating(false);
+        setHasInputText(false);
         stopTTS();
         onSubmit(text);
       },
@@ -274,8 +312,6 @@ const AppInputBar = React.memo(
     }, [isNewSession, initialMessage]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const { forcedToolIds, setForcedToolIds } = useForcedTools();
-    const { currentMessageFiles, setCurrentMessageFiles, currentProjectId } =
-      useProjectsContext();
 
     const currentIndexingFiles = useMemo(() => {
       return currentMessageFiles.filter(
@@ -361,7 +397,6 @@ const AppInputBar = React.memo(
 
     // Animate attached files wrapper to its content height so CSS transitions
     // can interpolate between concrete pixel values (0px ↔ Npx).
-    const showFiles = !isSearchMode && currentMessageFiles.length > 0;
     useEffect(() => {
       const wrapper = filesWrapperRef.current;
       const content = filesContentRef.current;
@@ -556,10 +591,10 @@ const AppInputBar = React.memo(
 
     const chatControls = (
       <div
-        {...(isSearchMode ? { inert: true } : {})}
+        {...(isSearchMode || isSqueezed ? { inert: true } : {})}
         className={cn(
           "flex justify-between items-center w-full",
-          isSearchMode
+          isSearchMode || isSqueezed
             ? "opacity-0 p-0 h-0 overflow-hidden pointer-events-none"
             : "opacity-100 p-1 h-11 pointer-events-auto",
           "transition-all duration-150"
@@ -739,7 +774,11 @@ const AppInputBar = React.memo(
                 ? "Waiting for attached file(s) to finish processing"
                 : undefined
             }
-            id="onyx-chat-input-send-button"
+            id={
+              isSearchMode || isSqueezed
+                ? undefined
+                : "onyx-chat-input-send-button"
+            }
             icon={
               isClassifying
                 ? SvgSimpleLoader
@@ -786,7 +825,10 @@ const AppInputBar = React.memo(
             ref={containerRef}
             id="onyx-chat-input"
             className={cn(
-              "relative w-full flex flex-col bg-background-neutral-00 border border-border-01 focus-within:border-theme-primary-05 shadow-[0_14px_38px_-14px_rgba(10,10,10,0.15)] focus-within:shadow-[0_14px_38px_-12px_rgba(52,60,237,0.22)] rounded-20 transition-all duration-150"
+              "relative w-full flex flex-col bg-background-neutral-00 border border-border-01 focus-within:border-theme-primary-05 transition-all duration-150",
+              isSqueezed
+                ? "rounded-2xl shadow-[0_6px_20px_-8px_rgba(10,10,10,0.14)]"
+                : "rounded-20 shadow-[0_14px_38px_-14px_rgba(10,10,10,0.15)] focus-within:shadow-[0_14px_38px_-12px_rgba(52,60,237,0.22)]"
               // # Note (from @raunakab):
               //
               // `shadow-01` extends ~14px below the element (2px offset + 12px blur).
@@ -858,7 +900,10 @@ const AppInputBar = React.memo(
                 <Popover.Anchor asChild>
                   <div
                     ref={inputWrapperRef}
-                    className="px-3 py-2 flex-1 flex h-11 overflow-hidden"
+                    className={cn(
+                      "px-3 flex-1 flex overflow-hidden transition-[height,padding] duration-150 ease-out",
+                      isSqueezed ? "py-1.5 h-[34px]" : "py-2 h-11"
+                    )}
                   >
                     <div
                       ref={inputRef}
@@ -870,11 +915,26 @@ const AppInputBar = React.memo(
                       onPaste={handlePaste}
                       onCopy={handleCopy}
                       onCut={handleCut}
-                      onMouseDown={handleTileMouseDown}
+                      onMouseDown={(event) => {
+                        if (isGenerating) {
+                          setExpandedWhileGenerating(true);
+                        }
+                        handleTileMouseDown(event);
+                      }}
                       onClick={handleTileClick}
-                      onBlur={() => queueNav.setHighlightedIndex(null)}
+                      onBlur={() => {
+                        if (!message.trim()) {
+                          setExpandedWhileGenerating(false);
+                        }
+                        queueNav.setHighlightedIndex(null);
+                      }}
                       onKeyDownCapture={handleKeyDownForPromptShortcuts}
-                      onInput={handleContentEditableInput}
+                      onInput={(event) => {
+                        if (isGenerating) {
+                          setExpandedWhileGenerating(true);
+                        }
+                        handleContentEditableInput(event);
+                      }}
                       onCompositionStart={handleCompositionStart}
                       onCompositionEnd={handleCompositionEnd}
                       className="p-[2px] w-full h-full outline-hidden bg-transparent whitespace-pre-wrap wrap-break-word overflow-y-auto"
@@ -887,15 +947,17 @@ const AppInputBar = React.memo(
                       aria-disabled={disabled}
                       aria-placeholder="How can I help you today?"
                       data-placeholder={
-                        queuedMessages.length > 0 && !message
-                          ? "Press up to edit queued messages"
-                          : isRecording
-                            ? "Listening..."
-                            : isVoicePlaybackActive
-                              ? "Onyx is speaking..."
-                              : isSearchMode
-                                ? "Search connected sources"
-                                : "How can I help you today?"
+                        isSqueezed
+                          ? "Generating response… click or type to queue a follow-up"
+                          : queuedMessages.length > 0 && !message
+                            ? "Press up to edit queued messages"
+                            : isRecording
+                              ? "Listening..."
+                              : isVoicePlaybackActive
+                                ? "Onyx is speaking..."
+                                : isSearchMode
+                                  ? "Search connected sources"
+                                  : "How can I help you today?"
                       }
                       data-empty={!message ? "" : undefined}
                       onKeyDown={(event) => {
@@ -978,6 +1040,32 @@ const AppInputBar = React.memo(
                 </Popover.Content>
               </Popover>
 
+              {isSqueezed && !isSearchMode && (
+                <div className="flex items-center gap-1.5 pr-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExpandedWhileGenerating(true);
+                      inputRef.current?.focus();
+                    }}
+                    className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-background-tint-01/80 border border-border-01/80 px-2.5 py-0.5 text-[11px] font-medium text-text-03 hover:text-text-05 transition-colors cursor-pointer"
+                    title="Click to expand input and queue a follow-up"
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-theme-primary-05 animate-pulse" />
+                    <span>Generating…</span>
+                  </button>
+                  <Button
+                    id="onyx-chat-input-send-button"
+                    icon={SvgStop}
+                    tooltip="Stop generating"
+                    onClick={() => {
+                      stopTTS({ manual: true });
+                      stopGenerating();
+                    }}
+                  />
+                </div>
+              )}
+
               {isSearchMode && (
                 <Section flexDirection="row" width="fit" gap={0}>
                   <Button
@@ -988,7 +1076,11 @@ const AppInputBar = React.memo(
                   />
                   <Button
                     disabled={!message || isClassifying || hasUploadingFiles}
-                    id="onyx-chat-input-send-button"
+                    id={
+              isSearchMode || isSqueezed
+                ? undefined
+                : "onyx-chat-input-send-button"
+            }
                     icon={isClassifying ? SvgSimpleLoader : SvgSearch}
                     onClick={() => {
                       if (chatState == "streaming") {
@@ -1041,6 +1133,7 @@ const AppInputBar = React.memo(
             sessionFileTokenCount={currentSessionFileTokenCount}
             availableContextTokens={availableContextTokens}
             isNewSession={isNewSession}
+            isStreaming={isGenerating}
           />
         )}
       </>

@@ -215,7 +215,7 @@ export default function AiTokenEconomicsPage() {
               Interactive Cost &amp; Yield Simulation
             </span>
             <h2 className="text-3xl sm:text-4xl font-bold text-[#0A0A0A]">
-              Compare generic frontier spend vs Qplus+ architecture.
+              Compare generic frontier spend vs q.core architecture.
             </h2>
             <p className="text-base text-[#4A4945]">
               Adjust your employee count, daily tasks, and architectural optimization
@@ -297,7 +297,7 @@ export default function AiTokenEconomicsPage() {
                 img: "/images/portrait-gtm.jpg",
                 role: "VP of Enterprise GTM",
                 quote:
-                  "Instead of reps burning frontier model tokens pasting huge RFP PDFs, Qplus+ retrieves exact approved security answers in milliseconds.",
+                  "Instead of reps burning frontier model tokens pasting huge RFP PDFs, q.core retrieves exact approved security answers in milliseconds.",
                 metric: "68% lower inference spend across GTM workflows",
               },
               {

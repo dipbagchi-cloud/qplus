@@ -85,8 +85,8 @@ const QUICK_PILLS = [
   { label: "Users", href: "/admin/users" },
 ];
 
-const ADMIN_ORDER_KEY = "qplus_admin_blocks_order";
-const ADMIN_COLLAPSED_KEY = "qplus_admin_hub_collapsed";
+const ADMIN_ORDER_KEY = "qcore_admin_blocks_order";
+const ADMIN_COLLAPSED_KEY = "qcore_admin_hub_collapsed";
 
 function resolveDomain(
   pathname: string

@@ -14,5 +14,15 @@ export default function DynamicMetadata() {
     }
   }, [appName, pathname]);
 
-  return <link rel="icon" href={logoUrl ?? "/onyx.ico"} />;
+  if (logoUrl) {
+    return <link rel="icon" href={logoUrl} />;
+  }
+
+  return (
+    <>
+      <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2" />
+      <link rel="alternate icon" href="/favicon.ico?v=2" />
+      <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" />
+    </>
+  );
 }

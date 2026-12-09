@@ -515,7 +515,7 @@ export default function TokenEconomicsCalculator({
                 fill={precisionRetrieval ? "#343CED" : "#374151"}
               />
               <text x="250" y="44" textAnchor="middle" fontSize="10" fontWeight="800" fill="#FFFFFF">
-                Qplus+ Context
+                q.core Context
               </text>
               <text x="250" y="57" textAnchor="middle" fontSize="9" fontWeight="700" fill="#D8FD49">
                 -{sim.tokenReductionPct}% waste
@@ -585,7 +585,7 @@ export default function TokenEconomicsCalculator({
                 <div className="flex justify-between text-xs text-white">
                   <span className="inline-flex items-center gap-1.5 font-semibold">
                     <SvgSparkle size={13} className="stroke-[#D8FD49]" />
-                    Qplus+ Optimized Architecture
+                    q.core Optimized Architecture
                   </span>
                   <span className="font-mono font-bold text-[#D8FD49]">
                     {formatMoney(sim.optimizedAnnualSpend)} / yr

@@ -1,7 +1,6 @@
 import { SvgUser } from "@opal/icons";
 import { DEFAULT_AVATAR_SIZE_PX } from "@/lib/constants";
 import { getUserEmail, getUserInitials } from "@/lib/user";
-import Text from "@/refresh-components/texts/Text";
 import type { User } from "@/lib/types";
 
 export interface UserAvatarProps {
@@ -36,18 +35,15 @@ export default function UserAvatar({
     <div
       role="img"
       aria-label={`${userEmail} avatar`}
-      className="flex items-center justify-center rounded-full bg-background-neutral-inverted-00"
+      className="flex items-center justify-center rounded-full bg-gradient-to-br from-[#1A73E8] via-[#4F46E5] to-[#7C3AED] text-white font-semibold ring-2 ring-white/85 dark:ring-[#1E2433] shadow-[0_2px_8px_rgba(26,115,232,0.28)]"
       style={{ width: size, height: size }}
     >
-      <Text
-        inverted
-        secondaryAction
-        text05
-        className="select-none"
-        style={{ fontSize: size * 0.4 }}
+      <span
+        className="select-none leading-none tracking-tight text-white"
+        style={{ fontSize: size * 0.38 }}
       >
         {userInitials}
-      </Text>
+      </span>
     </div>
   );
 }

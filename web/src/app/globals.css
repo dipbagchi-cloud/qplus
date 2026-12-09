@@ -43,7 +43,7 @@
   --theme-primary-04: var(--blue-40);
 }
 
-@utility qplus-hero-surface {
+@utility qcore-hero-surface {
   background: radial-gradient(
       circle at 90% 15%,
       rgba(52, 60, 237, 0.09) 0%,
@@ -53,7 +53,7 @@
     linear-gradient(155deg, #ffffff 0%, #f6f3eb 62%, #efebe0 100%);
 }
 
-.dark .qplus-hero-surface {
+.dark .qcore-hero-surface {
   background: radial-gradient(
       circle at 90% 15%,
       rgba(72, 80, 242, 0.18) 0%,
@@ -63,7 +63,7 @@
     linear-gradient(155deg, #131318 0%, #1b1b22 65%, #191a2e 100%);
 }
 
-/* Luminous Qplus+ Ambient Workspace & Inner-Page Canvas */
+/* Luminous q.core Ambient Workspace & Inner-Page Canvas */
 .opal-root-layout {
   background-color: #faf9f6;
   background-image:
@@ -102,8 +102,8 @@
   z-index: 30;
 }
 
-/* Inner-Page Theme Presets (controlled by data-qplus-theme on html) */
-html[data-qplus-theme="oatmeal"] .opal-root-layout {
+/* Inner-Page Theme Presets (controlled by data-qcore-theme on html) */
+html[data-qcore-theme="oatmeal"] .opal-root-layout {
   background-color: #f6f3eb;
   background-image:
     radial-gradient(560px circle at 82% 14%, rgba(216, 253, 73, 0.2), transparent 62%),
@@ -112,7 +112,7 @@ html[data-qplus-theme="oatmeal"] .opal-root-layout {
   background-size: 100% 100%, 24px 24px, 100% 100%;
 }
 
-html[data-qplus-theme="volt"] .opal-root-layout {
+html[data-qcore-theme="volt"] .opal-root-layout {
   background-color: #f0f6ea;
   background-image:
     radial-gradient(660px circle at 85% 15%, rgba(216, 253, 73, 0.42), transparent 62%),
@@ -122,8 +122,8 @@ html[data-qplus-theme="volt"] .opal-root-layout {
   background-size: 100% 100%, 100% 100%, 22px 22px, 100% 100%;
 }
 
-html[data-qplus-theme="midnight"] .opal-root-layout,
-html.dark[data-qplus-theme="midnight"] .opal-root-layout {
+html[data-qcore-theme="midnight"] .opal-root-layout,
+html.dark[data-qcore-theme="midnight"] .opal-root-layout {
   background-color: #070b1a;
   background-image:
     radial-gradient(720px circle at 16% 12%, rgba(52, 60, 237, 0.28), transparent 62%),
@@ -133,7 +133,129 @@ html.dark[data-qplus-theme="midnight"] .opal-root-layout {
   background-size: 100% 100%, 100% 100%, 24px 24px, 100% 100%;
 }
 
-@utility qplus-card-elevated {
+html[data-qcore-theme="glacier"] .opal-root-layout {
+  background-color: #f0f8ff;
+  background-image:
+    radial-gradient(720px circle at 85% 12%, rgba(56, 189, 248, 0.22), transparent 62%),
+    radial-gradient(620px circle at 12% 85%, rgba(52, 60, 237, 0.12), transparent 60%),
+    radial-gradient(circle, rgba(2, 132, 199, 0.06) 1px, transparent 1px),
+    linear-gradient(155deg, #f8fcff 0%, #eef7ff 58%, #e4f1fe 100%);
+  background-size: 100% 100%, 100% 100%, 24px 24px, 100% 100%;
+}
+html.dark[data-qcore-theme="glacier"] .opal-root-layout {
+  background-color: #06131f;
+  background-image:
+    radial-gradient(700px circle at 82% 14%, rgba(56, 189, 248, 0.22), transparent 60%),
+    radial-gradient(620px circle at 16% 82%, rgba(59, 130, 246, 0.18), transparent 60%),
+    linear-gradient(155deg, #050f19 0%, #0a1e30 58%, #071625 100%);
+}
+
+html[data-qcore-theme="rosewood"] .opal-root-layout {
+  background-color: #fdf5f8;
+  background-image:
+    radial-gradient(660px circle at 86% 16%, rgba(236, 72, 153, 0.13), transparent 60%),
+    radial-gradient(580px circle at 14% 84%, rgba(109, 40, 217, 0.1), transparent 60%),
+    linear-gradient(155deg, #fffafd 0%, #fcf2f7 58%, #f5eaf4 100%);
+}
+html.dark[data-qcore-theme="rosewood"] .opal-root-layout {
+  background-color: #160a18;
+  background-image:
+    radial-gradient(680px circle at 82% 14%, rgba(236, 72, 153, 0.2), transparent 60%),
+    radial-gradient(600px circle at 18% 82%, rgba(139, 92, 246, 0.18), transparent 60%),
+    linear-gradient(155deg, #130816 0%, #200e26 58%, #150a1e 100%);
+}
+
+html[data-qcore-theme="emerald"] .opal-root-layout {
+  background-color: #effaf5;
+  background-image:
+    radial-gradient(660px circle at 84% 16%, rgba(16, 185, 129, 0.18), transparent 60%),
+    radial-gradient(560px circle at 14% 82%, rgba(52, 211, 153, 0.14), transparent 60%),
+    linear-gradient(155deg, #f6fdf9 0%, #eaf8f1 58%, #dff4ea 100%);
+}
+html.dark[data-qcore-theme="emerald"] .opal-root-layout {
+  background-color: #041510;
+  background-image:
+    radial-gradient(700px circle at 82% 16%, rgba(16, 185, 129, 0.24), transparent 60%),
+    radial-gradient(580px circle at 16% 84%, rgba(5, 150, 105, 0.18), transparent 60%),
+    linear-gradient(155deg, #03110d 0%, #072219 58%, #041712 100%);
+}
+
+html[data-qcore-theme="nebula"] .opal-root-layout {
+  background-color: #fff8f3;
+  background-image:
+    radial-gradient(680px circle at 84% 14%, rgba(251, 146, 60, 0.16), transparent 60%),
+    radial-gradient(560px circle at 14% 84%, rgba(99, 102, 241, 0.12), transparent 60%),
+    linear-gradient(155deg, #fffcf9 0%, #fef4eb 58%, #f8ede9 100%);
+}
+html.dark[data-qcore-theme="nebula"] .opal-root-layout {
+  background-color: #130c18;
+  background-image:
+    radial-gradient(680px circle at 82% 16%, rgba(249, 115, 22, 0.2), transparent 58%),
+    radial-gradient(620px circle at 18% 82%, rgba(99, 102, 241, 0.22), transparent 60%),
+    linear-gradient(155deg, #100916 0%, #1d1128 58%, #130b20 100%);
+}
+
+html[data-qcore-theme="cyber-slate"] .opal-root-layout {
+  background-color: #f3f6fb;
+  background-image:
+    radial-gradient(720px circle at 85% 14%, rgba(14, 165, 233, 0.14), transparent 60%),
+    radial-gradient(560px circle at 12% 84%, rgba(99, 102, 241, 0.1), transparent 60%),
+    linear-gradient(155deg, #f9fbff 0%, #f1f5f9 60%, #e2e8f0 100%);
+}
+html.dark[data-qcore-theme="cyber-slate"] .opal-root-layout {
+  background-color: #090d16;
+  background-image:
+    radial-gradient(720px circle at 82% 14%, rgba(56, 189, 248, 0.18), transparent 60%),
+    radial-gradient(580px circle at 14% 84%, rgba(99, 102, 241, 0.18), transparent 60%),
+    linear-gradient(155deg, #070a12 0%, #0f172a 60%, #090d16 100%);
+}
+
+html[data-qcore-theme="matcha-cream"] .opal-root-layout {
+  background-color: #f7faef;
+  background-image:
+    radial-gradient(660px circle at 84% 16%, rgba(132, 204, 22, 0.16), transparent 60%),
+    radial-gradient(560px circle at 14% 84%, rgba(16, 185, 129, 0.12), transparent 60%),
+    linear-gradient(155deg, #fcfdf9 0%, #f3f8ea 58%, #e8f2df 100%);
+}
+html.dark[data-qcore-theme="matcha-cream"] .opal-root-layout {
+  background-color: #0b140d;
+  background-image:
+    radial-gradient(660px circle at 84% 16%, rgba(132, 204, 22, 0.16), transparent 60%),
+    radial-gradient(560px circle at 14% 84%, rgba(16, 185, 129, 0.14), transparent 60%),
+    linear-gradient(155deg, #08100a 0%, #101f13 58%, #0a140c 100%);
+}
+
+html[data-qcore-theme="lavender-haze"] .opal-root-layout {
+  background-color: #f6f4ff;
+  background-image:
+    radial-gradient(700px circle at 82% 14%, rgba(167, 139, 250, 0.2), transparent 60%),
+    radial-gradient(580px circle at 16% 84%, rgba(99, 102, 241, 0.14), transparent 60%),
+    linear-gradient(155deg, #fcfbff 0%, #f2eeff 58%, #eae4ff 100%);
+}
+html.dark[data-qcore-theme="lavender-haze"] .opal-root-layout {
+  background-color: #110d1f;
+  background-image:
+    radial-gradient(700px circle at 82% 14%, rgba(167, 139, 250, 0.24), transparent 60%),
+    radial-gradient(580px circle at 16% 84%, rgba(99, 102, 241, 0.2), transparent 60%),
+    linear-gradient(155deg, #0d0a1a 0%, #18122f 58%, #100c22 100%);
+}
+
+html[data-qcore-theme="crimson-velvet"] .opal-root-layout {
+  background-color: #fff5f7;
+  background-image:
+    radial-gradient(680px circle at 84% 16%, rgba(244, 63, 94, 0.14), transparent 60%),
+    radial-gradient(560px circle at 14% 84%, rgba(251, 146, 60, 0.12), transparent 60%),
+    linear-gradient(155deg, #fffafb 0%, #fff0f3 58%, #ffe4ea 100%);
+}
+html.dark[data-qcore-theme="crimson-velvet"] .opal-root-layout {
+  background-color: #1a070e;
+  background-image:
+    radial-gradient(700px circle at 82% 16%, rgba(244, 63, 94, 0.22), transparent 60%),
+    radial-gradient(580px circle at 14% 84%, rgba(251, 113, 133, 0.16), transparent 60%),
+    linear-gradient(155deg, #14050a 0%, #260a15 58%, #18060c 100%);
+}
+
+@utility qcore-card-elevated {
   @apply bg-background-neutral-00 border border-border-01 rounded-16 transition-all duration-200;
   box-shadow: 0 6px 24px -8px rgba(10, 10, 10, 0.06);
 }
@@ -413,26 +535,26 @@ textarea {
   margin-bottom: 1rem;
 }
 
-/* Qplus+ 3-Block Logo Preloader Cascade Animation */
-.qplus-preloader-block {
+/* q.core 3-Block Logo Preloader Cascade Animation */
+.qcore-preloader-block {
   opacity: 0;
   will-change: opacity, transform;
-  animation: qplus-block-cascade 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite both;
+  animation: qcore-block-cascade 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite both;
 }
 
-.qplus-preloader-block-1 {
+.qcore-preloader-block-1 {
   animation-delay: 0s;
 }
 
-.qplus-preloader-block-2 {
+.qcore-preloader-block-2 {
   animation-delay: 0.16s;
 }
 
-.qplus-preloader-block-3 {
+.qcore-preloader-block-3 {
   animation-delay: 0.32s;
 }
 
-@keyframes qplus-block-cascade {
+@keyframes qcore-block-cascade {
   0%,
   8% {
     opacity: 0;
@@ -448,8 +570,205 @@ textarea {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .qplus-preloader-block {
+  .qcore-preloader-block {
     animation: none;
     opacity: 1;
   }
+  .qcore-atm-particle,
+  .qcore-atm-aurora,
+  .qcore-atm-grid-beam,
+  .qcore-atm-firefly {
+    animation: none !important;
+  }
+}
+
+/* ============================================================================
+   Modern Pure-CSS Chat Atmosphere Effects (GPU-Accelerated, Zero Canvas)
+   ============================================================================ */
+
+/* 1. Antigravity Snow — Luminous ice crystals drifting smoothly UPWARD */
+@keyframes qcore-antigravity-rise {
+  0% {
+    transform: translate3d(0, 108vh, 0) scale(0.85) rotate(0deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: var(--atm-opacity, 0.72);
+  }
+  50% {
+    transform: translate3d(var(--atm-sway, 26px), 48vh, 0) scale(1) rotate(180deg);
+  }
+  88% {
+    opacity: var(--atm-opacity, 0.72);
+  }
+  100% {
+    transform: translate3d(calc(var(--atm-sway, 26px) * -0.6), -12vh, 0) scale(0.9) rotate(360deg);
+    opacity: 0;
+  }
+}
+
+/* 2. Winter Cascade — Serene diagonal downward snow fall */
+@keyframes qcore-snow-fall {
+  0% {
+    transform: translate3d(0, -10vh, 0) scale(0.9);
+    opacity: 0;
+  }
+  12% {
+    opacity: var(--atm-opacity, 0.75);
+  }
+  50% {
+    transform: translate3d(var(--atm-sway, 24px), 48vh, 0) scale(1);
+  }
+  88% {
+    opacity: var(--atm-opacity, 0.75);
+  }
+  100% {
+    transform: translate3d(calc(var(--atm-sway, 24px) * 1.4), 108vh, 0) scale(0.85);
+    opacity: 0;
+  }
+}
+
+/* 3. Aurora Borealis Silk Wave */
+@keyframes qcore-aurora-wave {
+  0% {
+    transform: translate3d(-8%, -4%, 0) rotate(-3deg) scale(1);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translate3d(6%, 5%, 0) rotate(4deg) scale(1.08);
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(-8%, -4%, 0) rotate(-3deg) scale(1);
+    opacity: 0.55;
+  }
+}
+
+/* 4. Firefly Bioluminescent Pulse & Rise */
+@keyframes qcore-firefly-float {
+  0% {
+    transform: translate3d(0, 102vh, 0) scale(0.7);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.9;
+  }
+  50% {
+    transform: translate3d(var(--atm-sway, 34px), 50vh, 0) scale(1.25);
+    opacity: 0.4;
+  }
+  80% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate3d(calc(var(--atm-sway, 34px) * -0.8), -8vh, 0) scale(0.65);
+    opacity: 0;
+  }
+}
+
+/* 5. Cyber Blueprint Grid Light Sweep */
+@keyframes qcore-grid-sweep {
+  0% {
+    transform: translate3d(0, -30%, 0);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.65;
+  }
+  80% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: translate3d(0, 130%, 0);
+    opacity: 0;
+  }
+}
+
+.qcore-atm-particle {
+  position: absolute;
+  top: 0;
+  border-radius: 9999px;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+.qcore-atm-antigravity {
+  animation-name: qcore-antigravity-rise;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+.qcore-atm-fall {
+  animation-name: qcore-snow-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+.qcore-atm-firefly {
+  animation-name: qcore-firefly-float;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+}
+
+.qcore-atm-aurora {
+  animation: qcore-aurora-wave 16s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.qcore-atm-grid-beam {
+  animation: qcore-grid-sweep 9s linear infinite;
+  will-change: transform, opacity;
+}
+
+/* 6. Data Filaments (Modern Sleek Fiber-Optic Vertical Streaks) */
+@keyframes qcore-filament-fall {
+  0% {
+    transform: translate3d(0, -18vh, 0);
+    opacity: 0;
+  }
+  15% {
+    opacity: var(--atm-opacity, 0.6);
+  }
+  85% {
+    opacity: var(--atm-opacity, 0.6);
+  }
+  100% {
+    transform: translate3d(0, 112vh, 0);
+    opacity: 0;
+  }
+}
+
+.qcore-atm-filament {
+  position: absolute;
+  top: 0;
+  width: 1.5px;
+  border-radius: 9999px;
+  animation: qcore-filament-fall linear infinite;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+/* 7. Interactive Click / Sonar Ripple Ring */
+@keyframes qcore-ripple-expand {
+  0% {
+    transform: translate(-50%, -50%) scale(0.15);
+    opacity: 0.72;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 0;
+  }
+}
+
+.qcore-atm-ripple {
+  position: absolute;
+  border-radius: 9999px;
+  border: 1.5px solid rgba(52, 60, 237, 0.36);
+  box-shadow: 0 0 24px rgba(56, 189, 248, 0.2);
+  animation: qcore-ripple-expand 1.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  pointer-events: none;
+}
+.dark .qcore-atm-ripple {
+  border-color: rgba(139, 148, 255, 0.45);
+  box-shadow: 0 0 28px rgba(56, 189, 248, 0.28);
 }

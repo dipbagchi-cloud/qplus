@@ -9,7 +9,7 @@ import type {
   SizeVariants,
   WithoutStyles,
 } from "@opal/types";
-import { HtmlHTMLAttributes, useEffect, useRef, useState } from "react";
+import { HtmlHTMLAttributes } from "react";
 import { Content } from "@opal/layouts";
 import { SvgArrowLeft } from "@opal/icons";
 
@@ -44,7 +44,7 @@ function SettingsRoot({ width = "md", ...props }: SettingsRootProps) {
       id="page-wrapper-scroll-container"
       className="w-full h-full flex flex-col items-center overflow-y-auto"
     >
-      <div className={cn("h-full", widthClasses[width])}>
+      <div className={cn("min-h-full flex flex-col", widthClasses[width])}>
         <div {...props} />
       </div>
     </div>
@@ -82,45 +82,16 @@ function SettingsHeader({
   divider,
 }: SettingsHeaderProps) {
   const router = useRouter();
-  const [showShadow, setShowShadow] = useState(false);
-  const headerRef = useRef<HTMLDivElement>(null);
 
-  const isSticky = !!rightChildren;
   const showBackButton = !!backButton;
   const onBack =
     typeof backButton === "function" ? backButton : () => router.back();
 
-  useEffect(() => {
-    if (!isSticky) return;
-
-    const scrollContainer = document.getElementById(
-      "page-wrapper-scroll-container"
-    );
-    if (!scrollContainer) return;
-
-    const handleScroll = () => {
-      setShowShadow(scrollContainer.scrollTop > 0);
-    };
-
-    scrollContainer.addEventListener("scroll", handleScroll);
-    handleScroll();
-
-    return () => scrollContainer.removeEventListener("scroll", handleScroll);
-  }, [isSticky]);
-
   return (
     <div
-      ref={headerRef}
       className={cn(
-        "w-full",
-        isSticky &&
-          cn(
-            "sticky top-2 z-settings-header rounded-20 transition-all",
-            showShadow
-              ? "bg-background-neutral-00/85 backdrop-blur-xl border border-border-01/85 shadow-sm"
-              : "bg-transparent"
-          ),
-        showBackButton && "md:pt-4"
+        "w-full shrink-0",
+        showBackButton && "pt-2 md:pt-3"
       )}
     >
       {showBackButton && (
@@ -131,10 +102,10 @@ function SettingsHeader({
         </div>
       )}
 
-      <Spacer rem={3.25} />
+      <Spacer rem={0.75} />
 
-      <div className="flex flex-col gap-6 px-4">
-        <div className="flex w-full justify-between">
+      <div className="flex flex-col gap-5 px-4">
+        <div className="flex w-full justify-between items-start gap-4">
           <div aria-label="admin-page-title">
             <Content
               icon={Icon}
@@ -152,24 +123,11 @@ function SettingsHeader({
 
       {divider ? (
         <>
-          <Spacer rem={1.5} />
+          <Spacer rem={1.25} />
           <Divider paddingParallel="md" paddingPerpendicular="fit" />
         </>
       ) : (
         <Spacer rem={0.5} />
-      )}
-
-      {isSticky && (
-        <div
-          className={cn(
-            "absolute left-0 right-0 h-2 pointer-events-none transition-opacity duration-300 rounded-b-08 opacity-0",
-            showShadow && "opacity-100"
-          )}
-          style={{
-            background:
-              "linear-gradient(to bottom, var(--mask-02), transparent)",
-          }}
-        />
       )}
     </div>
   );
@@ -183,7 +141,7 @@ function SettingsBody(
   props: WithoutStyles<HtmlHTMLAttributes<HTMLDivElement>>
 ) {
   return (
-    <div className="pt-6 pb-18 px-4 flex flex-col gap-8 w-full" {...props} />
+    <div className="pt-5 pb-24 px-4 flex flex-col gap-8 w-full" {...props} />
   );
 }
 

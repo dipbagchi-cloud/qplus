@@ -226,27 +226,44 @@ export default function AccountPopover({
   return (
     <Popover open={!!popupState} onOpenChange={handlePopoverOpen}>
       <Popover.Trigger asChild>
-        <div id="onyx-user-dropdown">
-          <SidebarTab
-            icon={(props) => (
-              <div className="w-[16px] flex flex-col justify-center items-center">
-                <UserAvatar user={user} {...props} size={props.size} />
-              </div>
-            )}
-            rightChildren={
-              undismissedCount ? (
-                <Section padding={0.5}>
-                  <SvgNotificationBubble count={undismissedCount} />
-                </Section>
-              ) : undefined
-            }
+        {folded ? (
+          <button
+            id="onyx-user-dropdown"
             type="button"
-            selected={!!popupState || appFocus.isUserSettings()}
-            folded={folded}
+            title={userDisplayName}
+            aria-label={userDisplayName}
+            className="relative inline-flex h-10 w-10 items-center justify-center rounded-full hover:bg-[#E9EEF6] dark:hover:bg-white/[0.08] transition-all cursor-pointer"
           >
-            {userDisplayName}
-          </SidebarTab>
-        </div>
+            <UserAvatar user={user} size={30} />
+            {undismissedCount > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] rounded-full bg-[#1A73E8] text-white text-[9.5px] font-bold flex items-center justify-center px-1 ring-2 ring-[#F4F7FC] dark:ring-[#141720] shadow-xs">
+                {undismissedCount > 9 ? "9+" : undismissedCount}
+              </span>
+            )}
+          </button>
+        ) : (
+          <div id="onyx-user-dropdown">
+            <SidebarTab
+              icon={(props) => (
+                <div className="w-[22px] flex flex-col justify-center items-center">
+                  <UserAvatar user={user} {...props} size={22} />
+                </div>
+              )}
+              rightChildren={
+                undismissedCount ? (
+                  <Section padding={0.5}>
+                    <SvgNotificationBubble count={undismissedCount} />
+                  </Section>
+                ) : undefined
+              }
+              type="button"
+              selected={!!popupState || appFocus.isUserSettings()}
+              folded={folded}
+            >
+              {userDisplayName}
+            </SidebarTab>
+          </div>
+        )}
       </Popover.Trigger>
 
       <Popover.Content

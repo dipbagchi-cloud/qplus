@@ -74,7 +74,7 @@ const SvgOnyxLogo = ({
   return (
     <span
       role="img"
-      aria-label={title ?? "Qplus+"}
+      aria-label={title ?? "q.core"}
       className={cn(
         "inline-flex items-center justify-center shrink-0 select-none align-middle",
         className

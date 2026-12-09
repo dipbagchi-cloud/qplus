@@ -130,6 +130,9 @@ from onyx.tools.tool_constructor import construct_tools
 from onyx.tools.tool_constructor import CustomToolConfig
 from onyx.tools.tool_constructor import FileReaderToolConfig
 from onyx.tools.tool_constructor import SearchToolConfig
+from onyx.db.brain import record_brain_event
+from onyx.db.insights import classify_error_category
+from onyx.db.insights import record_llm_telemetry_event
 from onyx.utils.logger import setup_logger
 from onyx.utils.telemetry import mt_cloud_telemetry
 from onyx.utils.timing import log_function_time
@@ -1103,6 +1106,7 @@ def _run_models(
     # Set to True when a model raises an exception (distinct from "still running").
     # Used in the stop-button path to avoid calling completion for errored models.
     model_errored: list[bool] = [False] * n_models
+    model_start_times: list[float] = [time.monotonic()] * n_models
     # Per-model classified (message, error_code, is_retryable), set in _run_model
     # and reused by the streamed packet and the persisted message.
     model_error_info: list[tuple[str, str, bool] | None] = [None] * n_models
@@ -1162,6 +1166,55 @@ def _run_models(
                 llm=setup.llms[model_idx],
                 reserved_tokens=setup.reserved_token_count,
             )
+            elapsed_ms = int((time.monotonic() - model_start_times[model_idx]) * 1000)
+            model_llm = setup.llms[model_idx]
+            with get_session_with_current_tenant() as tel_session:
+                saved_msg = tel_session.get(
+                    ChatMessage, setup.reserved_messages[model_idx].id
+                )
+                out_tok = int(saved_msg.token_count) if saved_msg else 0
+                in_tok = max(0, int(setup.reserved_token_count or 0)) or (out_tok * 3)
+                cit_cnt = len(saved_msg.citations) if saved_msg and saved_msg.citations else 0
+                record_llm_telemetry_event(
+                    tel_session,
+                    user_id=user.id if user else None,
+                    chat_session_id=setup.chat_session.id,
+                    persona_id=setup.persona.id if setup.persona else None,
+                    provider=getattr(model_llm.config, "model_provider", "unknown") or "unknown",
+                    model_name=setup.model_display_names[model_idx],
+                    input_tokens=in_tok,
+                    output_tokens=out_tok,
+                    latency_ms=elapsed_ms,
+                    status="ok" if completed_normally else "cancelled",
+                    citation_count=cit_cnt,
+                )
+                if setup.chat_session.project_id is not None:
+                    record_brain_event(
+                        tel_session,
+                        scope="project",
+                        event_type="capture",
+                        user_id=user.id if user else None,
+                        project_id=setup.chat_session.project_id,
+                        chat_session_id=setup.chat_session.id,
+                        kind="Project",
+                        source="Projects",
+                        hit_count=cit_cnt,
+                        context_tokens=in_tok,
+                        synthesis_tokens=out_tok,
+                    )
+                if setup.user_memory_context is not None:
+                    record_brain_event(
+                        tel_session,
+                        scope="user",
+                        event_type="preinject",
+                        user_id=user.id if user else None,
+                        chat_session_id=setup.chat_session.id,
+                        kind="Workspace Note",
+                        source="Memory",
+                        hit_count=len(setup.user_memory_context.memories or []),
+                        context_tokens=in_tok,
+                        synthesis_tokens=out_tok,
+                    )
         except Exception:
             logger.exception(
                 "%s completion failed for model %d (%s)",
@@ -1194,6 +1247,7 @@ def _run_models(
     def _run_model(model_idx: int) -> None:
         """Run one LLM loop inside a worker thread, writing packets to ``merged_queue``."""
 
+        model_start_times[model_idx] = time.monotonic()
         model_emitter = Emitter(
             model_idx=model_idx,
             merged_queue=merged_queue,
@@ -1325,6 +1379,26 @@ def _run_models(
                     msg.message = error_text
                     msg.error = error_text
                     save_db_session.commit()
+                    elapsed_ms = int(
+                        (time.monotonic() - model_start_times[model_idx]) * 1000
+                    )
+                    err_code = info[1] if info is not None else None
+                    model_llm = setup.llms[model_idx]
+                    record_llm_telemetry_event(
+                        save_db_session,
+                        user_id=user.id if user else None,
+                        chat_session_id=setup.chat_session.id,
+                        persona_id=setup.persona.id if setup.persona else None,
+                        provider=getattr(model_llm.config, "model_provider", "unknown")
+                        or "unknown",
+                        model_name=setup.model_display_names[model_idx],
+                        input_tokens=max(0, int(setup.reserved_token_count or 0)),
+                        output_tokens=0,
+                        latency_ms=elapsed_ms,
+                        status="error",
+                        error_category=classify_error_category(detail, err_code),
+                        error_message=detail,
+                    )
         except Exception:
             logger.exception(
                 "%s error save failed for model %d (%s)",

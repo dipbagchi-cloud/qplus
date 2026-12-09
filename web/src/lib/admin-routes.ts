@@ -4,6 +4,7 @@ import {
   SvgActivity,
   SvgArrowExchange,
   SvgAudio,
+  SvgBell,
   SvgShareWebhook,
   SvgBarChart,
   SvgBookOpen,
@@ -73,6 +74,18 @@ export const ADMIN_ROUTES = {
     icon: SvgNetworkGraph,
     title: "Knowledge Graph",
     sidebarLabel: "Knowledge Graph",
+  },
+  PROJECT_BRAINS: {
+    path: "/admin/knowledge/project-brains",
+    icon: SvgBookOpen,
+    title: "Project brains",
+    sidebarLabel: "Project brains",
+  },
+  USER_BRAINS: {
+    path: "/admin/knowledge/user-brains",
+    icon: SvgUserSync,
+    title: "User brains",
+    sidebarLabel: "User brains",
   },
   DOCUMENT_EXPLORER: {
     path: "/admin/documents/explorer",
@@ -211,6 +224,30 @@ export const ADMIN_ROUTES = {
     icon: SvgActivity,
     title: "Usage Statistics",
     sidebarLabel: "Usage Statistics",
+  },
+  INSIGHTS_OVERVIEW: {
+    path: "/admin/insights/overview",
+    icon: SvgBarChart,
+    title: "Insights Overview",
+    sidebarLabel: "Overview",
+  },
+  INSIGHTS_ANALYTICS: {
+    path: "/admin/insights/analytics",
+    icon: SvgActivity,
+    title: "Insights Analytics",
+    sidebarLabel: "Analytics",
+  },
+  INSIGHTS_SPENDING: {
+    path: "/admin/insights/spending",
+    icon: SvgWallet,
+    title: "Spending & limits",
+    sidebarLabel: "Spending & limits",
+  },
+  INSIGHTS_ALERTS: {
+    path: "/admin/insights/alerts",
+    icon: SvgBell,
+    title: "Alerts",
+    sidebarLabel: "Alerts",
   },
   QUERY_HISTORY: {
     path: "/admin/performance/query-history",

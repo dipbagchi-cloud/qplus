@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useEffect } from "react";
+import { Suspense, use, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAgent } from "@/lib/agents/hooks";
 import AgentEditorPage from "@/refresh-pages/AgentEditorPage";
@@ -36,5 +36,9 @@ export default function Page(props: PageProps) {
   // Show nothing while redirecting or loading
   if (isLoading || !agent) return null;
 
-  return <AgentEditorPage agent={agent} refreshAgent={refresh} />;
+  return (
+    <Suspense fallback={null}>
+      <AgentEditorPage agent={agent} refreshAgent={refresh} />
+    </Suspense>
+  );
 }

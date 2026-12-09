@@ -33,9 +33,10 @@ import { usePathname, useRouter } from "next/navigation";
 import { motion } from "motion/react";
 import WorkspaceAppLauncher from "@/components/WorkspaceAppLauncher";
 import WorkspaceThemeSwitcher from "@/components/WorkspaceThemeSwitcher";
+import ChatAtmosphereBackdrop from "@/components/ChatAtmosphereBackdrop";
 import FloatingWorkspaceDock from "@/components/FloatingWorkspaceDock";
 import { useUser } from "@/providers/UserProvider";
-import { Plus, Settings as SettingsIcon } from "lucide-react";
+import { Plus } from "lucide-react";
 import MoveCustomAgentChatModal from "@/sections/modals/MoveCustomAgentChatModal";
 import ConfirmationModalLayout from "@/refresh-components/layouts/ConfirmationModalLayout";
 import FrostedDiv from "@/refresh-components/FrostedDiv";
@@ -430,15 +431,6 @@ function Header() {
 
               <WorkspaceThemeSwitcher compact />
 
-              <Link
-                href="/app/settings/general"
-                title="Workspace Settings"
-                aria-label="Workspace Settings"
-                className="hidden sm:inline-flex h-8 w-8 items-center justify-center rounded-full text-text-03 hover:bg-background-tint-02 hover:text-text-05 transition-colors"
-              >
-                <SettingsIcon className="h-4 w-4" />
-              </Link>
-
               <WorkspaceAppLauncher />
 
               <Link
@@ -484,7 +476,7 @@ function Footer() {
           //
           // There is a corresponding note inside `AppInputBar.tsx` and `AppPage.tsx`
           // explaining this. Please refer to those notes as well.
-          appFocus.isChat() ? "pb-2" : "py-2"
+          appFocus.isChat() ? "pb-1" : "py-2"
         )}
       >
         <Text font="secondary-action" color="text-03">
@@ -627,24 +619,8 @@ export default function AppChrome({ children }: AppChromeProps) {
               </>
             )}
 
-            {/* Animated Living Luminescence Canvas Orbs */}
-            {!showBackground && (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 z-[-1] overflow-hidden"
-              >
-                <motion.div
-                  animate={{ x: [0, 36, -18, 0], y: [0, 24, -14, 0], scale: [1, 1.1, 0.96, 1] }}
-                  transition={{ duration: 18, repeat: Infinity, ease: "easeInOut" }}
-                  className="absolute -top-28 left-[10%] h-96 w-96 rounded-full bg-[#343CED]/14 dark:bg-[#4850F2]/20 blur-3xl"
-                />
-                <motion.div
-                  animate={{ x: [0, -32, 20, 0], y: [0, -24, 14, 0], scale: [1, 1.12, 0.95, 1] }}
-                  transition={{ duration: 22, repeat: Infinity, ease: "easeInOut" }}
-                  className="absolute bottom-[-12%] right-[12%] h-88 w-88 rounded-full bg-[#D8FD49]/26 dark:bg-[#D8FD49]/8 blur-3xl"
-                />
-              </div>
-            )}
+            {/* Dynamic Pure-CSS Chat Atmosphere & Particle Effect */}
+            {!showBackground && <ChatAtmosphereBackdrop />}
 
             {/* Header */}
             <Header />

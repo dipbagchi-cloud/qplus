@@ -325,7 +325,7 @@ export default function KnowledgeGraphAdminPage() {
           </div>
 
           {exposedLoading ? (
-            <div className="qplus-card-elevated p-6">
+            <div className="qcore-card-elevated p-6">
               <Text as="p" font="main-ui-body" color="text-03">
                 Checking Knowledge Graph availability...
               </Text>
@@ -343,7 +343,7 @@ export default function KnowledgeGraphAdminPage() {
               </Text>
             </div>
           ) : exposed === false ? (
-            <div className="qplus-card-elevated p-6 flex flex-col gap-2">
+            <div className="qcore-card-elevated p-6 flex flex-col gap-2">
               <div className="flex items-center gap-2">
                 <SvgAlertTriangle
                   size={18}
@@ -363,7 +363,7 @@ export default function KnowledgeGraphAdminPage() {
             <>
               {/* Summary stats strip */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="qplus-card-elevated p-4 flex items-center justify-between">
+                <div className="qcore-card-elevated p-4 flex items-center justify-between">
                   <div className="flex flex-col">
                     <span className="text-xs font-medium text-text-03">
                       KG Status
@@ -385,7 +385,7 @@ export default function KnowledgeGraphAdminPage() {
                   </span>
                 </div>
 
-                <div className="qplus-card-elevated p-4 flex flex-col">
+                <div className="qcore-card-elevated p-4 flex flex-col">
                   <span className="text-xs font-medium text-text-03">
                     Active Entity Types
                   </span>
@@ -394,7 +394,7 @@ export default function KnowledgeGraphAdminPage() {
                   </span>
                 </div>
 
-                <div className="qplus-card-elevated p-4 flex flex-col">
+                <div className="qcore-card-elevated p-4 flex flex-col">
                   <span className="text-xs font-medium text-text-03">
                     Tracked Sources
                   </span>
@@ -406,7 +406,7 @@ export default function KnowledgeGraphAdminPage() {
 
               {/* Tab 1: Configuration */}
               {activeTab === "config" && (
-                <div className="qplus-card-elevated p-6 flex flex-col gap-5">
+                <div className="qcore-card-elevated p-6 flex flex-col gap-5">
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-01 pb-4">
                     <div className="flex flex-col gap-0.5">
                       <Text as="h2" font="heading-h3" color="text-05">
@@ -456,7 +456,7 @@ export default function KnowledgeGraphAdminPage() {
                           type="text"
                           value={vendor}
                           onChange={(e) => setVendor(e.target.value)}
-                          placeholder="e.g. Qplus+"
+                          placeholder="e.g. q.core"
                           className="input-normal rounded-08 px-3 py-2 text-sm text-text-05 outline-none"
                         />
                       </label>
@@ -481,7 +481,7 @@ export default function KnowledgeGraphAdminPage() {
                           type="text"
                           value={vendorDomains}
                           onChange={(e) => setVendorDomains(e.target.value)}
-                          placeholder="e.g. qplus.ai, qplus.io"
+                          placeholder="e.g. qcore.ai, qcore.io"
                           className="input-normal rounded-08 px-3 py-2 text-sm text-text-05 outline-none"
                         />
                       </label>
@@ -515,7 +515,7 @@ export default function KnowledgeGraphAdminPage() {
 
               {/* Tab 2: Entity Types (Two-Column Split Pattern) */}
               {activeTab === "entities" && (
-                <div className="qplus-card-elevated overflow-hidden">
+                <div className="qcore-card-elevated overflow-hidden">
                   {!config?.enabled ? (
                     <div className="p-6">
                       <Text as="p" font="main-ui-body" color="text-03">
@@ -632,13 +632,13 @@ export default function KnowledgeGraphAdminPage() {
               {activeTab === "sources" && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   {!config?.enabled ? (
-                    <div className="qplus-card-elevated p-6 sm:col-span-2 lg:col-span-3">
+                    <div className="qcore-card-elevated p-6 sm:col-span-2 lg:col-span-3">
                       <Text as="p" font="main-ui-body" color="text-03">
                         Enable Knowledge Graph to view per-source entity counts.
                       </Text>
                     </div>
                   ) : sourceStats.length === 0 ? (
-                    <div className="qplus-card-elevated p-6 sm:col-span-2 lg:col-span-3">
+                    <div className="qcore-card-elevated p-6 sm:col-span-2 lg:col-span-3">
                       <Text as="p" font="main-ui-body" color="text-03">
                         No indexed entity statistics found yet.
                       </Text>
@@ -647,7 +647,7 @@ export default function KnowledgeGraphAdminPage() {
                     sourceStats.map((stat) => (
                       <div
                         key={stat.source_name}
-                        className="qplus-card-elevated p-5 flex flex-col gap-2"
+                        className="qcore-card-elevated p-5 flex flex-col gap-2"
                       >
                         <div className="flex items-center justify-between">
                           <span className="text-sm font-bold text-text-05 capitalize">

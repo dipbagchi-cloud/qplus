@@ -54,7 +54,9 @@ const CSP_HEADER = [
 // broader match doesn't change its behavior. Matchers must be static strings —
 // no JS runs before `config` is read.
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+  matcher: [
+    "/((?!_next/static|_next/image|favicon.ico|favicon.svg|onyx.ico|apple-touch-icon.png).*)",
+  ],
 };
 
 // Enterprise Edition specific routes (ONLY these get /ee rewriting)

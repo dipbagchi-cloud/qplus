@@ -34,6 +34,7 @@ interface ContextOperationBarProps {
   sessionFileTokenCount: number;
   availableContextTokens: number;
   isNewSession: boolean;
+  isStreaming?: boolean;
 }
 
 export default function ContextOperationBar({
@@ -44,6 +45,7 @@ export default function ContextOperationBar({
   sessionFileTokenCount,
   availableContextTokens,
   isNewSession,
+  isStreaming = false,
 }: ContextOperationBarProps) {
   const messageHistory = useCurrentMessageHistory();
   const { llmProviders: agentProviders, isLoading: isLoadingAgentProviders } =
@@ -225,11 +227,26 @@ export default function ContextOperationBar({
     cand.modelName === currentModelName &&
     (!llmManager.currentLlm.name || cand.providerName === llmManager.currentLlm.name);
 
+  const isCompactChat = !isNewSession && !expanded;
+
   return (
-    <div className="w-full pt-2 flex flex-col gap-2">
+    <div
+      {...(isStreaming ? { inert: true } : {})}
+      className={cn(
+        "w-full flex flex-col transition-all duration-200 ease-in-out overflow-hidden",
+        isStreaming
+          ? "max-h-0 opacity-0 pt-0 gap-0 pointer-events-none"
+          : isCompactChat
+            ? "max-h-20 opacity-100 pt-1.5 gap-1"
+            : "max-h-[900px] opacity-100 pt-2 gap-2"
+      )}
+    >
       {/* Top Segmented Context & Token Budget Meter */}
       <div
-        className="w-full h-1.5 rounded-full bg-[#E8E5DC] dark:bg-white/10 overflow-hidden flex items-center gap-[1px]"
+        className={cn(
+          "w-full rounded-full bg-[#E8E5DC] dark:bg-white/10 overflow-hidden flex items-center gap-[1px] transition-all duration-150",
+          isCompactChat ? "h-1" : "h-1.5"
+        )}
         title={`Total context: ~${formatTokenCount(breakdown.totalInputTokens)} input tokens`}
       >
         <span
@@ -261,6 +278,44 @@ export default function ContextOperationBar({
       </div>
 
       {/* Compact Telemetry & Strategy Pills Row */}
+      {isCompactChat ? (
+        <div className="flex items-center justify-between gap-2 px-0.5 text-[11px] text-text-03">
+          <div className="flex items-center gap-2 min-w-0 truncate">
+            <span className="font-mono">
+              ~{formatTokenCount(breakdown.totalInputTokens)} tokens
+            </span>
+            <span>·</span>
+            <span className="font-medium text-text-04 truncate">
+              {activeCandidate?.isLocal
+                ? "Local · Free"
+                : `about ${activeCost.formattedRange}`}
+            </span>
+            {balancedRec && (
+              <>
+                <span className="hidden sm:inline">·</span>
+                <button
+                  type="button"
+                  onClick={() => handleSelectCandidate(balancedRec.candidate)}
+                  className="hidden sm:inline-flex items-center gap-1 text-[#272EB8] dark:text-[#A5ADFF] hover:underline cursor-pointer truncate"
+                >
+                  <Scale className="h-3 w-3 shrink-0" />
+                  <span className="truncate">
+                    {balancedRec.candidate.displayName}
+                  </span>
+                </button>
+              </>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={toggleExpanded}
+            className="inline-flex items-center gap-1 text-[11px] font-medium text-text-03 hover:text-text-05 transition-colors cursor-pointer shrink-0"
+          >
+            <span>Model & context</span>
+            <ChevronDown className="h-3 w-3" />
+          </button>
+        </div>
+      ) : (
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
           {/* Token & Cost Summary Pill */}
@@ -364,6 +419,7 @@ export default function ContextOperationBar({
           )}
         </button>
       </div>
+      )}
 
       {/* Expanded Two-Column Context & Model Switcher Drawer */}
       {expanded && (

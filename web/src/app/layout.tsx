@@ -21,7 +21,7 @@ import AppHealthBanner from "@/sections/AppHealthBanner";
 import LicenseExpiryBanner from "@/sections/LicenseExpiryBanner";
 import ProductGatingWrapper from "@/providers/ProductGatingWrapper";
 import SWRConfigProvider from "@/providers/SWRConfigProvider";
-import { QPlusPreloaderOverlay } from "@/components/QPlusPreloader";
+import { QCorePreloaderOverlay } from "@/components/QCorePreloader";
 
 const hostGrotesk = Host_Grotesk({
   subsets: ["latin"],
@@ -87,6 +87,9 @@ export default function Layout({ children }: LayoutProps) {
           name="viewport"
           content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=0, interactive-widget=resizes-content"
         />
+        <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2" />
+        <link rel="alternate icon" href="/favicon.ico?v=2" />
+        <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" />
 
         {GTM_ENABLED && (
           <Script
@@ -124,7 +127,7 @@ export default function Layout({ children }: LayoutProps) {
                     <PostHogRuntimeInitializer />
                     <CustomAnalyticsScript />
                     <PostHogPageTracker />
-                    <QPlusPreloaderOverlay />
+                    <QCorePreloaderOverlay />
                     <div id={MODAL_ROOT_ID} className="h-screen w-screen">
                       <ProductGatingWrapper>{children}</ProductGatingWrapper>
                     </div>

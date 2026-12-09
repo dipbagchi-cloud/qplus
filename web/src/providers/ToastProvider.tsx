@@ -87,7 +87,7 @@ function ToastContainer() {
   return (
     <div
       data-testid="toast-container"
-      className="fixed bottom-4 right-4 z-(--z-toast) flex flex-col gap-2 items-end max-w-(--toast-width) w-full"
+      className="fixed bottom-20 right-4 sm:right-6 z-(--z-toast) flex flex-col gap-2 items-end max-w-(--toast-width) w-full"
     >
       {visible.map((t) => {
         const isTruncatable = t.message.length > MAX_TOAST_MESSAGE_LENGTH;

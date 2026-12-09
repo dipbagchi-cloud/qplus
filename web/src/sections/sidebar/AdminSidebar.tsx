@@ -34,6 +34,7 @@ import { useShowLogoWhenFolded } from "@/lib/sidebar/hooks";
 import { cn, markdown } from "@opal/utils";
 
 const SECTIONS = {
+  INSIGHTS: "Insights",
   CHAT_SETTINGS: "Chat Settings",
   AGENTS_AND_ACTIONS: "Agents & Actions",
   CONNECTORS_AND_KNOWLEDGE: "Connectors & Knowledge",
@@ -47,6 +48,12 @@ const SECTION_ACCENTS: Record<
   string,
   { dot: string; iconTint: string; activeBg: string; activeText: string }
 > = {
+  [SECTIONS.INSIGHTS]: {
+    dot: "bg-[#6D28D9]",
+    iconTint: "text-[#6D28D9] dark:text-[#A78BFA]",
+    activeBg: "bg-[#6D28D9]/10 dark:bg-[#A78BFA]/15",
+    activeText: "text-[#6D28D9] dark:text-[#C4B5FD]",
+  },
   [SECTIONS.CHAT_SETTINGS]: {
     dot: "bg-[#343CED]",
     iconTint: "text-[#343CED] dark:text-[#8B94FF]",
@@ -122,9 +129,17 @@ function buildItems(
     });
   };
 
+  // 0. Insights (Admin only)
+  if (!isCurator) {
+    add(SECTIONS.INSIGHTS, ADMIN_ROUTES.INSIGHTS_OVERVIEW);
+    add(SECTIONS.INSIGHTS, ADMIN_ROUTES.INSIGHTS_ANALYTICS);
+    add(SECTIONS.INSIGHTS, ADMIN_ROUTES.INSIGHTS_SPENDING);
+    add(SECTIONS.INSIGHTS, ADMIN_ROUTES.INSIGHTS_ALERTS);
+  }
+
   // 1. Chat Settings (Admin only)
   if (!isCurator) {
-    addGated(SECTIONS.CHAT_SETTINGS, ADMIN_ROUTES.USAGE, Tier.BUSINESS);
+    add(SECTIONS.CHAT_SETTINGS, ADMIN_ROUTES.USAGE);
     add(SECTIONS.CHAT_SETTINGS, ADMIN_ROUTES.LLM_MODELS);
     add(SECTIONS.CHAT_SETTINGS, ADMIN_ROUTES.WEB_SEARCH);
     add(SECTIONS.CHAT_SETTINGS, ADMIN_ROUTES.IMAGE_GENERATION);
@@ -158,6 +173,10 @@ function buildItems(
   }
   if (!isCurator && kgExposed) {
     add(SECTIONS.CONNECTORS_AND_KNOWLEDGE, ADMIN_ROUTES.KNOWLEDGE_GRAPH);
+  }
+  if (!isCurator) {
+    add(SECTIONS.CONNECTORS_AND_KNOWLEDGE, ADMIN_ROUTES.PROJECT_BRAINS);
+    add(SECTIONS.CONNECTORS_AND_KNOWLEDGE, ADMIN_ROUTES.USER_BRAINS);
   }
 
   // 4. Access & Extensions
@@ -390,14 +409,14 @@ export default function AdminSidebar() {
                       href={item.link as Route}
                       scroll={false}
                       className={cn(
-                        "group flex items-center justify-between gap-2 rounded-12 px-2.5 py-1.5 text-[13px] transition-all",
+                        "group flex items-center justify-between gap-2 rounded-10 px-2.5 py-[7px] text-[13px] leading-[18px] tracking-[-0.006em] transition-all",
                         isSelected
                           ? cn(
                               accent.activeBg,
                               accent.activeText,
-                              "font-semibold shadow-[inset_2px_0_0_0_currentColor]"
+                              "font-semibold ring-1 ring-current/20"
                             )
-                          : "font-medium text-text-04 hover:bg-[#F5F3EC]/90 dark:hover:bg-background-tint-02 hover:text-text-05"
+                          : "font-medium text-text-04 hover:bg-[#F3F0E8]/80 dark:hover:bg-background-tint-02 hover:text-text-05"
                       )}
                     >
                       <span className="inline-flex items-center gap-2.5 min-w-0">

@@ -3,7 +3,21 @@
 import { useCallback, memo, useMemo, useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import type { Route } from "next";
-import { Activity, Bot, Cable, ChevronRight, FolderOpen, MessageSquarePlus, Plus, Search, SlidersHorizontal, Sparkles, UserCircle2, Users } from "lucide-react";
+import {
+  Bot,
+  Cable,
+  ChevronRight,
+  FolderOpen,
+  FolderPlus,
+  MessageSquarePlus,
+  Plus,
+  Search,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  UserCircle2,
+  Users,
+} from "lucide-react";
 import NewWorkspaceModal from "@/sections/modals/NewWorkspaceModal";
 import { useWorkspaces } from "@/lib/workspaces/svc";
 import useNotifications from "@/hooks/useNotifications";
@@ -45,7 +59,6 @@ import ProjectFolderButton from "@/sections/sidebar/ProjectFolderButton";
 import CreateProjectModal from "@/sections/modals/CreateProjectModal";
 import UserFilesModal from "@/sections/modals/UserFilesModal";
 import PreviewModal from "@/sections/modals/PreviewModal";
-import { SvgFiles, SvgUser } from "@opal/icons";
 import type { ProjectFile } from "@/providers/ProjectsContext";
 import type { MinimalOnyxDocument } from "@/lib/search/interfaces";
 import { toast } from "@/hooks/useToast";
@@ -66,7 +79,7 @@ import {
   showErrorNotification,
 } from "@/lib/sidebar/utils";
 import { handleMoveOperation } from "@/lib/sidebar/svc";
-import { SidebarTab } from "@opal/components";
+import { SidebarTab, Tooltip } from "@opal/components";
 import { ChatSession } from "@/app/app/interfaces";
 import { useUser } from "@/providers/UserProvider";
 import useAppFocus from "@/hooks/useAppFocus";
@@ -74,12 +87,9 @@ import { useCreateModal } from "@/refresh-components/contexts/ModalContext";
 import { useModalContext } from "@/components/context/ModalContext";
 import {
   SvgDevKit,
-  SvgEditBig,
   SvgFolderPlus,
   SvgMoreHorizontal,
   SvgOnyxOctagon,
-  SvgSearchMenu,
-  SvgSettings,
 } from "@opal/icons";
 import SidebarTabSkeleton from "@/refresh-components/skeletons/SidebarTabSkeleton";
 import BuildModeIntroBackground from "@/app/craft/components/IntroBackground";
@@ -501,35 +511,10 @@ const AppSidebar = memo(function AppSidebarInner() {
   const defaultAppMode =
     (user?.preferences?.default_app_mode?.toLowerCase() as "chat" | "search") ??
     "chat";
-  const newSessionButton = useMemo(() => {
-    const href =
-      combinedSettingsData?.disable_default_assistant && currentAgent
-        ? `/app?agentId=${currentAgent.id}`
-        : "/app";
-    return (
-      <div data-testid="AppSidebar/new-session">
-        <SidebarTab
-          icon={SvgEditBig}
-          folded={folded}
-          href={href}
-          selected={activeSidebarTab.isNewSession()}
-          onClick={() => {
-            if (!activeSidebarTab.isNewSession()) return;
-            setAppMode(defaultAppMode);
-            reset();
-          }}
-        >
-          New Chat
-        </SidebarTab>
-      </div>
-    );
-  }, [
-    folded,
-    activeSidebarTab,
-    combinedSettingsData,
-    currentAgent,
-    defaultAppMode,
-  ]);
+  const newSessionHref =
+    combinedSettingsData?.disable_default_assistant && currentAgent
+      ? `/app?agentId=${currentAgent.id}`
+      : "/app";
 
   const buildButton = useMemo(
     () => (
@@ -547,18 +532,6 @@ const AppSidebar = memo(function AppSidebarInner() {
     [folded]
   );
 
-  const searchChatsButton = useMemo(
-    () => (
-      <ChatSearchCommandMenu
-        trigger={
-          <SidebarTab icon={SvgSearchMenu} folded={folded}>
-            Search Chats
-          </SidebarTab>
-        }
-      />
-    ),
-    [folded]
-  );
   const moreAgentsButton = useMemo(
     () => (
       <div data-testid="AppSidebar/more-agents">
@@ -597,30 +570,41 @@ const AppSidebar = memo(function AppSidebarInner() {
     setShowIntroAnimation(true);
   }, []);
 
+  const adminPanelHref = isCurator
+    ? "/admin/agents"
+    : "/admin/configuration/language-models";
+  const adminPanelLabel = isAdmin ? "Admin Panel" : "Curator Panel";
+
   const settingsButton = useMemo(
     () => (
-      <div>
-        <SidebarTab
-          href="/app/settings/general"
-          icon={SvgSettings}
-          folded={folded}
-          selected={pathname === "/app/settings/general"}
-        >
-          Settings
-        </SidebarTab>
-        {(isAdmin || isCurator) && (
-          <SidebarTab
-            href={
-              isCurator
-                ? "/admin/agents"
-                : "/admin/configuration/language-models"
-            }
-            icon={SvgSettings}
-            folded={folded}
-          >
-            {isAdmin ? "Admin Panel" : "Curator Panel"}
-          </SidebarTab>
+      <div
+        className={cn(
+          "flex flex-col gap-1",
+          folded && "items-center"
         )}
+      >
+        {(isAdmin || isCurator) &&
+          (folded ? (
+            <Tooltip tooltip={adminPanelLabel} side="right">
+              <Link
+                href={adminPanelHref as Route}
+                aria-label={adminPanelLabel}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#EDF2FA] dark:bg-white/[0.08] text-[#1A73E8] dark:text-[#8AB4F8] hover:bg-[#D3E3FD] dark:hover:bg-[#1A73E8]/25 transition-all shadow-2xs"
+              >
+                <ShieldCheck className="h-[17px] w-[17px]" />
+              </Link>
+            </Tooltip>
+          ) : (
+            <Link
+              href={adminPanelHref as Route}
+              className="group flex items-center gap-2.5 rounded-full px-2 py-1.5 text-[13px] font-medium text-[#3C4043] dark:text-[#E3E3E3] hover:bg-[#E9EEF6] dark:hover:bg-white/[0.06] transition-all"
+            >
+              <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#E8F0FE] text-[#1A73E8] dark:bg-[#1A73E8]/20 dark:text-[#8AB4F8] transition-transform group-hover:scale-105">
+                <ShieldCheck className="h-3.5 w-3.5" />
+              </span>
+              <span className="truncate">{adminPanelLabel}</span>
+            </Link>
+          ))}
         <AccountPopover
           folded={folded}
           onShowBuildIntro={
@@ -629,7 +613,15 @@ const AppSidebar = memo(function AppSidebarInner() {
         />
       </div>
     ),
-    [folded, pathname, isAdmin, isCurator, handleShowBuildIntro, isOnyxCraftEnabled]
+    [
+      folded,
+      isAdmin,
+      isCurator,
+      adminPanelHref,
+      adminPanelLabel,
+      handleShowBuildIntro,
+      isOnyxCraftEnabled,
+    ]
   );
 
   return (
@@ -759,48 +751,161 @@ const AppSidebar = memo(function AppSidebarInner() {
           logo={renderAppLogo}
         >
           {folded ? (
-            <div className="flex flex-col">
-              <SidebarTab
-                icon={SvgUser}
-                href="/app/persona"
-                folded
-                selected={pathname === "/app/persona"}
-              >
-                My Persona
-              </SidebarTab>
-              {newSessionButton}
-              {searchChatsButton}
-              <SidebarTab
-                icon={SvgFiles}
-                folded
-                onClick={() => libraryModal.toggle(true)}
-              >
-                Library
-              </SidebarTab>
+            <div className="flex flex-col items-center gap-2 pt-0.5">
+              {/* Primary Google Gemini Squircle FAB */}
+              <div data-testid="AppSidebar/new-session">
+                <Tooltip tooltip="New chat" side="right">
+                  <Link
+                    href={newSessionHref as Route}
+                    onClick={() => {
+                      if (!activeSidebarTab.isNewSession()) return;
+                      setAppMode(defaultAppMode);
+                      reset();
+                    }}
+                    aria-label="New chat"
+                    className={cn(
+                      "inline-flex h-10 w-10 items-center justify-center rounded-[14px] bg-gradient-to-br from-[#D3E3FD] via-[#DCE8FD] to-[#E8DDFD] hover:from-[#C2D9FC] hover:to-[#DFD0FC] dark:from-[#263B5E] dark:to-[#312E63] text-[#0B57D0] dark:text-[#D3E3FD] ring-1 ring-[#A8C7FA]/75 dark:ring-[#7CACF8]/35 shadow-[0_3px_12px_-2px_rgba(26,115,232,0.28)] hover:shadow-[0_6px_16px_-2px_rgba(26,115,232,0.36)] hover:scale-[1.06] transition-all duration-150",
+                      activeSidebarTab.isNewSession() &&
+                        "ring-2 ring-[#1A73E8]/55"
+                    )}
+                  >
+                    <MessageSquarePlus className="h-[18px] w-[18px]" />
+                  </Link>
+                </Tooltip>
+              </div>
+
+              {/* Search Chats Circle */}
+              <ChatSearchCommandMenu
+                trigger={
+                  <button
+                    type="button"
+                    title="Search Chats (⌘K)"
+                    aria-label="Search Chats"
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#DCE3EE] dark:border-white/10 bg-white/95 dark:bg-white/[0.06] hover:bg-[#E8F0FE] hover:border-[#A8C7FA] text-[#444746] dark:text-[#C4C7C5] hover:text-[#1A73E8] shadow-2xs hover:scale-[1.06] transition-all cursor-pointer"
+                  >
+                    <Search className="h-4 w-4" />
+                  </button>
+                }
+              />
+
+              <div className="w-6 h-px bg-[#DCE3EE]/90 dark:bg-white/10 my-0.5" />
+
+              {/* Google Material You Color-Coded Mini-Rail Icons */}
+              <Tooltip tooltip="My persona · Brain" side="right">
+                <Link
+                  href="/app/persona"
+                  aria-label="My persona"
+                  className={cn(
+                    "inline-flex h-9 w-9 items-center justify-center rounded-full transition-all duration-150 hover:scale-[1.07]",
+                    pathname === "/app/persona"
+                      ? "bg-[#D3E3FD] text-[#0B57D0] ring-2 ring-[#1A73E8]/40 shadow-xs"
+                      : "bg-[#E8F0FE] text-[#1A73E8] hover:bg-[#D2E3FC] dark:bg-[#1A73E8]/20 dark:text-[#8AB4F8]"
+                  )}
+                >
+                  <UserCircle2 className="h-[17px] w-[17px]" />
+                </Link>
+              </Tooltip>
+
+              <Tooltip tooltip="Library & Files" side="right">
+                <button
+                  type="button"
+                  onClick={() => libraryModal.toggle(true)}
+                  aria-label="Library & Files"
+                  className="relative inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#FEF7E0] text-[#E37400] hover:bg-[#FEEFC3] dark:bg-[#F9AB00]/20 dark:text-[#FDD663] hover:scale-[1.07] transition-all duration-150 cursor-pointer"
+                >
+                  <FolderOpen className="h-[17px] w-[17px]" />
+                  {allRecentFiles.length > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] rounded-full bg-[#E37400] text-white text-[9px] font-bold flex items-center justify-center px-1 ring-2 ring-[#F6F9FE] dark:ring-[#141720]">
+                      {allRecentFiles.length}
+                    </span>
+                  )}
+                </button>
+              </Tooltip>
+
+              <Tooltip tooltip="Deep Research & Search" side="right">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAppMode("search");
+                    if (pathname !== "/app") router.push("/app");
+                  }}
+                  aria-label="Deep Research & Search"
+                  className={cn(
+                    "inline-flex h-9 w-9 items-center justify-center rounded-full transition-all duration-150 hover:scale-[1.07] cursor-pointer",
+                    pathname === "/app" &&
+                      "appMode" in queryState &&
+                      queryState.appMode === "search"
+                      ? "bg-[#C4EED0] text-[#0D652D] ring-2 ring-[#34A853]/45 shadow-xs"
+                      : "bg-[#E6F4EA] text-[#137333] hover:bg-[#CEEAD6] dark:bg-[#34A853]/20 dark:text-[#81C995]"
+                  )}
+                >
+                  <Sparkles className="h-[17px] w-[17px]" />
+                </button>
+              </Tooltip>
+
+              <Tooltip tooltip="Explore Agents" side="right">
+                <Link
+                  href="/app/agents"
+                  aria-label="Explore Agents"
+                  className={cn(
+                    "inline-flex h-9 w-9 items-center justify-center rounded-full transition-all duration-150 hover:scale-[1.07]",
+                    pathname.startsWith("/app/agents")
+                      ? "bg-[#E9D5FF] text-[#681DA8] ring-2 ring-[#A142F4]/40 shadow-xs"
+                      : "bg-[#F3E8FD] text-[#8430CE] hover:bg-[#E9D5FF] dark:bg-[#A142F4]/20 dark:text-[#D7AEFB]"
+                  )}
+                >
+                  <Bot className="h-[17px] w-[17px]" />
+                </Link>
+              </Tooltip>
+
+              <Tooltip tooltip="Apps & Connectors" side="right">
+                <Link
+                  href="/app/settings/connectors"
+                  aria-label="Apps & Connectors"
+                  className={cn(
+                    "inline-flex h-9 w-9 items-center justify-center rounded-full transition-all duration-150 hover:scale-[1.07]",
+                    pathname === "/app/settings/connectors"
+                      ? "bg-[#C2E7FF] text-[#005766] ring-2 ring-[#24C1E0]/45 shadow-xs"
+                      : "bg-[#E4F7FB] text-[#007B83] hover:bg-[#CBF0F8] dark:bg-[#24C1E0]/20 dark:text-[#78D9EC]"
+                  )}
+                >
+                  <Cable className="h-[17px] w-[17px]" />
+                </Link>
+              </Tooltip>
+
+              <Tooltip tooltip="Customize AI" side="right">
+                <Link
+                  href="/app/settings/chat-preferences"
+                  aria-label="Customize AI"
+                  className={cn(
+                    "inline-flex h-9 w-9 items-center justify-center rounded-full transition-all duration-150 hover:scale-[1.07]",
+                    pathname === "/app/settings/chat-preferences"
+                      ? "bg-[#FAD2CF] text-[#A50E0E] ring-2 ring-[#EA4335]/40 shadow-xs"
+                      : "bg-[#FCE8E6] text-[#C5221F] hover:bg-[#FAD2CF] dark:bg-[#EA4335]/20 dark:text-[#F28B82]"
+                  )}
+                >
+                  <SlidersHorizontal className="h-[17px] w-[17px]" />
+                </Link>
+              </Tooltip>
+
               {isOnyxCraftEnabled && buildButton}
-              {moreAgentsButton}
-              {newProjectButton}
+
+              <div className="w-6 h-px bg-[#DCE3EE]/90 dark:bg-white/10 my-0.5" />
+
+              <Tooltip tooltip="New Project" side="right">
+                <button
+                  type="button"
+                  onClick={() => createProjectModal.toggle(true)}
+                  aria-label="New Project"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-dashed border-[#A8C7FA] dark:border-[#8AB4F8]/40 bg-white/80 dark:bg-white/[0.04] text-[#1A73E8] dark:text-[#8AB4F8] hover:bg-[#E8F0FE] dark:hover:bg-[#1A73E8]/20 hover:scale-[1.06] transition-all cursor-pointer"
+                >
+                  <FolderPlus className="h-[16px] w-[16px]" />
+                </button>
+              </Tooltip>
             </div>
           ) : (
-            <div className="flex flex-col gap-2">
-              <Link
-                href="/app/persona"
-                className={cn(
-                  "flex items-center justify-between gap-2 rounded-12 px-2.5 py-1.5 text-[13px] transition-colors",
-                  pathname === "/app/persona"
-                    ? "bg-[#343CED]/10 text-[#343CED] font-semibold shadow-[inset_2px_0_0_0_#343CED] dark:bg-[#8B94FF]/15 dark:text-[#A5ADFF]"
-                    : "font-medium text-text-04 hover:bg-[#F5F3EC] dark:hover:bg-background-tint-02 hover:text-text-05"
-                )}
-              >
-                <span className="inline-flex items-center gap-2 truncate">
-                  <UserCircle2 className="h-4 w-4 shrink-0 text-[#343CED] dark:text-[#8B94FF]" />
-                  <span className="truncate">My persona</span>
-                </span>
-                <span className="rounded-full bg-[#343CED]/10 text-[#343CED] dark:text-[#8B94FF] px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide">
-                  Brain
-                </span>
-              </Link>
-              <div className="flex items-center gap-1.5">
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center gap-2">
                 <div data-testid="AppSidebar/new-session" className="flex-1 min-w-0">
                   <Link
                     href={
@@ -813,13 +918,12 @@ const AppSidebar = memo(function AppSidebarInner() {
                       setAppMode(defaultAppMode);
                       reset();
                     }}
-                    className="group relative flex items-center justify-between gap-2 rounded-16 bg-[#141414] hover:bg-[#23232A] dark:bg-[#343CED] dark:hover:bg-[#272EB8] text-[#FAF9F6] px-3.5 py-2.5 text-[13px] font-semibold shadow-[0_8px_20px_-10px_rgba(20,20,20,0.45)] transition-all"
+                    className="group relative flex h-10 items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#D3E3FD] via-[#DEEAFD] to-[#D6E2FE] hover:from-[#C2D9FC] hover:to-[#CADBFC] dark:from-[#263B5E] dark:to-[#203354] dark:hover:from-[#2E466F] dark:hover:to-[#284068] text-[#041E49] dark:text-[#D3E3FD] px-3.5 text-[13.5px] font-semibold tracking-[-0.01em] ring-1 ring-[#A8C7FA]/55 dark:ring-[#7CACF8]/30 shadow-[0_2px_8px_-2px_rgba(26,115,232,0.22),0_1px_2px_rgba(60,64,67,0.08)] hover:shadow-[0_4px_14px_-3px_rgba(26,115,232,0.3)] transition-all duration-150"
                   >
-                    <span className="inline-flex items-center gap-2 truncate">
-                      <MessageSquarePlus className="h-3.5 w-3.5 shrink-0 text-[#8B94FF] dark:text-white" />
-                      <span className="truncate">New Chat</span>
+                    <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-white/95 dark:bg-[#16233B] text-[#1A73E8] dark:text-[#8AB4F8] shadow-2xs transition-transform duration-150 group-hover:scale-105">
+                      <MessageSquarePlus className="h-3.5 w-3.5" />
                     </span>
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#8B94FF] dark:bg-white/90 shrink-0 group-hover:scale-125 transition-transform" />
+                    <span className="truncate">New chat</span>
                   </Link>
                 </div>
 
@@ -827,11 +931,11 @@ const AppSidebar = memo(function AppSidebarInner() {
                   trigger={
                     <button
                       type="button"
-                      title="Search Chats"
+                      title="Search Chats (⌘K)"
                       aria-label="Search Chats"
-                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-16 border border-border-01 bg-background-tint-01/90 hover:bg-background-tint-02 hover:border-[#343CED]/50 text-text-04 hover:text-[#343CED] transition-all cursor-pointer shadow-xs"
+                      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#DCE3EE] dark:border-white/10 bg-white/95 dark:bg-white/[0.06] hover:bg-[#E8F0FE] dark:hover:bg-[#1A73E8]/20 hover:border-[#A8C7FA] text-[#444746] dark:text-[#C4C7C5] hover:text-[#1A73E8] dark:hover:text-[#8AB4F8] transition-all cursor-pointer shadow-[0_1px_3px_rgba(60,64,67,0.08)]"
                     >
-                      <Search className="h-3.5 w-3.5" />
+                      <Search className="h-4 w-4" />
                     </button>
                   }
                 />
@@ -844,21 +948,55 @@ const AppSidebar = memo(function AppSidebarInner() {
         <SidebarLayouts.Body scrollKey="app-sidebar">
           {isLoadingDynamicContent ? null : (
             <>
-              {/* Ether-Precision Workspace Navigation Menu */}
+              {/* Google Material You Workspace Navigation */}
               {!folded && (
-                <div className="mx-0.5 mt-1 mb-1.5 flex flex-col gap-0.5 rounded-16 border border-[#E6E3DA] dark:border-border-01/80 bg-[#F6F4EE]/75 dark:bg-background-tint-01/65 p-1.5">
+                <nav
+                  aria-label="Workspace navigation"
+                  className="flex flex-col gap-0.5 pb-2 border-b border-[#DCE3EE]/70 dark:border-white/[0.08]"
+                >
+                  <Link
+                    href="/app/persona"
+                    className={cn(
+                      "group flex items-center justify-between gap-2 rounded-full px-2 py-1.5 text-[13px] leading-[18px] tracking-[-0.006em] transition-all duration-150",
+                      pathname === "/app/persona"
+                        ? "bg-[#D3E3FD]/85 text-[#041E49] font-semibold shadow-2xs dark:bg-[#1A73E8]/25 dark:text-[#D3E3FD]"
+                        : "font-medium text-[#3C4043] dark:text-[#E3E3E3] hover:bg-[#E9EEF6] dark:hover:bg-white/[0.06]"
+                    )}
+                  >
+                    <span className="inline-flex items-center gap-2.5 truncate">
+                      <span
+                        className={cn(
+                          "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-transform duration-150 group-hover:scale-105",
+                          pathname === "/app/persona"
+                            ? "bg-white text-[#1A73E8] dark:bg-[#1A73E8]/35 dark:text-[#A8C7FA]"
+                            : "bg-[#E8F0FE] text-[#1A73E8] dark:bg-[#1A73E8]/20 dark:text-[#8AB4F8]"
+                        )}
+                      >
+                        <UserCircle2 className="h-3.5 w-3.5" />
+                      </span>
+                      <span className="truncate">My persona</span>
+                    </span>
+                    <span className="rounded-full bg-gradient-to-r from-[#E8F0FE] to-[#F3E8FD] dark:from-[#1A73E8]/25 dark:to-[#A142F4]/25 text-[#1967D2] dark:text-[#A8C7FA] ring-1 ring-[#D2E3FC] dark:ring-[#8AB4F8]/25 px-2 py-[1px] text-[9.5px] font-semibold uppercase tracking-[0.06em]">
+                      Brain
+                    </span>
+                  </Link>
+
                   <button
                     type="button"
                     onClick={() => libraryModal.toggle(true)}
-                    className="flex items-center justify-between gap-2 rounded-12 px-2.5 py-1.5 text-[13px] font-medium text-text-04 hover:bg-background-neutral-00 hover:text-[#343CED] transition-colors cursor-pointer"
+                    className="group flex items-center justify-between gap-2 rounded-full px-2 py-1.5 text-[13px] leading-[18px] tracking-[-0.006em] font-medium text-[#3C4043] dark:text-[#E3E3E3] hover:bg-[#E9EEF6] dark:hover:bg-white/[0.06] transition-all duration-150 cursor-pointer"
                   >
                     <span className="inline-flex items-center gap-2.5 truncate">
-                      <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[#343CED] dark:text-[#8B94FF]" />
+                      <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#FEF7E0] text-[#E37400] dark:bg-[#F9AB00]/20 dark:text-[#FDD663] transition-transform duration-150 group-hover:scale-105">
+                        <FolderOpen className="h-3.5 w-3.5" />
+                      </span>
                       <span className="truncate">Library &amp; Files</span>
                     </span>
-                    <span className="rounded-full bg-background-neutral-00 border border-[#E6E3DA] dark:border-border-01 px-1.5 py-0.5 text-[10px] font-mono text-text-03">
-                      {allRecentFiles.length}
-                    </span>
+                    {allRecentFiles.length > 0 && (
+                      <span className="rounded-full bg-white/95 dark:bg-white/10 border border-[#DCE3EE] dark:border-white/10 px-2 py-[1px] text-[10.5px] font-medium tabular-nums text-[#444746] dark:text-[#C4C7C5]">
+                        {allRecentFiles.length}
+                      </span>
+                    )}
                   </button>
 
                   <button
@@ -868,14 +1006,23 @@ const AppSidebar = memo(function AppSidebarInner() {
                       if (pathname !== "/app") router.push("/app");
                     }}
                     className={cn(
-                      "flex items-center justify-between gap-2 rounded-12 px-2.5 py-1.5 text-[13px] transition-colors cursor-pointer",
+                      "group flex items-center justify-between gap-2 rounded-full px-2 py-1.5 text-[13px] leading-[18px] tracking-[-0.006em] transition-all duration-150 cursor-pointer",
                       pathname === "/app" && "appMode" in queryState && queryState.appMode === "search"
-                        ? "bg-[#343CED]/10 text-[#343CED] font-semibold shadow-[inset_2px_0_0_0_#343CED] dark:bg-[#8B94FF]/15 dark:text-[#A5ADFF]"
-                        : "font-medium text-text-04 hover:bg-background-neutral-00 hover:text-[#0B875B]"
+                        ? "bg-[#C4EED0]/85 text-[#072711] font-semibold shadow-2xs dark:bg-[#34A853]/25 dark:text-[#C4EED0]"
+                        : "font-medium text-[#3C4043] dark:text-[#E3E3E3] hover:bg-[#E9EEF6] dark:hover:bg-white/[0.06]"
                     )}
                   >
                     <span className="inline-flex items-center gap-2.5 truncate">
-                      <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#0B875B] dark:text-[#34D399]" />
+                      <span
+                        className={cn(
+                          "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-transform duration-150 group-hover:scale-105",
+                          pathname === "/app" && "appMode" in queryState && queryState.appMode === "search"
+                            ? "bg-white text-[#137333] dark:bg-[#34A853]/35 dark:text-[#81C995]"
+                            : "bg-[#E6F4EA] text-[#137333] dark:bg-[#34A853]/20 dark:text-[#81C995]"
+                        )}
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                      </span>
                       <span className="truncate">Deep Research &amp; Search</span>
                     </span>
                   </button>
@@ -883,29 +1030,52 @@ const AppSidebar = memo(function AppSidebarInner() {
                   <Link
                     href="/app/agents"
                     className={cn(
-                      "flex items-center justify-between gap-2 rounded-12 px-2.5 py-1.5 text-[13px] transition-colors",
+                      "group flex items-center justify-between gap-2 rounded-full px-2 py-1.5 text-[13px] leading-[18px] tracking-[-0.006em] transition-all duration-150",
                       pathname.startsWith("/app/agents")
-                        ? "bg-[#6D28D9]/10 text-[#6D28D9] font-semibold shadow-[inset_2px_0_0_0_#6D28D9] dark:bg-[#A78BFA]/15 dark:text-[#C4B5FD]"
-                        : "font-medium text-text-04 hover:bg-background-neutral-00 hover:text-[#6D28D9]"
+                        ? "bg-[#E9D5FF]/75 text-[#3B0764] font-semibold shadow-2xs dark:bg-[#A142F4]/25 dark:text-[#E9D5FF]"
+                        : "font-medium text-[#3C4043] dark:text-[#E3E3E3] hover:bg-[#E9EEF6] dark:hover:bg-white/[0.06]"
                     )}
                   >
                     <span className="inline-flex items-center gap-2.5 truncate">
-                      <Bot className="h-3.5 w-3.5 shrink-0 text-[#6D28D9] dark:text-[#A78BFA]" />
-                      <span className="truncate">Explore GPTs / Agents</span>
+                      <span
+                        className={cn(
+                          "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-transform duration-150 group-hover:scale-105",
+                          pathname.startsWith("/app/agents")
+                            ? "bg-white text-[#8430CE] dark:bg-[#A142F4]/35 dark:text-[#D7AEFB]"
+                            : "bg-[#F3E8FD] text-[#8430CE] dark:bg-[#A142F4]/20 dark:text-[#D7AEFB]"
+                        )}
+                      >
+                        <Bot className="h-3.5 w-3.5" />
+                      </span>
+                      <span className="truncate">Explore Agents</span>
                     </span>
+                    {visibleAgents.length > 0 && (
+                      <span className="rounded-full bg-white/95 dark:bg-white/10 border border-[#DCE3EE] dark:border-white/10 px-2 py-[1px] text-[10.5px] font-medium tabular-nums text-[#444746] dark:text-[#C4C7C5]">
+                        {visibleAgents.length}
+                      </span>
+                    )}
                   </Link>
 
                   <Link
                     href="/app/settings/connectors"
                     className={cn(
-                      "flex items-center justify-between gap-2 rounded-12 px-2.5 py-1.5 text-[13px] transition-colors",
+                      "group flex items-center justify-between gap-2 rounded-full px-2 py-1.5 text-[13px] leading-[18px] tracking-[-0.006em] transition-all duration-150",
                       pathname === "/app/settings/connectors"
-                        ? "bg-[#0284C7]/10 text-[#0284C7] font-semibold shadow-[inset_2px_0_0_0_#0284C7] dark:bg-[#38BDF8]/15 dark:text-[#7DD3FC]"
-                        : "font-medium text-text-04 hover:bg-background-neutral-00 hover:text-[#0284C7]"
+                        ? "bg-[#C2E7FF]/85 text-[#001D35] font-semibold shadow-2xs dark:bg-[#24C1E0]/25 dark:text-[#C2E7FF]"
+                        : "font-medium text-[#3C4043] dark:text-[#E3E3E3] hover:bg-[#E9EEF6] dark:hover:bg-white/[0.06]"
                     )}
                   >
                     <span className="inline-flex items-center gap-2.5 truncate">
-                      <Cable className="h-3.5 w-3.5 shrink-0 text-[#0284C7] dark:text-[#38BDF8]" />
+                      <span
+                        className={cn(
+                          "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-transform duration-150 group-hover:scale-105",
+                          pathname === "/app/settings/connectors"
+                            ? "bg-white text-[#007B83] dark:bg-[#24C1E0]/35 dark:text-[#78D9EC]"
+                            : "bg-[#E4F7FB] text-[#007B83] dark:bg-[#24C1E0]/20 dark:text-[#78D9EC]"
+                        )}
+                      >
+                        <Cable className="h-3.5 w-3.5" />
+                      </span>
                       <span className="truncate">Apps &amp; Connectors</span>
                     </span>
                   </Link>
@@ -913,59 +1083,62 @@ const AppSidebar = memo(function AppSidebarInner() {
                   <Link
                     href="/app/settings/chat-preferences"
                     className={cn(
-                      "flex items-center justify-between gap-2 rounded-12 px-2.5 py-1.5 text-[13px] transition-colors",
+                      "group flex items-center justify-between gap-2 rounded-full px-2 py-1.5 text-[13px] leading-[18px] tracking-[-0.006em] transition-all duration-150",
                       pathname === "/app/settings/chat-preferences"
-                        ? "bg-[#B45309]/10 text-[#B45309] font-semibold shadow-[inset_2px_0_0_0_#B45309] dark:bg-[#FBBF24]/15 dark:text-[#FCD34D]"
-                        : "font-medium text-text-04 hover:bg-background-neutral-00 hover:text-[#B45309]"
+                        ? "bg-[#FAD2CF]/80 text-[#410E0B] font-semibold shadow-2xs dark:bg-[#EA4335]/25 dark:text-[#FAD2CF]"
+                        : "font-medium text-[#3C4043] dark:text-[#E3E3E3] hover:bg-[#E9EEF6] dark:hover:bg-white/[0.06]"
                     )}
                   >
                     <span className="inline-flex items-center gap-2.5 truncate">
-                      <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-[#B45309] dark:text-[#FBBF24]" />
+                      <span
+                        className={cn(
+                          "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-transform duration-150 group-hover:scale-105",
+                          pathname === "/app/settings/chat-preferences"
+                            ? "bg-white text-[#C5221F] dark:bg-[#EA4335]/35 dark:text-[#F28B82]"
+                            : "bg-[#FCE8E6] text-[#C5221F] dark:bg-[#EA4335]/20 dark:text-[#F28B82]"
+                        )}
+                      >
+                        <SlidersHorizontal className="h-3.5 w-3.5" />
+                      </span>
                       <span className="truncate">Customize AI</span>
                     </span>
                   </Link>
-                </div>
+                </nav>
               )}
 
-              {/* Live Workspace Pulse Mini-Card */}
+              {/* Material 3 Tonal Workspace Summary Capsule */}
               {!folded && (
-                <div className="mx-0.5 mt-1 mb-2 rounded-16 border border-[#E6E3DA] dark:border-border-01/85 bg-gradient-to-br from-[#FAF9F6] via-[#F4F1EA] to-[#EEF0FD] dark:from-[#12141E] dark:via-[#161928] dark:to-[#1C2138] p-2.5 shadow-2xs">
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-[#343CED] dark:text-[#8B94FF]">
-                      <Activity className="h-3 w-3" />
-                      Workspace Pulse
+                <div className="mt-1.5 mb-0.5 grid grid-cols-3 gap-1 rounded-16 border border-[#DCE3EE]/90 dark:border-white/[0.08] bg-white/85 dark:bg-white/[0.04] p-1 shadow-[0_1px_2px_rgba(60,64,67,0.05)]">
+                  <div className="flex flex-col items-center justify-center rounded-12 py-1 px-1 hover:bg-[#F0F4F9] dark:hover:bg-white/[0.05] transition-colors">
+                    <span className="inline-flex items-center gap-1 text-[13px] font-semibold tabular-nums text-[#1F1F1F] dark:text-white leading-tight">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#4285F4]" />
+                      {chatSessions.length}
                     </span>
-                    <svg viewBox="0 0 42 14" className="h-3 w-8 shrink-0">
-                      <rect x="2" y="6" width="4" height="8" rx="1.5" fill="#343CED" opacity="0.45" />
-                      <rect x="10" y="3" width="4" height="11" rx="1.5" fill="#343CED" />
-                      <rect x="18" y="5" width="4" height="9" rx="1.5" fill="#0B875B" />
-                      <rect x="26" y="1" width="4" height="13" rx="1.5" fill="#6D28D9" />
-                      <rect x="34" y="6" width="4" height="8" rx="1.5" fill="#343CED" opacity="0.65" />
-                    </svg>
+                    <span className="text-[10px] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
+                      Chats
+                    </span>
                   </div>
-                  <div className="grid grid-cols-3 gap-1.5 text-center">
-                    <div className="rounded-12 bg-white/85 dark:bg-white/6 border border-[#E6E3DA]/80 dark:border-white/10 px-1.5 py-1">
-                      <span className="block text-xs font-bold font-mono text-[#141414] dark:text-white">
-                        {chatSessions.length}
-                      </span>
-                      <span className="block text-[9px] text-text-03">Chats</span>
-                    </div>
-                    <div className="rounded-12 bg-white/85 dark:bg-white/6 border border-[#E6E3DA]/80 dark:border-white/10 px-1.5 py-1">
-                      <span className="block text-xs font-bold font-mono text-[#0B875B] dark:text-[#34D399]">
-                        {projects.length}
-                      </span>
-                      <span className="block text-[9px] text-text-03">Projects</span>
-                    </div>
-                    <Link
-                      href="/app/agents"
-                      className="rounded-12 bg-white/85 dark:bg-white/6 hover:bg-[#ECEEFF] dark:hover:bg-white/12 border border-[#E6E3DA]/80 dark:border-white/10 px-1.5 py-1 transition-colors"
-                    >
-                      <span className="block text-xs font-bold font-mono text-[#343CED] dark:text-[#8B94FF]">
-                        {visibleAgents.length}
-                      </span>
-                      <span className="block text-[9px] text-text-03">Agents</span>
-                    </Link>
+                  <div className="flex flex-col items-center justify-center rounded-12 py-1 px-1 hover:bg-[#F0F4F9] dark:hover:bg-white/[0.05] transition-colors">
+                    <span className="inline-flex items-center gap-1 text-[13px] font-semibold tabular-nums text-[#137333] dark:text-[#81C995] leading-tight">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#34A853]" />
+                      {projects.length}
+                    </span>
+                    <span className="text-[10px] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
+                      Projects
+                    </span>
                   </div>
+                  <Link
+                    href="/app/agents"
+                    className="flex flex-col items-center justify-center rounded-12 py-1 px-1 hover:bg-[#F3E8FD]/70 dark:hover:bg-white/[0.05] transition-colors"
+                  >
+                    <span className="inline-flex items-center gap-1 text-[13px] font-semibold tabular-nums text-[#8430CE] dark:text-[#D7AEFB] leading-tight">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#A142F4]" />
+                      {visibleAgents.length}
+                    </span>
+                    <span className="text-[10px] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
+                      Agents
+                    </span>
+                  </Link>
                 </div>
               )}
 
@@ -976,27 +1149,43 @@ const AppSidebar = memo(function AppSidebarInner() {
                 onDragEnd={handleAgentDragEnd}
               >
                 <SidebarLayouts.Section
-                  title="GPTs & Agents"
+                  title="Pinned Agents"
                   action={
                     <Link
                       href="/app/agents/create"
                       title="Create New Agent"
                       aria-label="Create New Agent"
-                      className="inline-flex h-6 w-6 items-center justify-center rounded-08 text-text-03 hover:bg-background-tint-02 hover:text-[#343CED] transition-colors"
+                      className="inline-flex h-5 w-5 items-center justify-center rounded-08 text-text-03 hover:bg-background-tint-02 hover:text-[#343CED] transition-colors"
                     >
                       <Plus className="h-3.5 w-3.5" />
                     </Link>
                   }
                 >
-                  <SortableContext
-                    items={visibleAgentIds}
-                    strategy={verticalListSortingStrategy}
-                  >
-                    {visibleAgents.map((visibleAgent) => (
-                      <AgentButton key={visibleAgent.id} agent={visibleAgent} />
-                    ))}
-                  </SortableContext>
-                  {moreAgentsButton}
+                  {visibleAgents.length > 0 ? (
+                    <>
+                      <SortableContext
+                        items={visibleAgentIds}
+                        strategy={verticalListSortingStrategy}
+                      >
+                        {visibleAgents.map((visibleAgent) => (
+                          <AgentButton key={visibleAgent.id} agent={visibleAgent} />
+                        ))}
+                      </SortableContext>
+                      {moreAgentsButton}
+                    </>
+                  ) : (
+                    !folded && (
+                      <Link
+                        href="/app/agents/create"
+                        className="group flex items-center gap-2.5 rounded-full px-2.5 py-1.5 text-[12.5px] font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:bg-[#E9EEF6] dark:hover:bg-white/[0.06] hover:text-[#1A73E8] dark:hover:text-[#8AB4F8] transition-colors"
+                      >
+                        <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-dashed border-[#A8C7FA] text-[#1A73E8] dark:border-[#8AB4F8]/40 dark:text-[#8AB4F8]">
+                          <Plus className="h-3 w-3 shrink-0" />
+                        </span>
+                        <span>New agent</span>
+                      </Link>
+                    )
+                  )}
                 </SidebarLayouts.Section>
               </DndContext>
 
@@ -1031,22 +1220,22 @@ const AppSidebar = memo(function AppSidebarInner() {
 
                 {/* Workspaces */}
                 {!folded && (
-                  <div className="px-1 pt-2 pb-1">
+                  <div className="pt-1 pb-0.5">
                     <button
                       type="button"
                       onClick={() => setWorkspacesOpen((prev) => !prev)}
-                      className="w-full flex items-center justify-between px-2 py-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-text-03 hover:text-text-05 transition-colors"
+                      className="w-full flex items-center justify-between px-2 pb-1 pt-2.5 text-[10.5px] font-semibold uppercase tracking-[0.07em] text-text-03 hover:text-text-05 transition-colors cursor-pointer"
                     >
-                      <span>WORKSPACES</span>
+                      <span>Workspaces</span>
                       <ChevronRight
                         className={cn(
-                          "h-3.5 w-3.5 transition-transform duration-150",
+                          "h-3 w-3 transition-transform duration-150",
                           workspacesOpen && "rotate-90"
                         )}
                       />
                     </button>
                     {workspacesOpen && (
-                      <div className="mt-1 space-y-0.5">
+                      <div className="mt-0.5 space-y-0.5">
                         {workspaces.map((ws) => {
                           const wsHref = `/app/workspaces/${ws.id}`;
                           const isActive = pathname === wsHref;
@@ -1055,17 +1244,17 @@ const AppSidebar = memo(function AppSidebarInner() {
                               key={ws.id}
                               href={wsHref as Route}
                               className={cn(
-                                "flex items-center justify-between gap-2 rounded-12 px-2.5 py-1.5 text-[13px] transition-colors",
+                                "flex items-center justify-between gap-2 rounded-full px-2.5 py-1.5 text-[13px] leading-[18px] tracking-[-0.006em] transition-colors",
                                 isActive
-                                  ? "bg-[#343CED]/10 text-[#343CED] font-semibold dark:bg-[#343CED]/20 dark:text-[#A5B4FC]"
-                                  : "font-medium text-text-04 hover:bg-background-tint-02 hover:text-text-05"
+                                  ? "bg-[#D3E3FD]/85 text-[#041E49] font-semibold dark:bg-[#1A73E8]/25 dark:text-[#D3E3FD]"
+                                  : "font-medium text-[#3C4043] dark:text-[#E3E3E3] hover:bg-[#E9EEF6] dark:hover:bg-white/[0.06]"
                               )}
                             >
-                              <span className="inline-flex items-center gap-2 truncate">
-                                <Users className="h-3.5 w-3.5 shrink-0 text-text-03" />
+                              <span className="inline-flex items-center gap-2.5 truncate">
+                                <Users className="h-[15px] w-[15px] shrink-0 text-[#5F6368] dark:text-[#9AA0A6]" />
                                 <span className="truncate">{ws.name}</span>
                               </span>
-                              <span className="text-[11px] text-text-03 shrink-0">
+                              <span className="text-[11px] font-medium tabular-nums text-[#5F6368] dark:text-[#9AA0A6] shrink-0">
                                 {ws.member_count}
                               </span>
                             </Link>
@@ -1075,9 +1264,11 @@ const AppSidebar = memo(function AppSidebarInner() {
                           type="button"
                           data-testid="AppSidebar/new-workspace"
                           onClick={() => newWorkspaceModal.toggle(true)}
-                          className="w-full flex items-center gap-2 rounded-12 px-2.5 py-1.5 text-[13px] font-medium text-text-03 hover:bg-background-tint-02 hover:text-text-05 transition-colors text-left"
+                          className="w-full flex items-center gap-2.5 rounded-full px-2.5 py-1.5 text-[12.5px] font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:bg-[#E9EEF6] dark:hover:bg-white/[0.06] hover:text-[#1A73E8] dark:hover:text-[#8AB4F8] transition-colors text-left cursor-pointer"
                         >
-                          <Plus className="h-3.5 w-3.5 shrink-0" />
+                          <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-dashed border-[#A8C7FA] text-[#1A73E8] dark:border-[#8AB4F8]/40 dark:text-[#8AB4F8]">
+                            <Plus className="h-3 w-3 shrink-0" />
+                          </span>
                           <span>New workspace</span>
                         </button>
                       </div>

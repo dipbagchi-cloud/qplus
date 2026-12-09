@@ -1,7 +1,23 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback } from "react";
-import { useRouter } from "next/navigation";
+import { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import type { Route } from "next";
+import { Check, ChevronLeft, ChevronRight, Sparkles } from "lucide-react";
+import { cn } from "@opal/utils";
+import {
+  useAgentCatalog,
+  usePersonaWorkflow,
+} from "@/lib/agents/workflowHooks";
+import {
+  savePersonaWorkflow,
+  triggerWorkflowRun,
+} from "@/lib/agents/workflowSvc";
+import { AgentWorkflowUpsertPayload } from "@/lib/agents/workflowTypes";
+import AgentWorkflowStep, {
+  buildDefaultStepsGraph,
+  WorkflowSubTab,
+} from "@/sections/agents/workflow/AgentWorkflowStep";
 import { SettingsLayouts } from "@opal/layouts";
 import * as GeneralLayouts from "@/layouts/general-layouts";
 import { Button, Card, Divider, MessageCard } from "@opal/components";
@@ -487,13 +503,188 @@ export interface AgentEditorPageProps {
   refreshAgent?: () => void;
 }
 
+type BuilderStepId =
+  | "identity"
+  | "knowledge"
+  | "tools"
+  | "deploy"
+  | "workflow";
+
+const BUILDER_STEPS: {
+  id: BuilderStepId;
+  num: number;
+  title: string;
+  subtitle: string;
+}[] = [
+  {
+    id: "identity",
+    num: 1,
+    title: "Identity",
+    subtitle: "Name, role & persona",
+  },
+  {
+    id: "knowledge",
+    num: 2,
+    title: "Knowledge",
+    subtitle: "Docs & data sources",
+  },
+  {
+    id: "tools",
+    num: 3,
+    title: "Tools",
+    subtitle: "Actions & connectors",
+  },
+  {
+    id: "deploy",
+    num: 4,
+    title: "Deploy",
+    subtitle: "Model, sharing & rules",
+  },
+  {
+    id: "workflow",
+    num: 5,
+    title: "Workflow",
+    subtitle: "Tasks & schedules",
+  },
+];
+
+function getDefaultBrowserTimezone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+}
+
 export default function AgentEditorPage({
   agent: existingAgent,
   refreshAgent,
 }: AgentEditorPageProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const templateSlug = searchParams?.get("template") ?? null;
+  const requestedStep = searchParams?.get("step") as BuilderStepId | null;
+  const requestedSubTab = searchParams?.get("subtab") as WorkflowSubTab | null;
+
   const appRouter = useAppRouter();
   const { refresh: refreshAgents } = useAgents();
+  const { catalog } = useAgentCatalog();
+  const { workflow: existingWorkflow, refresh: refreshWorkflow } =
+    usePersonaWorkflow(existingAgent?.id ?? null);
+
+  const [activeStep, setActiveStep] = useState<BuilderStepId>(
+    requestedStep &&
+      BUILDER_STEPS.some((s) => s.id === requestedStep)
+      ? requestedStep
+      : "identity"
+  );
+  const [workflowSubTab, setWorkflowSubTab] = useState<WorkflowSubTab>(
+    requestedSubTab &&
+      ["task", "schedule", "new_docs", "runs"].includes(requestedSubTab)
+      ? requestedSubTab
+      : "task"
+  );
+  const [workflowDirty, setWorkflowDirty] = useState(false);
+  const [isRunningNow, setIsRunningNow] = useState(false);
+  const runAfterSaveRef = useRef(false);
+
+  useEffect(() => {
+    const el = document.getElementById("page-wrapper-scroll-container");
+    if (el) {
+      el.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+    }
+  }, [activeStep]);
+
+  const selectedTemplate = useMemo(() => {
+    if (!templateSlug || !catalog || existingAgent) return null;
+    return catalog.templates.find((t) => t.id === templateSlug) ?? null;
+  }, [templateSlug, catalog, existingAgent]);
+
+  const baseWorkflowDraft = useMemo<AgentWorkflowUpsertPayload>(() => {
+    if (existingWorkflow) {
+      return {
+        mode: existingWorkflow.mode,
+        task_prompt: existingWorkflow.task_prompt,
+        steps_json:
+          existingWorkflow.steps_json ??
+          buildDefaultStepsGraph(existingWorkflow.task_prompt),
+        review_before_acting: existingWorkflow.review_before_acting,
+        schedule_enabled: existingWorkflow.schedule_enabled,
+        schedule_frequency: existingWorkflow.schedule_frequency,
+        schedule_hour: existingWorkflow.schedule_hour,
+        schedule_minute: existingWorkflow.schedule_minute,
+        schedule_weekdays: existingWorkflow.schedule_weekdays,
+        schedule_day_of_month: existingWorkflow.schedule_day_of_month,
+        schedule_interval_minutes: existingWorkflow.schedule_interval_minutes,
+        schedule_cron: existingWorkflow.schedule_cron,
+        schedule_timezone:
+          existingWorkflow.schedule_timezone &&
+          existingWorkflow.schedule_timezone !== "UTC"
+            ? existingWorkflow.schedule_timezone
+            : getDefaultBrowserTimezone(),
+        trigger_on_new_docs: existingWorkflow.trigger_on_new_docs,
+        new_docs_config: existingWorkflow.new_docs_config ?? {
+          document_set_ids: [],
+        },
+        catalog_template_id: existingWorkflow.catalog_template_id,
+      };
+    }
+
+    if (selectedTemplate) {
+      return {
+        mode: selectedTemplate.workflow_mode,
+        task_prompt: selectedTemplate.task_prompt,
+        steps_json:
+          selectedTemplate.steps_json ??
+          buildDefaultStepsGraph(selectedTemplate.task_prompt),
+        review_before_acting: selectedTemplate.review_before_acting,
+        schedule_enabled: selectedTemplate.default_schedule?.enabled ?? false,
+        schedule_frequency:
+          selectedTemplate.default_schedule?.frequency ?? "weekdays",
+        schedule_hour: selectedTemplate.default_schedule?.hour ?? 8,
+        schedule_minute: selectedTemplate.default_schedule?.minute ?? 0,
+        schedule_weekdays: selectedTemplate.default_schedule?.weekdays ?? [
+          1, 2, 3, 4, 5,
+        ],
+        schedule_day_of_month: 1,
+        schedule_interval_minutes: 30,
+        schedule_cron: "0 8 * * 1-5",
+        schedule_timezone: getDefaultBrowserTimezone(),
+        trigger_on_new_docs: false,
+        new_docs_config: { document_set_ids: [] },
+        catalog_template_id: selectedTemplate.id,
+      };
+    }
+
+    return {
+      mode: "simple",
+      task_prompt: "",
+      steps_json: buildDefaultStepsGraph(""),
+      review_before_acting: false,
+      schedule_enabled: false,
+      schedule_frequency: "weekdays",
+      schedule_hour: 8,
+      schedule_minute: 0,
+      schedule_weekdays: [1, 2, 3, 4, 5],
+      schedule_day_of_month: 1,
+      schedule_interval_minutes: 30,
+      schedule_cron: "0 8 * * 1-5",
+      schedule_timezone: getDefaultBrowserTimezone(),
+      trigger_on_new_docs: false,
+      new_docs_config: { document_set_ids: [] },
+      catalog_template_id: null,
+    };
+  }, [existingWorkflow, selectedTemplate]);
+
+  const [workflowOverride, setWorkflowOverride] =
+    useState<AgentWorkflowUpsertPayload | null>(null);
+  const workflowDraft = workflowOverride ?? baseWorkflowDraft;
+  const setWorkflowDraft = useCallback(
+    (next: AgentWorkflowUpsertPayload) => {
+      setWorkflowOverride(next);
+    },
+    []
+  );
   const shareAgentModal = useCreateModal();
   const deleteAgentModal = useCreateModal();
   const { isAdmin } = useUser();
@@ -616,14 +807,19 @@ export default function AgentEditorPage({
     icon_name: existingAgent?.icon_name ?? null,
     uploaded_image_id: existingAgent?.uploaded_image_id ?? null,
     remove_image: false,
-    name: existingAgent?.name ?? "",
-    description: existingAgent?.description ?? "",
+    name: existingAgent?.name ?? selectedTemplate?.name ?? "",
+    description:
+      existingAgent?.description ?? selectedTemplate?.description ?? "",
 
     // Prompts
-    instructions: existingAgent?.system_prompt ?? "",
+    instructions:
+      existingAgent?.system_prompt ?? selectedTemplate?.system_prompt ?? "",
     starter_messages: Array.from(
       { length: STARTER_MESSAGES_EXAMPLES.length },
-      (_, i) => existingAgent?.starter_messages?.[i]?.message ?? ""
+      (_, i) =>
+        existingAgent?.starter_messages?.[i]?.message ??
+        selectedTemplate?.starter_messages?.[i] ??
+        ""
     ),
 
     // Knowledge - enabled if the agent has the internal search tool attached
@@ -636,7 +832,10 @@ export default function AgentEditorPage({
       (existingAgent?.document_sets?.length ?? 0) > 0 ||
       (existingAgent?.hierarchy_nodes?.length ?? 0) > 0 ||
       (existingAgent?.attached_documents?.length ?? 0) > 0 ||
-      (existingAgent?.user_file_ids?.length ?? 0) > 0,
+      (existingAgent?.user_file_ids?.length ?? 0) > 0 ||
+      Boolean(
+        selectedTemplate?.recommended_tools?.includes("enable_knowledge")
+      ),
     document_set_ids: existingAgent?.document_sets?.map((ds) => ds.id) ?? [],
     // Individual document IDs from hierarchy browsing
     document_ids: existingAgent?.attached_documents?.map((doc) => doc.id) ?? [],
@@ -670,19 +869,21 @@ export default function AgentEditorPage({
       (existingAgent?.tools?.some(
         (tool) => tool.in_code_tool_id === WEB_SEARCH_TOOL_ID
       ) ??
-        false),
+        Boolean(selectedTemplate?.recommended_tools?.includes("web_search"))),
     open_url:
       !!openURLTool &&
       (existingAgent?.tools?.some(
         (tool) => tool.in_code_tool_id === OPEN_URL_TOOL_ID
       ) ??
-        false),
+        Boolean(selectedTemplate?.recommended_tools?.includes("open_url"))),
     code_interpreter:
       !!codeInterpreterTool &&
       (existingAgent?.tools?.some(
         (tool) => tool.in_code_tool_id === PYTHON_TOOL_ID
       ) ??
-        false),
+        Boolean(
+          selectedTemplate?.recommended_tools?.includes("code_interpreter")
+        )),
     coding_agent:
       !!codingAgentTool &&
       (existingAgent?.tools?.some(
@@ -952,6 +1153,20 @@ export default function AgentEditorPage({
           toast.error(`Agent created, but sharing failed: ${shareError}`);
         }
       }
+      // Save agent workflow & schedule configuration
+      try {
+        await savePersonaWorkflow(agent.id, workflowDraft);
+        setWorkflowOverride(null);
+        setWorkflowDirty(false);
+        await refreshWorkflow();
+      } catch (wfErr) {
+        toast.error(
+          `Agent saved, but workflow configuration failed: ${
+            wfErr instanceof Error ? wfErr.message : "unknown error"
+          }`
+        );
+      }
+
       toast.success(
         `Agent "${agent.name}" ${
           existingAgent ? "updated" : "created"
@@ -962,6 +1177,38 @@ export default function AgentEditorPage({
       await refreshAgents();
       if (refreshAgent) {
         refreshAgent();
+      }
+
+      if (runAfterSaveRef.current) {
+        runAfterSaveRef.current = false;
+        try {
+          await triggerWorkflowRun(agent.id);
+          await refreshWorkflow();
+          toast.success(`Started workflow run for "${agent.name}"`);
+        } catch (runErr) {
+          toast.error(
+            `Saved agent, but failed to start run: ${
+              runErr instanceof Error ? runErr.message : "unknown error"
+            }`
+          );
+        }
+        setActiveStep("workflow");
+        setWorkflowSubTab("runs");
+        if (!existingAgent) {
+          router.push(
+            `/app/agents/edit/${agent.id}?step=workflow&subtab=runs` as Route
+          );
+        }
+        return;
+      }
+
+      if (activeStep === "workflow" || selectedTemplate) {
+        if (!existingAgent) {
+          router.push(
+            `/app/agents/edit/${agent.id}?step=workflow` as Route
+          );
+        }
+        return;
       }
 
       // Immediately start a chat with this agent.
@@ -1075,6 +1322,7 @@ export default function AgentEditorPage({
       >
         <Formik
           initialValues={initialValues}
+          enableReinitialize={!existingAgent && Boolean(selectedTemplate)}
           validationSchema={validationSchema}
           onSubmit={handleSubmit}
           validateOnChange
@@ -1090,7 +1338,18 @@ export default function AgentEditorPage({
           }}
           initialStatus={{ warnings: {} }}
         >
-          {({ isSubmitting, isValid, dirty, values, setFieldValue }) => {
+          {({
+            isSubmitting,
+            isValid,
+            dirty,
+            values,
+            setFieldValue,
+            submitForm,
+          }) => {
+            const hasChanges = dirty || workflowDirty || Boolean(selectedTemplate);
+            const activeStepIdx = BUILDER_STEPS.findIndex(
+              (s) => s.id === activeStep
+            );
             const fileStatusMap = new Map(
               allRecentFiles.map((f) => [f.id, f.status])
             );
@@ -1228,6 +1487,11 @@ export default function AgentEditorPage({
                     <SettingsLayouts.Header
                       icon={SvgOnyxOctagon}
                       title={existingAgent ? "Edit Agent" : "Create Agent"}
+                      description={
+                        selectedTemplate
+                          ? `Template: ${selectedTemplate.name} · ${selectedTemplate.department}`
+                          : undefined
+                      }
                       rightChildren={
                         <div className="flex gap-2">
                           <Button
@@ -1243,7 +1507,7 @@ export default function AgentEditorPage({
                                 ? "Saving changes..."
                                 : !isValid
                                   ? "Please fix the errors in the form before saving."
-                                  : !dirty
+                                  : !hasChanges
                                     ? "No changes have been made."
                                     : hasUploadingFiles
                                       ? "Please wait for files to finish uploading."
@@ -1255,7 +1519,7 @@ export default function AgentEditorPage({
                               disabled={
                                 isSubmitting ||
                                 !isValid ||
-                                !dirty ||
+                                !hasChanges ||
                                 hasUploadingFiles
                               }
                               type="submit"
@@ -1269,8 +1533,92 @@ export default function AgentEditorPage({
                       divider
                     />
 
-                    {/* Agent Form Content */}
+                    {/* Agent Form Content with 5-Step Vertical Stepper */}
                     <SettingsLayouts.Body>
+                      {selectedTemplate && (
+                        <div className="mb-4 rounded-12 border border-[#0969DA]/30 bg-[#0969DA]/5 px-4 py-2.5 flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-2 text-xs text-text-04">
+                            <Sparkles className="h-4 w-4 text-[#0969DA] shrink-0" />
+                            <span>
+                              Pre-filled from{" "}
+                              <strong>{selectedTemplate.name}</strong> (
+                              {selectedTemplate.department}). Review identity,
+                              add your knowledge, and adjust the workflow or
+                              schedule.
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setActiveStep("workflow")}
+                            className="shrink-0 text-xs font-semibold text-[#0969DA] hover:underline"
+                          >
+                            Jump to Workflow →
+                          </button>
+                        </div>
+                      )}
+
+                      <div className="flex flex-col lg:flex-row gap-6 items-start w-full">
+                        {/* Left 5-Step Vertical Stepper */}
+                        <aside
+                          aria-label="Agent builder steps"
+                          className="w-full lg:w-60 shrink-0 flex lg:flex-col gap-1.5 overflow-x-auto pb-1 lg:pb-0"
+                        >
+                          {BUILDER_STEPS.map((step, idx) => {
+                            const isCurrent = activeStep === step.id;
+                            const isCompleted =
+                              idx < activeStepIdx ||
+                              (existingAgent != null && !isCurrent);
+
+                            return (
+                              <button
+                                key={step.id}
+                                type="button"
+                                onClick={() => setActiveStep(step.id)}
+                                className={cn(
+                                  "flex items-center gap-3 rounded-12 px-3.5 py-2.5 text-left transition-all shrink-0 lg:w-full border",
+                                  isCurrent
+                                    ? "bg-background-neutral-00 border-border-01 shadow-sm"
+                                    : "border-transparent hover:bg-background-tint-01/70"
+                                )}
+                              >
+                                <span
+                                  className={cn(
+                                    "flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold transition-colors",
+                                    isCurrent || isCompleted
+                                      ? "bg-[#0969DA] text-white"
+                                      : "bg-background-tint-02 text-text-03"
+                                  )}
+                                >
+                                  {isCompleted ? (
+                                    <Check className="h-3.5 w-3.5 stroke-[2.5]" />
+                                  ) : (
+                                    step.num
+                                  )}
+                                </span>
+                                <div className="min-w-0">
+                                  <div
+                                    className={cn(
+                                      "text-xs font-semibold truncate",
+                                      isCurrent
+                                        ? "text-text-05"
+                                        : "text-text-04"
+                                    )}
+                                  >
+                                    {step.title}
+                                  </div>
+                                  <div className="text-[11px] text-text-03 truncate">
+                                    {step.subtitle}
+                                  </div>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </aside>
+
+                        {/* Right Step Content */}
+                        <div className="flex-1 min-w-0 w-full flex flex-col gap-6">
+                          {activeStep === "identity" && (
+                            <>
                       <GeneralLayouts.Section
                         flexDirection="row"
                         gap={2.5}
@@ -1333,12 +1681,10 @@ export default function AgentEditorPage({
                           <AgentStarterMessages />
                         </InputVertical>
                       </GeneralLayouts.Section>
+                            </>
+                          )}
 
-                      <Divider
-                        paddingParallel="fit"
-                        paddingPerpendicular="fit"
-                      />
-
+                          {activeStep === "knowledge" && (
                       <AgentKnowledgePane
                         enableKnowledge={values.enable_knowledge}
                         onEnableKnowledgeChange={(enabled) =>
@@ -1381,12 +1727,9 @@ export default function AgentEditorPage({
                         initialHierarchyNodes={existingAgent?.hierarchy_nodes}
                         vectorDbEnabled={vectorDbEnabled}
                       />
+                          )}
 
-                      <Divider
-                        paddingParallel="fit"
-                        paddingPerpendicular="fit"
-                      />
-
+                          {activeStep === "deploy" && (
                       <GeneralLayouts.Section
                         gap={0.5}
                         alignItems="stretch"
@@ -1476,13 +1819,10 @@ export default function AgentEditorPage({
                           </GeneralLayouts.Section>
                         </Card>
                       </GeneralLayouts.Section>
+                          )}
 
-                      <Divider
-                        paddingParallel="fit"
-                        paddingPerpendicular="fit"
-                      />
-
-                      <SimpleCollapsible>
+                          {activeStep === "tools" && (
+                      <SimpleCollapsible defaultOpen>
                         <SimpleCollapsible.Header
                           title="Actions"
                           description="Tools and capabilities available for this agent to use."
@@ -1614,13 +1954,11 @@ export default function AgentEditorPage({
                           </GeneralLayouts.Section>
                         </SimpleCollapsible.Content>
                       </SimpleCollapsible>
+                          )}
 
-                      <Divider
-                        paddingParallel="fit"
-                        paddingPerpendicular="fit"
-                      />
-
-                      <SimpleCollapsible>
+                          {activeStep === "deploy" && (
+                      <>
+                      <SimpleCollapsible defaultOpen>
                         <SimpleCollapsible.Header
                           title="Advanced Options"
                           description="Fine-tune agent prompts and knowledge."
@@ -1750,6 +2088,108 @@ export default function AgentEditorPage({
                           </Card>
                         </>
                       )}
+                      </>
+                          )}
+
+                          {activeStep === "workflow" && (
+                            <AgentWorkflowStep
+                              personaId={existingAgent?.id ?? null}
+                              value={workflowDraft}
+                              onChange={(next) => {
+                                setWorkflowDraft(next);
+                                setWorkflowDirty(true);
+                              }}
+                              recentRuns={existingWorkflow?.recent_runs ?? []}
+                              documentSets={documentSets ?? []}
+                              subTab={workflowSubTab}
+                              onSubTabChange={setWorkflowSubTab}
+                              isRunningNow={isRunningNow || isSubmitting}
+                              onRefreshRuns={() => void refreshWorkflow()}
+                              onRunNow={async () => {
+                                if (!isValid) {
+                                  toast.error(
+                                    "Complete Identity (Agent name) before running."
+                                  );
+                                  setActiveStep("identity");
+                                  return;
+                                }
+                                if (!existingAgent || dirty || workflowDirty) {
+                                  runAfterSaveRef.current = true;
+                                  await submitForm();
+                                  return;
+                                }
+                                setIsRunningNow(true);
+                                try {
+                                  await triggerWorkflowRun(existingAgent.id);
+                                  await refreshWorkflow();
+                                  setWorkflowSubTab("runs");
+                                  toast.success(
+                                    `Started workflow run for "${existingAgent.name}"`
+                                  );
+                                } catch (err) {
+                                  toast.error(
+                                    err instanceof Error
+                                      ? err.message
+                                      : "Failed to run workflow"
+                                  );
+                                } finally {
+                                  setIsRunningNow(false);
+                                }
+                              }}
+                            />
+                          )}
+
+                          {/* Bottom Step Navigation Bar */}
+                          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 pb-16 border-t border-border-01/70">
+                            <button
+                              type="button"
+                              disabled={activeStepIdx <= 0}
+                              onClick={() => {
+                                const prev = BUILDER_STEPS[activeStepIdx - 1];
+                                if (prev) setActiveStep(prev.id);
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-08 border border-border-01 bg-background-neutral-00 hover:bg-background-tint-01 px-3 py-1.5 text-xs font-medium text-text-04 disabled:opacity-40 transition-colors"
+                            >
+                              <ChevronLeft className="h-3.5 w-3.5" />
+                              Previous step
+                            </button>
+
+                            <div className="flex items-center gap-2">
+                              {activeStepIdx < BUILDER_STEPS.length - 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const next =
+                                      BUILDER_STEPS[activeStepIdx + 1];
+                                    if (next) setActiveStep(next.id);
+                                  }}
+                                  className="inline-flex items-center gap-1.5 rounded-08 bg-[#0969DA] hover:bg-[#0550AE] text-white px-3.5 py-1.5 text-xs font-semibold transition-colors"
+                                >
+                                  Next: {BUILDER_STEPS[activeStepIdx + 1]?.title}
+                                  <ChevronRight className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                              {activeStepIdx === BUILDER_STEPS.length - 1 && (
+                                <button
+                                  type="button"
+                                  disabled={
+                                    isSubmitting ||
+                                    !isValid ||
+                                    !hasChanges ||
+                                    hasUploadingFiles
+                                  }
+                                  onClick={() => void submitForm()}
+                                  className="inline-flex items-center gap-1.5 rounded-08 bg-[#0969DA] hover:bg-[#0550AE] text-white px-4 py-1.5 text-xs font-semibold disabled:opacity-40 transition-colors"
+                                >
+                                  {existingAgent
+                                    ? "Save Agent & Workflow"
+                                    : "Create Agent & Workflow"}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
                     </SettingsLayouts.Body>
                   </SettingsLayouts.Root>
                 </Form>

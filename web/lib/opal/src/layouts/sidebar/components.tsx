@@ -284,7 +284,7 @@ function SidebarSection({
           <Disabled disabled={disabled}>
             <div className="opal-sidebar-section__header">
               <div className="opal-sidebar-section__title">
-                <Text font="secondary-body" color="text-02">
+                <Text font="secondary-body" color="text-03">
                   {title}
                 </Text>
               </div>

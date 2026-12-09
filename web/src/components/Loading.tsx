@@ -45,7 +45,7 @@ export const LoadingAnimation: React.FC<LoadingAnimationProps> = ({
   );
 };
 
-export const QPlusBlockLoader = ({ size = 36 }: { size?: number }) => {
+export const QCoreBlockLoader = ({ size = 36 }: { size?: number }) => {
   return (
     <div className="flex my-auto items-center justify-center">
       <SvgOnyxPreloader size={size} aria-label="grid-loading" />
@@ -54,5 +54,5 @@ export const QPlusBlockLoader = ({ size = 36 }: { size?: number }) => {
 };
 
 export const ThreeDotsLoader = () => {
-  return <QPlusBlockLoader size={36} />;
+  return <QCoreBlockLoader size={36} />;
 };

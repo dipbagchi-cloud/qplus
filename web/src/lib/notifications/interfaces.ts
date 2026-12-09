@@ -6,12 +6,15 @@ export enum NotificationType {
   CONNECTOR_REPEATED_ERRORS = "connector_repeated_errors",
   SCHEDULED_TASK_PRE_APPROVED_ACTION = "scheduled_task_pre_approved_action",
   APPROVAL_REQUESTED = "approval_requested",
+  AGENT_WORKFLOW_COMPLETED = "agent_workflow_completed",
 
   // SvgAlertTriangle
   TRIAL_ENDS_TWO_DAYS = "two_day_trial_ending",
   LICENSE_EXPIRY_WARNING = "license_expiry_warning",
   SCHEDULED_TASK_FAILED = "scheduled_task_failed",
   SCHEDULED_TASK_AWAITING_APPROVAL = "scheduled_task_awaiting_approval",
+  AGENT_WORKFLOW_FAILED = "agent_workflow_failed",
+  AGENT_WORKFLOW_AWAITING_APPROVAL = "agent_workflow_awaiting_approval",
 
   // SvgBullhorn
   RELEASE_NOTES = "release_notes",

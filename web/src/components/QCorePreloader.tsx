@@ -5,9 +5,9 @@ import { SvgOnyxPreloader } from "@opal/logos";
 import { cn } from "@opal/utils";
 
 /**
- * Inline 3-block animated logo preloader icon for Qplus+ / q.core.
+ * Inline 3-block animated logo preloader icon for q.core.
  */
-export function QPlusBlockPreloader({
+export function QCoreBlockPreloader({
   size = 40,
   label,
   className,
@@ -37,7 +37,7 @@ export function QPlusBlockPreloader({
  * Initial application boot preloader curtain displaying the 3-block animated
  * logo icon, q.core wordmark, and "Powered by arQuon" attribution badge.
  */
-export function QPlusPreloaderOverlay() {
+export function QCorePreloaderOverlay() {
   const [fadingOut, setFadingOut] = useState(false);
   const [hidden, setHidden] = useState(false);
 
@@ -85,4 +85,4 @@ export function QPlusPreloaderOverlay() {
   );
 }
 
-export default QPlusBlockPreloader;
+export default QCoreBlockPreloader;

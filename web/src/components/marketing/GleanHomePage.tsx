@@ -378,7 +378,7 @@ export default function GleanHomePage() {
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src="/images/team-collab-hero.jpg"
-                  alt="Product and engineering team collaborating with Qplus+ Work AI"
+                  alt="Product and engineering team collaborating with q.core Work AI"
                   className="w-full h-full object-cover"
                 />
                 {/* Floating Animated Telemetry Chip */}

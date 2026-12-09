@@ -64,7 +64,7 @@ const FLOATING_PROMPTS = [
 /**
  * Glean AI Token Economics-inspired scrollytelling parallax band:
  * - Multi-depth floating token particles + prompt chips
- * - Split editorial card contrasting Raw LLM bloat vs Qplus+ 81% savings
+ * - Split editorial card contrasting Raw LLM bloat vs q.core 81% savings
  * - Scroll-driven "This is your annual budget" funnel visualizer
  */
 export default function TokenParallaxStory({
@@ -74,7 +74,7 @@ export default function TokenParallaxStory({
 }) {
   const sectionRef = useRef<HTMLDivElement>(null);
   const containerRef = useMarketingScrollContainer();
-  const [viewMode, setViewMode] = useState<"qplus" | "raw">("qplus");
+  const [viewMode, setViewMode] = useState<"qcore" | "raw">("qcore");
 
   const { scrollYProgress } = useScroll({
     ...(containerRef ? { container: containerRef } : {}),
@@ -156,13 +156,13 @@ export default function TokenParallaxStory({
             <div className="md:col-span-6 p-8 sm:p-10 bg-white text-[#0A0A0A] flex flex-col justify-between gap-6">
               <div className="flex flex-col gap-3">
                 <p className="text-xl sm:text-2xl font-medium text-[#242422] leading-snug">
-                  Qplus+ Context Graph saved{" "}
+                  q.core Context Graph saved{" "}
                   <span className="font-bold text-[#343CED]">81%</span> on token
                   costs versus unindexed frontier runs.
                 </p>
                 <p className="text-sm text-[#5C5A54] leading-relaxed">
                   Instead of dumping entire wikis and threads into huge prompt
-                  windows, Qplus+ pre-indexes enterprise ACLs and routes only
+                  windows, q.core pre-indexes enterprise ACLs and routes only
                   high-signal context chunks.
                 </p>
               </div>
@@ -203,8 +203,8 @@ export default function TokenParallaxStory({
                   Scroll-Linked Budget Compression
                 </span>
                 <h3 className="text-xl sm:text-2xl font-bold mt-1">
-                  {viewMode === "qplus"
-                    ? "Qplus+ Context Routing compresses token waste by 4.2x"
+                  {viewMode === "qcore"
+                    ? "q.core Context Routing compresses token waste by 4.2x"
                     : "Unindexed Agent Loops spray tokens across noise"}
                 </h3>
               </div>
@@ -212,15 +212,15 @@ export default function TokenParallaxStory({
               <div className="inline-flex rounded-full bg-black/50 border border-white/15 p-1 gap-1 w-fit">
                 <button
                   type="button"
-                  onClick={() => setViewMode("qplus")}
+                  onClick={() => setViewMode("qcore")}
                   className={cn(
                     "rounded-full px-3.5 py-1.5 text-xs font-bold transition-all cursor-pointer",
-                    viewMode === "qplus"
+                    viewMode === "qcore"
                       ? "bg-[#343CED] text-white"
                       : "text-white/70 hover:text-white"
                   )}
                 >
-                  Qplus+ Indexed (9.3k)
+                  q.core Indexed (9.3k)
                 </button>
                 <button
                   type="button"
@@ -241,18 +241,18 @@ export default function TokenParallaxStory({
             <div className="relative h-20 rounded-16 bg-[#09090B] border border-white/10 flex items-center justify-center overflow-hidden px-4">
               <motion.div
                 style={{
-                  scaleX: viewMode === "qplus" ? funnelScaleX : 1,
+                  scaleX: viewMode === "qcore" ? funnelScaleX : 1,
                 }}
                 transition={{ duration: 0.35 }}
                 className={cn(
                   "h-4 rounded-full w-full transition-colors duration-300",
-                  viewMode === "qplus"
+                  viewMode === "qcore"
                     ? "bg-gradient-to-r from-[#343CED] via-[#7B83FF] to-[#D8FD49] shadow-[0_0_24px_rgba(216,253,73,0.45)]"
                     : "bg-gradient-to-r from-[#FF5A36] via-[#FB923C] to-[#EF4444] shadow-[0_0_24px_rgba(255,90,54,0.45)]"
                 )}
               />
               <span className="absolute right-4 text-[11px] font-mono text-white/80 bg-black/70 px-2.5 py-1 rounded-full border border-white/10">
-                {viewMode === "qplus"
+                {viewMode === "qcore"
                   ? "$0.58 / resolved task"
                   : "$2.98 / resolved task"}
               </span>
@@ -261,7 +261,7 @@ export default function TokenParallaxStory({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-center">
               <div className="rounded-12 bg-white/5 border border-white/10 p-4">
                 <span className="block text-2xl font-bold font-mono text-[#D8FD49]">
-                  {viewMode === "qplus" ? "81%" : "0%"}
+                  {viewMode === "qcore" ? "81%" : "0%"}
                 </span>
                 <span className="text-xs text-white/70">
                   Cost reduction per outcome
@@ -269,7 +269,7 @@ export default function TokenParallaxStory({
               </div>
               <div className="rounded-12 bg-white/5 border border-white/10 p-4">
                 <span className="block text-2xl font-bold font-mono text-[#93A3FF]">
-                  {viewMode === "qplus" ? "9,300" : "48,500"}
+                  {viewMode === "qcore" ? "9,300" : "48,500"}
                 </span>
                 <span className="text-xs text-white/70">
                   Tokens consumed per task
@@ -277,7 +277,7 @@ export default function TokenParallaxStory({
               </div>
               <div className="rounded-12 bg-white/5 border border-white/10 p-4">
                 <span className="block text-2xl font-bold font-mono text-white">
-                  {viewMode === "qplus" ? "100%" : "Manual"}
+                  {viewMode === "qcore" ? "100%" : "Manual"}
                 </span>
                 <span className="text-xs text-white/70">
                   ACL &amp; citation grounding
