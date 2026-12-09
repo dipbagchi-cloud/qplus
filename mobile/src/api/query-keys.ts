@@ -15,7 +15,13 @@ export const QUERY_KEYS = {
   // config (and so a null/unset URL has its own cache entry).
   authType: (serverUrl: string | null) => ["auth-type", serverUrl] as const,
 
-  // Examples for when more endpoints land:
-  // settings: ["settings"] as const,
-  // persona: (id: string) => ["persona", id] as const,
+  // ── Chat, Agents, Projects, Models ────────────────────────────────────────
+  chatSessions: (serverUrl: string | null, projectId?: number | null) =>
+    ["chat-sessions", serverUrl, projectId ?? null] as const,
+  chatSession: (serverUrl: string | null, sessionId: string | null) =>
+    ["chat-session", serverUrl, sessionId] as const,
+  personas: (serverUrl: string | null) => ["personas", serverUrl] as const,
+  projects: (serverUrl: string | null) => ["projects", serverUrl] as const,
+  llmProviders: (serverUrl: string | null) =>
+    ["llm-providers", serverUrl] as const,
 };

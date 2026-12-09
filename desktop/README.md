@@ -1,16 +1,16 @@
-# Onyx Desktop
+# Q.core Desktop
 
-A lightweight macOS desktop application for [Onyx Cloud](https://cloud.onyx.app).
+A lightweight cross-platform desktop application for **Q.core** (powered by arQuon).
 
-Built with [Tauri](https://tauri.app) for minimal bundle size (~10MB vs Electron's 150MB+).
+Built with [Tauri](https://tauri.app) for minimal bundle size (~10MB vs Electron's 150MB+) using native WebView2 on Windows and WebKit on macOS/Linux.
 
 ## Features
 
-- 🪶 **Lightweight** - Native macOS WebKit, no bundled Chromium
-- ⌨️ **Keyboard Shortcuts** - Quick navigation and actions
-- 🪟 **Native Feel** - macOS-style title bar with traffic lights
+- 🪶 **Lightweight** - Native OS WebView (WebView2 on Windows, WebKit on macOS), no bundled Chromium
+- ⌨️ **Keyboard Shortcuts** - Quick navigation and actions (`Ctrl+N` / `Cmd+N` New Chat, `Ctrl+,` / `Cmd+,` Server Settings)
 - 💾 **Window State** - Remembers size/position between sessions
-- 🔗 **Multi-window** - Open multiple Onyx windows
+- 🔗 **Multi-window** - Open multiple Q.core windows
+- 🌐 **Any Q.core Instance** - Prompts on first launch for your server URL (local or cloud)
 
 ## Keyboard Shortcuts
 

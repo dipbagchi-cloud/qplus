@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2.0.0",
-  "productName": "Onyx",
-  "version": "0.0.0-dev",
-  "identifier": "app.onyx.desktop",
+  "productName": "Q.core",
+  "version": "0.1.0",
+  "identifier": "app.qcore.desktop",
   "build": {
     "beforeBuildCommand": "",
     "beforeDevCommand": "",
@@ -12,7 +12,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "Onyx",
+        "title": "Q.core",
         "label": "main",
         "url": "index.html",
         "width": 1200,
@@ -27,7 +27,7 @@
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
         "acceptFirstMouse": true,
-        "tabbingIdentifier": "onyx"
+        "tabbingIdentifier": "qcore"
       }
     ],
     "security": {
@@ -46,8 +46,11 @@
       "icons/icon.ico"
     ],
     "category": "Productivity",
-    "shortDescription": "Onyx Cloud Desktop App",
-    "longDescription": "A lightweight desktop wrapper for Onyx Cloud - your AI-powered knowledge assistant.",
+    "shortDescription": "Q.core Desktop App",
+    "longDescription": "A lightweight desktop application for Q.core - your AI-powered enterprise knowledge workspace.",
+    "windows": {
+      "allowDowngrades": true
+    },
     "macOS": {
       "entitlements": null,
       "exceptionDomain": "cloud.onyx.app",

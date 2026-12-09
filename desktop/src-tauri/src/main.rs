@@ -32,11 +32,11 @@ use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial};
 // Configuration
 // ============================================================================
 
-const DEFAULT_SERVER_URL: &str = "https://cloud.onyx.app";
+const DEFAULT_SERVER_URL: &str = "";
 const CONFIG_FILE_NAME: &str = "config.json";
 #[cfg(target_os = "macos")]
 const TITLEBAR_SCRIPT: &str = include_str!("../../src/titlebar.js");
-const TRAY_ID: &str = "onyx-tray";
+const TRAY_ID: &str = "qcore-tray";
 const TRAY_ICON_BYTES: &[u8] = include_bytes!("../icons/tray-icon.png");
 const TRAY_MENU_OPEN_APP_ID: &str = "tray_open_app";
 const TRAY_MENU_OPEN_CHAT_ID: &str = "tray_open_chat";
@@ -271,7 +271,7 @@ pub struct AppConfig {
 }
 
 fn default_window_title() -> String {
-    "Onyx".to_string()
+    "Q.core".to_string()
 }
 
 fn default_show_menu_bar() -> bool {
@@ -291,7 +291,7 @@ impl Default for AppConfig {
 
 /// Get the config directory path
 fn get_config_dir() -> Option<PathBuf> {
-    ProjectDirs::from("app", "onyx", "onyx-desktop").map(|dirs| dirs.config_dir().to_path_buf())
+    ProjectDirs::from("app", "qcore", "qcore-desktop").map(|dirs| dirs.config_dir().to_path_buf())
 }
 
 /// Get the full config file path
@@ -432,11 +432,25 @@ fn focus_main_window(app: &AppHandle) {
 fn trigger_new_chat(app: &AppHandle) {
     let state = app.state::<ConfigState>();
     let server_url = state.config.read().unwrap().server_url.clone();
+    if server_url.is_empty() {
+        focus_main_window(app);
+        open_settings(app);
+        return;
+    }
 
     if let Some(window) = app.get_webview_window("main") {
-        let url = format!("{}/chat", server_url);
+        let url = format!("{}/app", server_url.trim_end_matches('/'));
         let _ = window.eval(&format!("window.location.href = '{}'", url));
     }
+}
+
+fn resolve_window_url(server_url: &str) -> WebviewUrl {
+    if !server_url.is_empty() {
+        if let Ok(parsed) = server_url.parse() {
+            return WebviewUrl::External(parsed);
+        }
+    }
+    WebviewUrl::App("index.html".into())
 }
 
 fn trigger_new_window(app: &AppHandle) {
@@ -445,13 +459,13 @@ fn trigger_new_window(app: &AppHandle) {
     let handle = app.clone();
 
     tauri::async_runtime::spawn(async move {
-        let window_label = format!("onyx-{}", uuid::Uuid::new_v4());
+        let window_label = format!("qcore-{}", uuid::Uuid::new_v4());
         let builder = WebviewWindowBuilder::new(
             &handle,
             &window_label,
-            WebviewUrl::External(server_url.parse().unwrap()),
+            resolve_window_url(&server_url),
         )
-        .title("Onyx")
+        .title("Q.core")
         .inner_size(1200.0, 800.0)
         .min_inner_size(800.0, 600.0);
 
@@ -810,18 +824,14 @@ fn go_forward(window: tauri::WebviewWindow) {
 #[tauri::command]
 async fn new_window(app: AppHandle, state: tauri::State<'_, ConfigState>) -> Result<(), String> {
     let server_url = state.config.read().unwrap().server_url.clone();
-    let window_label = format!("onyx-{}", uuid::Uuid::new_v4());
+    let window_label = format!("qcore-{}", uuid::Uuid::new_v4());
 
     let builder = WebviewWindowBuilder::new(
         &app,
         &window_label,
-        WebviewUrl::External(
-            server_url
-                .parse()
-                .map_err(|e| format!("Invalid URL: {}", e))?,
-        ),
+        resolve_window_url(&server_url),
     )
-    .title("Onyx")
+    .title("Q.core")
     .inner_size(1200.0, 800.0)
     .min_inner_size(800.0, 600.0);
 
@@ -991,7 +1001,7 @@ fn setup_app_menu(app: &AppHandle) -> tauri::Result<()> {
         true,
         Some("CmdOrCtrl+Comma"),
     )?;
-    let docs_item = MenuItem::with_id(app, "open_docs", "Onyx Documentation", true, None::<&str>)?;
+    let docs_item = MenuItem::with_id(app, "open_docs", "Q.core Documentation", true, None::<&str>)?;
 
     if let Some(file_menu) = menu
         .items()?
@@ -1112,7 +1122,7 @@ fn setup_app_menu(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
-    let open_app = MenuItem::with_id(app, TRAY_MENU_OPEN_APP_ID, "Open Onyx", true, None::<&str>)?;
+    let open_app = MenuItem::with_id(app, TRAY_MENU_OPEN_APP_ID, "Open Q.core", true, None::<&str>)?;
     let open_chat = MenuItem::with_id(
         app,
         TRAY_MENU_OPEN_CHAT_ID,
@@ -1130,7 +1140,7 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     )?;
     // Keep it visible/pinned without letting users uncheck (avoids orphaning the tray)
     let _ = show_in_menu_bar.set_enabled(false);
-    let quit = PredefinedMenuItem::quit(app, Some("Quit Onyx"))?;
+    let quit = PredefinedMenuItem::quit(app, Some("Quit Q.core"))?;
 
     MenuBuilder::new(app)
         .item(&open_app)
@@ -1162,7 +1172,7 @@ fn handle_tray_menu_event(app: &AppHandle, id: &str) {
 }
 
 fn setup_tray_icon(app: &AppHandle) -> tauri::Result<()> {
-    let mut builder = TrayIconBuilder::with_id(TRAY_ID).tooltip("Onyx");
+    let mut builder = TrayIconBuilder::with_id(TRAY_ID).tooltip("Q.core");
 
     let tray_icon = Image::from_bytes(TRAY_ICON_BYTES)
         .ok()

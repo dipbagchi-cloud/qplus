@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Onyx</title>
+    <title>Q.core</title>
     <link
       href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap"
       rel="stylesheet"
@@ -300,14 +300,14 @@
         -webkit-app-region: no-drag;
       }
 
-      .button.primary {
-        background: #286df8;
+        .button.primary {
+        background: #343CED;
         color: white;
       }
 
       .button.primary:hover {
-        background: #1e5cd6;
-        box-shadow: 0 4px 12px rgba(40, 109, 248, 0.3);
+        background: #2830C9;
+        box-shadow: 0 4px 12px rgba(52, 60, 237, 0.3);
       }
 
       .button.primary:disabled {
@@ -336,32 +336,30 @@
       <div class="settings-panel">
         <div class="settings-header">
           <div class="settings-icon">
-            <svg
-              viewBox="0 0 56 56"
-              xmlns="http://www.w3.org/2000/svg"
-              fill="currentColor"
-            >
-              <path
-                fill-rule="evenodd"
-                clip-rule="evenodd"
-                d="M28 0 10.869 7.77 28 15.539l17.131-7.77L28 0Zm0 40.461-17.131 7.77L28 56l17.131-7.77L28 40.461Zm20.231-29.592L56 28.001l-7.769 17.131L40.462 28l7.769-17.131ZM15.538 28 7.77 10.869 0 28l7.769 17.131L15.538 28Z"
-              />
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" fill="none">
+              <path fill="currentColor" d="M15.95 3.35C16.55 2.94 17.26 2.72 17.99 2.72H31.25C32.16 2.72 32.53 3.88 31.78 4.4L19.82 12.75H5.48C4.57 12.75 4.2 11.59 4.95 11.07L15.95 3.35Z"/>
+              <path fill="#343CED" d="M18.42 14.22H31.25C32.16 14.22 32.53 15.38 31.78 15.9L19.82 24.25H5.48C4.57 24.25 4.2 23.09 4.95 22.57L16.82 14.28C17.29 14.24 17.85 14.22 18.42 14.22Z"/>
+              <path fill="currentColor" d="M18.42 25.72H27.15C28.04 25.72 28.4 26.86 27.67 27.38L18.18 34.04C17.6 34.45 16.9 34.67 16.18 34.67H5.48C4.57 34.67 4.2 33.51 4.95 32.99L16.75 24.75C17.23 25.38 17.79 25.72 18.42 25.72Z"/>
+              <path stroke="#343CED" d="M30.5 27.2V33.2M27.5 30.2H33.5" stroke-width="2.4" stroke-linecap="round"/>
             </svg>
           </div>
-          <h1 class="settings-title">Settings</h1>
+          <div>
+            <h1 class="settings-title">Q.core Workspace</h1>
+            <div class="setting-description">Powered by arQuon</div>
+          </div>
         </div>
 
         <div class="settings-content">
           <section class="settings-section">
-            <div class="section-title">GENERAL</div>
+            <div class="section-title">WORKSPACE SERVER</div>
             <div class="settings-group">
               <div class="setting-row">
                 <div class="setting-row-content">
                   <label class="setting-label" for="onyxDomain"
-                    >Root Domain</label
+                    >Server URL</label
                   >
                   <div class="setting-description">
-                    The root URL for your Onyx instance
+                    Enter your Q.core server URL (e.g. https://qcore.company.com or http://localhost:3000)
                   </div>
                 </div>
               </div>
@@ -371,7 +369,7 @@
                   type="text"
                   id="onyxDomain"
                   class="input-field"
-                  placeholder="https://cloud.onyx.app"
+                  placeholder="https://qcore.yourcompany.com"
                   autocomplete="off"
                   autocorrect="off"
                   autocapitalize="off"
@@ -394,7 +392,7 @@
       const { invoke } = window.__TAURI__.core;
 
       // Configuration
-      const DEFAULT_DOMAIN = "https://cloud.onyx.app";
+      const DEFAULT_DOMAIN = "";
       let currentServerUrl = "";
 
       // DOM elements
@@ -531,11 +529,21 @@
           saveBtn.disabled = true;
           saveBtn.textContent = "Saving...";
 
-          // Call Tauri command to save the URL
-          await invoke("set_server_url", { url: validation.url });
+          // Call Tauri command to save the URL, verify connectivity, and redirect
+          const savedUrl = await invoke("set_server_url", { url: validation.url });
 
-          // Success - redirect to the new URL (login page)
-          window.location.href = validation.url;
+          try {
+            await invoke("check_server_reachable");
+          } catch {
+            showError(
+              `Saved URL, but could not reach ${savedUrl}. Check the address and ensure your Q.core server is running.`
+            );
+            saveBtn.disabled = false;
+            saveBtn.textContent = "Save & Connect";
+            return;
+          }
+
+          window.location.href = savedUrl;
         } catch (error) {
           showError(error || "Failed to save configuration");
           saveBtn.disabled = false;

@@ -3,14 +3,15 @@
   "app": {
     "windows": [
       {
-        "title": "Onyx",
+        "title": "Q.core",
         "label": "main",
         "url": "index.html",
         "width": 1200,
         "height": 800,
         "minWidth": 800,
         "minHeight": 600,
-        "transparent": false
+        "transparent": false,
+        "backgroundColor": "#FAF9F6"
       }
     ]
   }

@@ -66,7 +66,8 @@
     "test": "jest",
     "lint": "expo lint",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "eas-build-pre-install": "cd ../web/lib/shared && bun install && bun run build"
   },
   "private": true
 }

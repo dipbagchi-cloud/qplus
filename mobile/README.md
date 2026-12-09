@@ -1,7 +1,22 @@
-# Onyx Mobile (Expo)
+# Q.core Mobile (Expo)
 
-A standalone React Native app for Onyx, under `mobile/` — independent of `web/` (its own
-dependencies, lockfile, and tooling). Scaffolded with `create-expo-app` (Expo Router template).
+A standalone React Native app for **Q.core** (powered by arQuon), under `mobile/` — independent of `web/` (its own dependencies, lockfile, and tooling). Built with Expo SDK 56, Expo Router, NativeWind v4, TanStack Query (MMKV-persisted), and Zustand.
+
+## User Features
+
+- **Server Connect (`src/app/connect.tsx`)** — Connect to any Q.core instance (cloud or self-hosted) with live `/api/auth/type` verification
+- **Sign In (`src/app/login.tsx`)** — Email/password authentication via `/api/auth/mobile/login` with keychain token storage (`expo-secure-store`)
+- **Chat (`src/app/index.tsx`, `src/components/chat/ChatWorkspace.tsx`)** — Streaming responses, reasoning traces, source citations, model/agent picker, Deep Research toggle, and feedback
+- **Agents (`src/app/agents.tsx`)** — Browse and launch conversations with workspace agents
+- **Projects (`src/app/projects.tsx`)** — View and create projects and resume project chats
+- **Settings (`src/app/settings.tsx`)** — Manage account, switch server URL, or sign out
+
+## Cloud & CI Builds (Android `.apk`/`.aab` & iOS `.ipa`)
+
+See `eas.json` and `.github/workflows/build-mobile.yml`:
+
+- **EAS Build:** run `eas build --platform android --profile preview` (APK) or `eas build --platform ios --profile preview`
+- **GitHub Actions:** trigger **Build Mobile Apps (Android & iOS)** (`workflow_dispatch`) to produce Android APKs, unsigned iOS `.xcarchive`, or EAS cloud builds when `EXPO_TOKEN` is configured.
 
 ## Stack
 

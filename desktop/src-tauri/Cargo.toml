@@ -1,8 +1,8 @@
 [package]
-name = "onyx"
-version = "0.0.0-dev"
-description = "Lightweight desktop app for Onyx Cloud"
-authors = ["you"]
+name = "qcore"
+version = "0.1.0"
+description = "Lightweight desktop app for Q.core"
+authors = ["arQuon"]
 edition = "2021"
 
 [build-dependencies]

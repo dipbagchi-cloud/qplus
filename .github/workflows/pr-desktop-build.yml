@@ -39,11 +39,10 @@ jobs:
           #  os: macos-latest
           #  target: universal-apple-darwin
           #  args: "--target universal-apple-darwin"
-          # TODO: Fix and enable the Windows build.
-          #- platform: windows
-          #  os: windows-latest
-          #  target: x86_64-pc-windows-msvc
-          #  args: ""
+          - platform: windows
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            args: "--config src-tauri/tauri.windows.conf.json"
 
     steps:
       - name: Checkout code

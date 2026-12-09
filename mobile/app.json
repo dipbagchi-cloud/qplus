@@ -1,18 +1,25 @@
 {
   "expo": {
-    "name": "Onyx",
-    "slug": "mobile",
+    "name": "Q.core",
+    "slug": "qcore-mobile",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "onyx",
+    "scheme": "qcore",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "bundleIdentifier": "app.onyx.mobile",
-      "supportsTablet": false
+      "bundleIdentifier": "app.qcore.mobile",
+      "supportsTablet": true,
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
-      "package": "app.onyx.mobile",
+      "package": "app.qcore.mobile",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/icon.png",
+        "backgroundColor": "#FAF9F6"
+      },
       "predictiveBackGestureEnabled": false
     },
     "web": {
@@ -23,7 +30,7 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
+          "backgroundColor": "#FAF9F6",
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 120
         }
