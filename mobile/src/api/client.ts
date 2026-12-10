@@ -13,11 +13,17 @@ export interface ApiFetchInit extends Omit<RequestInit, "body"> {
   auth?: boolean;
 }
 
+function isUrlSearchParams(body: unknown): body is URLSearchParams {
+  return (
+    typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams
+  );
+}
+
 function isBodyInit(body: unknown): body is BodyInit {
   return (
     typeof body === "string" ||
     body instanceof FormData ||
-    body instanceof URLSearchParams ||
+    isUrlSearchParams(body) ||
     body instanceof Blob ||
     body instanceof ArrayBuffer ||
     // Typed arrays / DataView (Uint8Array, etc.) — without this they'd be
@@ -31,10 +37,16 @@ function isBodyInit(body: unknown): body is BodyInit {
 async function buildHeaders(
   init: ApiFetchInit | undefined,
   hasJsonBody: boolean,
+  hasFormUrlEncodedBody: boolean,
 ): Promise<Headers> {
   const headers = new Headers(init?.headers);
   if (!headers.has("Accept")) headers.set("Accept", "application/json");
-  if (hasJsonBody && !headers.has("Content-Type")) {
+  if (hasFormUrlEncodedBody && !headers.has("Content-Type")) {
+    headers.set(
+      "Content-Type",
+      "application/x-www-form-urlencoded;charset=UTF-8",
+    );
+  } else if (hasJsonBody && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
   if (init?.auth !== false) {
@@ -108,14 +120,20 @@ export async function apiFetch<T>(
   const { body, auth: _auth, ...rest } = init ?? {};
 
   const hasBody = body !== undefined && body !== null;
+  const hasFormUrlEncodedBody = isUrlSearchParams(body);
+  // React Native's XMLHttpRequest `convertRequestBody` only supports string,
+  // FormData, Blob, and ArrayBuffer/TypedArray. Passing a raw URLSearchParams
+  // instance causes Android/iOS networking to serialize `{}` (empty body).
   const serializedBody: BodyInit | undefined = !hasBody
     ? undefined
-    : isBodyInit(body)
-      ? body
-      : JSON.stringify(body);
+    : hasFormUrlEncodedBody
+      ? body.toString()
+      : isBodyInit(body)
+        ? body
+        : JSON.stringify(body);
   const hasJsonBody = hasBody && !isBodyInit(body);
 
-  const headers = await buildHeaders(init, hasJsonBody);
+  const headers = await buildHeaders(init, hasJsonBody, hasFormUrlEncodedBody);
 
   const res = await fetch(`${getBaseUrl()}${path}`, {
     ...rest,

@@ -1,6 +1,13 @@
 name: Build Mobile Apps (Android & iOS)
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - "mobile/**"
+      - "web/lib/shared/**"
+      - ".github/workflows/build-mobile.yml"
   pull_request:
     branches:
       - main
@@ -78,7 +85,10 @@ jobs:
   build-android-apk:
     name: Build Android APK
     needs: mobile-checks
-    if: github.event_name == 'workflow_dispatch' && (inputs.platform == 'all' || inputs.platform == 'android')
+    if: >-
+      (github.event_name == 'workflow_dispatch' &&
+      (inputs.platform == 'all' || inputs.platform == 'android')) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
