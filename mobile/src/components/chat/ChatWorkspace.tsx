@@ -262,7 +262,10 @@ export function ChatWorkspace() {
     DEFAULT_PROMPTS;
 
   return (
-    <SafeAreaView className="flex-1 bg-background-neutral-00">
+    <SafeAreaView
+      style={{ flex: 1 }}
+      className="flex-1 bg-background-neutral-00"
+    >
       {/* Header */}
       <View className="flex-row items-center justify-between border-b border-border-01 px-3 py-2.5">
         <Pressable

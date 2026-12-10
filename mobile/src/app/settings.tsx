@@ -18,11 +18,14 @@ export default function SettingsScreen() {
 
   async function handleLogout() {
     await logout.mutateAsync();
-    router.replace("/login");
+    router.replace("/");
   }
 
   return (
-    <SafeAreaView className="flex-1 bg-background-neutral-00">
+    <SafeAreaView
+      style={{ flex: 1 }}
+      className="flex-1 bg-background-neutral-00"
+    >
       <View className="flex-row items-center justify-between border-b border-border-01 px-4 py-3">
         <Pressable
           onPress={() => router.back()}

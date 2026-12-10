@@ -1,8 +1,9 @@
 import { ActivityIndicator, Pressable, View } from "react-native";
-import { Redirect } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { isAuthError } from "@/api/errors";
+import { ConnectView } from "@/components/auth/ConnectView";
+import { LoginView } from "@/components/auth/LoginView";
 import { ChatWorkspace } from "@/components/chat/ChatWorkspace";
 import { QCoreSidebar } from "@/components/sidebar/QCoreSidebar";
 import { Text } from "@/components/ui/text";
@@ -16,12 +17,15 @@ export default function HomeScreen() {
   const { data: user, error, isPending, refetch } = useCurrentUser();
 
   if (!serverUrl) {
-    return <Redirect href="/connect" />;
+    return <ConnectView />;
   }
 
   if (isPending) {
     return (
-      <SafeAreaView className="flex-1 items-center justify-center bg-background-neutral-00 px-6">
+      <SafeAreaView
+        style={{ flex: 1 }}
+        className="flex-1 items-center justify-center bg-background-neutral-00 px-6"
+      >
         <SvgQCoreLogo size={48} />
         <ActivityIndicator className="mt-4" />
         <Text font="secondary-body" className="mt-2 text-text-02">
@@ -33,11 +37,14 @@ export default function HomeScreen() {
 
   if (error) {
     if (isAuthError(error)) {
-      return <Redirect href="/login" />;
+      return <LoginView />;
     }
 
     return (
-      <SafeAreaView className="flex-1 items-center justify-center bg-background-neutral-00 px-6">
+      <SafeAreaView
+        style={{ flex: 1 }}
+        className="flex-1 items-center justify-center bg-background-neutral-00 px-6"
+      >
         <SvgQCoreLogo size={44} />
         <Text font="heading-h3" className="mt-4 text-center text-text-04">
           Unable to reach server
@@ -68,11 +75,11 @@ export default function HomeScreen() {
   }
 
   if (!user) {
-    return <Redirect href="/login" />;
+    return <LoginView />;
   }
 
   return (
-    <View className="flex-1 bg-background-neutral-00">
+    <View style={{ flex: 1 }} className="flex-1 bg-background-neutral-00">
       <ChatWorkspace />
       <QCoreSidebar />
     </View>

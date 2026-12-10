@@ -15,6 +15,7 @@ export function useCurrentUser() {
   const serverUrl = useSession((state) => state.serverUrl);
   return useQuery({
     queryKey: QUERY_KEYS.me(serverUrl),
+    enabled: serverUrl !== null,
     // `signal` is forwarded so `cancelQueries` can abort the in-flight request.
     queryFn: ({ signal }) => apiFetch<CurrentUser>("/api/me", { signal }),
   });
