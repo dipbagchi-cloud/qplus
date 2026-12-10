@@ -47,6 +47,7 @@ next-env.d.ts
 # generated clients ... in particular, the API to the Onyx backend itself!
 /src/lib/generated
 .jest-cache
+/public/downloads/
 
 # storybook
 storybook-static

@@ -17,6 +17,7 @@ import { SidebarTab, LineItemButton } from "@opal/components";
 import NotificationsPopover from "@/sections/sidebar/NotificationsPopover";
 import {
   SvgBell,
+  SvgDownload,
   SvgExternalLink,
   SvgHelpCircle,
   SvgLogOut,
@@ -106,6 +107,16 @@ function SettingsPopover({
             onClick={onUserSettingsClick}
           />
         </div>,
+        <LineItemButton
+          key="download-apps"
+          sizePreset="main-ui"
+          variant="section"
+          rounding="sm"
+          icon={SvgDownload}
+          title="Get Desktop & Mobile Apps"
+          href="/app/apps"
+          onClick={onUserSettingsClick}
+        />,
         <LineItemButton
           key="notifications"
           sizePreset="main-ui"

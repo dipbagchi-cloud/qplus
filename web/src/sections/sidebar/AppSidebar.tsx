@@ -7,6 +7,7 @@ import {
   Bot,
   Cable,
   ChevronRight,
+  Download,
   FolderOpen,
   FolderPlus,
   MessageSquarePlus,
@@ -1101,6 +1102,33 @@ const AppSidebar = memo(function AppSidebarInner() {
                         <SlidersHorizontal className="h-3.5 w-3.5" />
                       </span>
                       <span className="truncate">Customize AI</span>
+                    </span>
+                  </Link>
+
+                  <Link
+                    href={"/app/apps" as Route}
+                    className={cn(
+                      "group flex items-center justify-between gap-2 rounded-full px-2 py-1.5 text-[13px] leading-[18px] tracking-[-0.006em] transition-all duration-150",
+                      pathname === "/app/apps"
+                        ? "bg-[#D3E3FD]/85 text-[#041E49] font-semibold shadow-2xs dark:bg-[#1A73E8]/25 dark:text-[#D3E3FD]"
+                        : "font-medium text-[#3C4043] dark:text-[#E3E3E3] hover:bg-[#E9EEF6] dark:hover:bg-white/[0.06]"
+                    )}
+                  >
+                    <span className="inline-flex items-center gap-2.5 truncate">
+                      <span
+                        className={cn(
+                          "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-transform duration-150 group-hover:scale-105",
+                          pathname === "/app/apps"
+                            ? "bg-white text-[#1A73E8] dark:bg-[#1A73E8]/35 dark:text-[#A8C7FA]"
+                            : "bg-[#E8F0FE] text-[#1A73E8] dark:bg-[#1A73E8]/20 dark:text-[#8AB4F8]"
+                        )}
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                      </span>
+                      <span className="truncate">Get Desktop &amp; Mobile</span>
+                    </span>
+                    <span className="rounded-full bg-[#E8F0FE] dark:bg-[#1A73E8]/20 text-[#1967D2] dark:text-[#8AB4F8] px-2 py-[1px] text-[9.5px] font-semibold uppercase tracking-[0.04em]">
+                      Apps
                     </span>
                   </Link>
                 </nav>

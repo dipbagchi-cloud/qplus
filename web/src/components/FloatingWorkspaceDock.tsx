@@ -12,6 +12,7 @@ import {
   ChevronUp,
   Coins,
   Compass,
+  Download,
   Network,
   Plus,
   Settings,
@@ -105,6 +106,12 @@ export default function FloatingWorkspaceDock({
       href: "/app/agents/create",
       icon: Plus,
       badge: "Studio",
+    },
+    {
+      label: "Get Apps",
+      href: "/app/apps",
+      icon: Download,
+      badge: "Win / Mobile",
     },
     {
       label: "Token Economics",

@@ -9,6 +9,7 @@ import {
   Cable,
   Coins,
   Compass,
+  Download,
   Home,
   LayoutGrid,
   Network,
@@ -212,11 +213,12 @@ export default function WorkspaceAppLauncher() {
           {/* Quick Footer Link */}
           <div className="flex items-center justify-between px-1 pt-0.5 text-[11px] text-text-03">
             <Link
-              href="/"
+              href={"/app/apps" as never}
               onClick={() => setOpen(false)}
-              className="hover:text-[#343CED] font-medium transition-colors"
+              className="inline-flex items-center gap-1 hover:text-[#343CED] font-medium transition-colors"
             >
-              Public Home &amp; Platform →
+              <Download className="h-3 w-3" />
+              <span>Desktop &amp; Mobile Apps</span>
             </Link>
             <Link
               href="/platform"
