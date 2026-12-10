@@ -16,6 +16,7 @@ config.watchFolders = [...(config.watchFolders ?? []), sharedRoot];
 
 // Resolve shared's subpath exports ("./nativewind-theme", "./native").
 config.resolver.unstable_enablePackageExports = true;
+config.resolver.unstable_enableSymlinks = true;
 // Keep module resolution anchored to mobile/node_modules (single React/RN copy).
 config.resolver.nodeModulesPaths = [path.resolve(__dirname, "node_modules")];
 
