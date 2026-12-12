@@ -308,7 +308,7 @@ export default function KnowledgeGraphAdminPage() {
         <div className="flex flex-col gap-5">
           {/* Runtime capability notice */}
           <div className="flex items-start gap-3 rounded-16 border border-status-info-02 bg-status-info-00 p-4">
-            <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-12 bg-action-link-01 text-theme-primary-05">
+            <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-12 bg-action-selection-01 text-theme-primary-05">
               <SvgNetworkGraph size={16} className="stroke-current" />
             </span>
             <div className="flex flex-col gap-0.5">
@@ -558,7 +558,7 @@ export default function KnowledgeGraphAdminPage() {
                                 <span className="text-sm capitalize">
                                   {key}
                                 </span>
-                                <span className="rounded-full bg-action-link-01 text-theme-primary-05 px-2 py-0.5 text-xs font-semibold">
+                                <span className="rounded-full bg-action-selection-01 text-theme-primary-05 px-2 py-0.5 text-xs font-semibold">
                                   {count}/{(draftEntityTypes[key] ?? []).length}
                                 </span>
                               </button>
@@ -652,7 +652,7 @@ export default function KnowledgeGraphAdminPage() {
                           <span className="text-sm font-bold text-text-05 capitalize">
                             {stat.source_name}
                           </span>
-                          <span className="rounded-full bg-action-link-01 text-theme-primary-05 px-2.5 py-0.5 text-xs font-semibold">
+                          <span className="rounded-full bg-action-selection-01 text-theme-primary-05 px-2.5 py-0.5 text-xs font-semibold">
                             {stat.entities_count} entities
                           </span>
                         </div>
