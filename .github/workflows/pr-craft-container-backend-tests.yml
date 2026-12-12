@@ -117,7 +117,7 @@ jobs:
       - extras=ecr-cache
     timeout-minutes: 60
     steps:
-      - uses: runs-on/action@4e5f72399b6b17f2e79c511c1b38a315a64d22dc
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v6
         with:
           persist-credentials: false
@@ -227,7 +227,7 @@ jobs:
       - extras=ecr-cache
     timeout-minutes: 60
     steps:
-      - uses: runs-on/action@4e5f72399b6b17f2e79c511c1b38a315a64d22dc
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v6
         with:
           persist-credentials: false
