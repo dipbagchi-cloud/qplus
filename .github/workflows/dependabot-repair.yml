@@ -167,7 +167,7 @@ jobs:
 
       - name: Set up uv
         if: steps.ci.outputs.regenerate == 'true'
-        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # ratchet:astral-sh/setup-uv@v10.0.1
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # ratchet:astral-sh/setup-uv@v10.4.2
         with:
           version: "0.13.8"
           enable-cache: false
@@ -302,7 +302,7 @@ jobs:
 
       - name: Set up uv
         if: steps.paths.outputs.paths != ''
-        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # ratchet:astral-sh/setup-uv@v10.0.1
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # ratchet:astral-sh/setup-uv@v10.4.2
         with:
           version: "0.13.8"
           enable-cache: false
