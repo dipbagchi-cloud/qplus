@@ -2,8 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from onyx.sandbox_proxy.ca import CAStoreConflictError
-from onyx.sandbox_proxy.ca_docker import FileCAStore
+from onyx.sandbox_proxy.certificate_authority.bootstrap import CAStoreConflictError
+from onyx.sandbox_proxy.certificate_authority.docker import FileCAStore
 
 _CERT = b"-----BEGIN CERTIFICATE-----\nfake-cert\n-----END CERTIFICATE-----\n"
 _KEY = b"-----BEGIN PRIVATE KEY-----\nfake-key\n-----END PRIVATE KEY-----\n"
@@ -31,7 +31,8 @@ def test_persist_writes_correct_modes(tmp_path: Path) -> None:
 
     cert_path = tmp_path / "ca" / "ca.crt"
     key_path = tmp_path / "ca" / "ca.key"
-    # 0o644 cert so sandboxes mounting RO can read; 0o600 key, proxy-only.
+    # 0o644 cert so sandboxes mounting RO can read; 0o600 key so only root can
+    # read it when that same volume is mounted into Docker sandboxes.
     assert cert_path.stat().st_mode & 0o777 == 0o644
     assert key_path.stat().st_mode & 0o777 == 0o600
 
@@ -50,7 +51,6 @@ def test_load_with_cert_but_missing_key_fails_loud(tmp_path: Path) -> None:
     root = tmp_path / "ca"
     root.mkdir(parents=True)
     (root / "ca.crt").write_bytes(_CERT)
-    # No ca.key -- simulates a crash between cert and key write.
 
     with pytest.raises(RuntimeError, match="key is missing"):
         FileCAStore(root=root).load()

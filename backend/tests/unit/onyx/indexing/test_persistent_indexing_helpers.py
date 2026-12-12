@@ -1,16 +1,16 @@
 """Unit tests for the PERSISTENT_INDEXING catch-all helpers in
 `onyx.indexing.persistent_indexing`."""
 
-from unittest.mock import MagicMock
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from onyx.configs.constants import DocumentSource
-from onyx.connectors.models import Document
-from onyx.connectors.models import TextSection
-from onyx.indexing.persistent_indexing import build_generic_connector_failure
-from onyx.indexing.persistent_indexing import record_generic_failure
+from onyx.connectors.models import Document, TextSection
+from onyx.indexing.persistent_indexing import (
+    build_generic_connector_failure,
+    record_generic_failure,
+)
 
 
 def _make_doc(
@@ -23,11 +23,6 @@ def _make_doc(
         sections=[TextSection(text="some text", link=link)],
         metadata={},
     )
-
-
-# -----------------------------------------------------------------------------
-# build_generic_connector_failure
-# -----------------------------------------------------------------------------
 
 
 def test_build_generic_connector_failure_from_document() -> None:
@@ -45,7 +40,6 @@ def test_build_generic_connector_failure_from_document() -> None:
 
 
 def test_build_generic_connector_failure_document_without_sections() -> None:
-    # Document with no sections should still produce a valid failure with no link.
     doc = Document(
         id="doc-empty",
         semantic_identifier="empty",
@@ -96,11 +90,6 @@ def test_build_generic_connector_failure_with_base_exception() -> None:
 
     assert failure.failed_entity is not None
     assert failure.exception is None
-
-
-# -----------------------------------------------------------------------------
-# record_generic_failure
-# -----------------------------------------------------------------------------
 
 
 def test_record_generic_failure_persists_via_create_index_attempt_error() -> None:

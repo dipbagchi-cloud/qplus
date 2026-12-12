@@ -1,5 +1,5 @@
-from onyx.llm.models import OPENAI_REASONING_EFFORT
 from onyx.llm.models import ReasoningEffort
+from onyx.llm.multi_llm import OPENAI_REASONING_EFFORT
 
 # Valid OpenAI reasoning effort values per the API documentation
 # https://platform.openai.com/docs/api-reference/responses
@@ -29,13 +29,13 @@ def test_openai_reasoning_effort_mapping_covers_all_effort_levels() -> None:
     This ensures we don't accidentally forget to add a mapping when new effort levels are added.
     Note: ReasoningEffort.OFF maps to "none" in the OpenAI API.
     """
-    # These are the effort levels that should have OpenAI mappings
     expected_effort_levels = {
         ReasoningEffort.AUTO,
         ReasoningEffort.OFF,
         ReasoningEffort.LOW,
         ReasoningEffort.MEDIUM,
         ReasoningEffort.HIGH,
+        ReasoningEffort.XHIGH,
     }
 
     mapped_effort_levels = set(OPENAI_REASONING_EFFORT.keys())

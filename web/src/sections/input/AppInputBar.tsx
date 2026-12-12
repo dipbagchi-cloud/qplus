@@ -1,5 +1,11 @@
 "use client";
 
+import Keycap from "@/refresh-components/Keycap";
+import useBrowserInfo from "@/hooks/useBrowserInfo";
+
+import { useNavigation } from "@opal/navigation";
+import { Section } from "@opal/layouts";
+import { IconLoader } from "@opal/loaders";
 import React, {
   useCallback,
   useEffect,
@@ -7,733 +13,1248 @@ import React, {
   useRef,
   useState,
 } from "react";
-import LineItem from "@/refresh-components/buttons/LineItem";
+import { useTranslations } from "next-intl";
 import { MinimalAgent } from "@/lib/agents/types";
-import { InputPrompt } from "@/app/app/interfaces";
-import { FilterManager, LlmManager, useFederatedConnectors } from "@/lib/hooks";
-import usePromptShortcuts from "@/hooks/usePromptShortcuts";
+import { LlmManager } from "@/lib/hooks";
 import { useContentEditable } from "@/hooks/useContentEditable";
-import useFilter from "@/hooks/useFilter";
-import useCCPairs from "@/hooks/useCCPairs";
-import { MinimalOnyxDocument } from "@/lib/search/interfaces";
-import { ChatState, MAX_QUEUED_MESSAGES } from "@/app/app/interfaces";
+import { useAvailableSources } from "@/lib/connectors/hooks";
+import { MinimalOnyxDocument } from "@/lib/search/types";
+import { ChatState } from "@/app/app/types";
 import { useQueuedMessageNavigation } from "@/hooks/useQueuedMessageNavigation";
-import { useForcedTools } from "@/lib/hooks/useForcedTools";
-import useAppFocus from "@/hooks/useAppFocus";
+import type { ToolConfigurationHandle } from "@/lib/tools/hooks";
+import { effectiveChatPreference } from "@/lib/tools/chat";
+import { useAppPosition } from "@/lib/navigation/hooks";
+import { settleChatSession } from "@/lib/chat/settleChatSession";
+import type {
+  ChatSessionQueue,
+  ComposedMessage,
+  Mention,
+  MessageEdit,
+  PendingChatMessage,
+  UnsentMessage,
+} from "@/lib/chat/types";
+import { MAX_MENTIONS_PER_MESSAGE } from "@/lib/chat/types";
+import {
+  useDraft,
+  draftKey,
+  readDraft,
+  writeDraft,
+  getChatDraftGeneration,
+} from "@/hooks/useDraft";
 import { getPastedFilesIfNoText } from "@/lib/clipboard";
 import PasteTilePopover from "@/sections/input/PasteTilePopover";
-import { cn } from "@opal/utils";
+import EntryPickerPopover from "@/sections/input/EntryPickerPopover";
+import { useChatSkills, useEntryPicker } from "@/lib/skills/hooks";
+import type { PickerEntry } from "@/lib/skills/picker";
+import type { CaretText } from "@/lib/contentEditable";
+import {
+  filterMentionEntries,
+  MENTION_TRIGGER,
+  mentionKey,
+  placeMentions,
+} from "@/lib/chat/mentions";
+import { useAgentChatIntegrations } from "@/lib/integrations/hooks";
+import type { MemberIntegration } from "@/lib/integrations/types";
+import { cn, markdown } from "@opal/utils";
+import { ADMIN_ROUTES } from "@/lib/admin-routes";
+import { usePermissionAuthority } from "@/lib/permissions/hooks";
+import { Permission } from "@/lib/types";
+import { firstStrongTextDir } from "@/lib/rehypeDirection";
 import { Disabled } from "@opal/core";
 import { useUser } from "@/providers/UserProvider";
 import { useSettings } from "@/lib/settings/hooks";
-import { useProjectsContext } from "@/providers/ProjectsContext";
+import { useProjectsContext } from "@/lib/projects/providers";
+import { useHeldUploadsSettled } from "@/lib/projects/hooks";
 import { FileCard } from "@/sections/cards/FileCard";
 import {
-  ProjectFile,
-  UserFileStatus,
-} from "@/app/app/projects/projectsService";
-import FilePickerPopover from "@/refresh-components/popovers/FilePickerPopover";
-import ActionsPopover from "@/refresh-components/popovers/ActionsPopover";
+  cancelUpload,
+  dropHeldUploads,
+  holdUploads,
+  releaseUploads,
+} from "@/lib/projects/uploadProgress";
+import { EditMessageBanner } from "@/sections/input/EditMessageBanner";
+import { ProjectFile, UserFileStatus } from "@/lib/projects/types";
 import {
-  getIconForAction,
-  hasSearchToolsAvailable,
-} from "@/app/app/services/actionUtils";
+  fileDescriptorToProjectFile,
+  isFilePending,
+} from "@/lib/projects/utils";
+import FilePickerPopover from "@/refresh-components/popovers/FilePickerPopover";
+import ChatApprovalModeMenu from "@/sections/approvals/ChatApprovalModeMenu";
+import { ToolsPopover } from "@/lib/tools/components";
+import IntegrationConnectPrompt from "@/sections/plugins/IntegrationConnectPrompt";
+import { getIconForAction } from "@/app/app/services/actionUtils";
 import {
   SvgArrowUp,
   SvgGlobe,
-  SvgHourglass,
   SvgMicrophone,
   SvgPaperclip,
-  SvgPlus,
   SvgSearch,
   SvgStop,
   SvgX,
-  SvgSimpleLoader,
+  SvgRefreshCw,
 } from "@opal/icons";
-import { Button, SelectButton } from "@opal/components";
-import { Popover } from "@opal/components";
+import { Button, SelectButton, Spacer, Text } from "@opal/components";
 import { useQueryController } from "@/providers/QueryControllerProvider";
-import { Section } from "@/layouts/general-layouts";
-import { Spacer } from "@opal/components";
+import { useIncognito } from "@/providers/IncognitoProvider";
 import MicrophoneButton from "@/sections/input/MicrophoneButton";
 import Waveform from "@/components/voice/Waveform";
 import { useVoiceMode } from "@/providers/VoiceModeProvider";
 import { useVoiceStatus } from "@/hooks/useVoiceStatus";
 import {
-  useCurrentQueuedMessages,
-  useCurrentLatestMessageRenderComplete,
   useChatSessionStore,
+  useCurrentMessageHistory,
+  useCurrentMessageTree,
+  useCurrentResponseStopped,
 } from "@/app/app/stores/useChatSessionStore";
+import { useAnswerWithMessage, useWaitingQuestionIds } from "@/lib/chat/hooks";
+import { usePlaygroundReadOnly } from "@/lib/playground-trial/hooks";
+import { useSalesHandoff } from "@/lib/playground-sales/hooks";
+import { withSalesTail } from "@/lib/playground-sales/utils";
 import QueuedMessageBar from "@/sections/input/QueuedMessageBar";
 import { handleInputNavKeys } from "@/sections/input/inputBarKeys";
-import ContextOperationBar from "@/sections/input/ContextOperationBar";
+import { customizeTabHref } from "@/lib/customize/paths";
 
 export interface AppInputBarHandle {
   reset: () => void;
+  /** Puts back a question that failed to send, unless a newer draft exists. */
+  restore: (unsent: UnsentMessage) => void;
   focus: () => void;
-  setText: (text: string) => void;
+  /** Focuses the input and pastes the clipboard data at its end. */
+  paste: (data: DataTransfer) => void;
+  /** Loads a sent question into the composer and sets the draft aside. */
+  editMessage: (edit: MessageEdit) => void;
 }
 
+/** What the composer sends. An edit names the sent question it replaces. */
+export type ComposerSubmission = ComposedMessage & {
+  messageIdToResend?: number;
+};
+
 export interface AppInputBarProps {
-  initialMessage?: string;
+  /** What a link puts in a new chat's composer: a message and the skills it
+   * picks, as from the `/` menu. It fills the composer once the composer
+   * takes input and the menu offers each picked skill, unless the user typed
+   * first. It never loads or saves the chat's draft. */
+  initialContent?: ComposedMessage | null;
   stopGenerating: () => void;
-  onSubmit: (message: string) => void;
+  onSubmit: (submission: ComposerSubmission) => void;
   llmManager: LlmManager;
   chatState: ChatState;
-  currentSessionFileTokenCount: number;
-  availableContextTokens: number;
 
-  // agents
-  selectedAgent: MinimalAgent | undefined;
+  activeAgent: MinimalAgent | undefined;
 
   handleFileUpload: (files: File[]) => void;
-  filterManager: FilterManager;
-  deepResearchEnabled: boolean;
   setPresentingDocument?: (document: MinimalOnyxDocument) => void;
-  toggleDeepResearch: () => void;
   isMultiModelActive?: boolean;
   disabled: boolean;
-  awaitingPreferredSelection?: boolean;
-  connectedSourcesCount?: number;
+  /**
+   * Owned by the surface rather than read here, because the send path reads
+   * the same one and two instances would drift.
+   */
+  toolConfiguration: ToolConfigurationHandle;
+  persistDraft?: boolean;
   ref?: React.Ref<AppInputBarHandle>;
-  // Side panel tab reading
   tabReadingEnabled?: boolean;
   currentTabUrl?: string | null;
   onToggleTabReading?: () => void;
+  /** Pending input of the current chat; a disabled queue makes input wait for the response. */
+  queue: ChatSessionQueue;
 }
 
-const AppInputBar = React.memo(
-  ({
-    filterManager,
-    initialMessage = "",
-    stopGenerating,
-    onSubmit,
-    chatState,
-    currentSessionFileTokenCount,
-    availableContextTokens,
-    selectedAgent,
+interface ChatDraft extends ComposedMessage {
+  // Uploaded files only; a file still uploading has no stable id.
+  files?: ProjectFile[];
+  /** The sent question this draft edits, and the draft set aside for it. */
+  edit?: DraftEdit;
+}
 
-    handleFileUpload,
-    llmManager,
-    deepResearchEnabled,
-    toggleDeepResearch,
-    isMultiModelActive,
-    setPresentingDocument,
+interface DraftEdit {
+  messageId: number;
+  stash: ChatDraft;
+}
+
+// Older drafts are plain text, or have mentions without an `index`.
+type StoredChatDraft = ChatDraft | string;
+
+function toChatDraft(draft: StoredChatDraft): ChatDraft {
+  return typeof draft === "string" ? { message: draft, mentions: [] } : draft;
+}
+
+function toStoredChatDraft(
+  composed: ComposedMessage,
+  files: ProjectFile[],
+  edit: DraftEdit | null = null
+): ChatDraft {
+  const draft: ChatDraft = {
+    message: composed.message,
+    mentions: composed.mentions,
+    files: files.filter(
+      (file) =>
+        file.status === UserFileStatus.COMPLETED ||
+        file.status === UserFileStatus.SKIPPED ||
+        (file.status !== UserFileStatus.UPLOADING && isFilePending(file.status))
+    ),
+  };
+  if (edit)
+    draft.edit = {
+      messageId: edit.messageId,
+      stash: toStoredChatDraft(edit.stash, edit.stash.files ?? []),
+    };
+  return draft;
+}
+
+function isChatDraftEmpty(draft: StoredChatDraft): boolean {
+  const { message, files, edit } = toChatDraft(draft);
+  return !message.trim() && !files?.length && !edit;
+}
+
+/**
+ * The composer scope that the shared attachment list belongs to. The list
+ * lives in `ProjectsProvider`, which outlives each composer, so a composer
+ * that mounts for another chat must not keep or save the files it finds.
+ */
+let attachmentsScope: string | null = null;
+
+const AppInputBar = React.memo(function AppInputBar({
+  initialContent = null,
+  persistDraft = true,
+  stopGenerating,
+  onSubmit,
+  chatState,
+  activeAgent,
+  handleFileUpload,
+  llmManager,
+  isMultiModelActive,
+  setPresentingDocument,
+  disabled,
+  toolConfiguration,
+  ref,
+  tabReadingEnabled,
+  currentTabUrl,
+  onToggleTabReading,
+  queue,
+}: AppInputBarProps) {
+  const t = useTranslations("chat.input");
+  const { incognitoEnabled, incognitoSessionId } = useIncognito();
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingCycleCount, setRecordingCycleCount] = useState(0);
+  const [isMuted, setIsMuted] = useState(false);
+  const [audioLevel, setAudioLevel] = useState(0);
+  const stopRecordingRef = useRef<(() => Promise<string | null>) | null>(null);
+  const setMutedRef = useRef<((muted: boolean) => void) | null>(null);
+  const currentSessionId = useChatSessionStore(
+    (state) => state.currentSessionId
+  );
+  const [checkingSessions, setCheckingSessions] = useState<Set<string>>(
+    () => new Set()
+  );
+  const isCheckingCompletion =
+    currentSessionId !== null && checkingSessions.has(currentSessionId);
+  const responding = chatState === "loading" || chatState === "streaming";
+  // Once the stop packet arrives, Stop would reach a finished stream.
+  const responseStopped = useCurrentResponseStopped();
+  const canStopGeneration = responding && !responseStopped;
+  const tReadiness = useTranslations("chat.readiness");
+  const tAdminModels = useTranslations("admin.languageModels");
+  const queuedMessages = queue.messages;
+  // Typing during an edit's withdrawal would collide with the returned text.
+  const [editWithdrawalSession, setEditWithdrawalSession] = useState<
+    string | null
+  >(null);
+  const withdrawingForEdit =
+    editWithdrawalSession !== null &&
+    editWithdrawalSession === currentSessionId;
+  const [editing, setEditing] = useState<DraftEdit | null>(null);
+  const editingRef = useRef(editing);
+  useEffect(() => {
+    editingRef.current = editing;
+  }, [editing]);
+  const { user, isAdmin } = useUser();
+  const { isMac } = useBrowserInfo();
+  const sendDelivery = user?.preferences.interrupt_on_send
+    ? "interrupt"
+    : "send";
+  const inputWrapperRef = useRef<HTMLDivElement>(null);
+  const {
+    ref: inputRef,
+    message,
+    mentions,
+    setMessage,
+    clearMessage,
+    insertMentionTile,
+    appendMentionTile,
+    handleInput,
+    handleCompositionStart,
+    handleCompositionEnd,
+    pasteText,
+    handleCopy,
+    handleCut,
+    setCursorToEnd,
+    handleTileMouseDown,
+    handleTileClick,
+    handleTileKeyDown,
+    tilePopover,
+    dismissTilePopover,
+    updateTileText,
+    expandTile,
+  } = useContentEditable({
+    initialContent: "",
+    wrapperRef: inputWrapperRef,
+    pasteTilesEnabled: user?.preferences?.paste_as_tile ?? true,
     disabled,
-    awaitingPreferredSelection = false,
-    connectedSourcesCount = 0,
-    ref,
-    tabReadingEnabled,
-    currentTabUrl,
-    onToggleTabReading,
-  }: AppInputBarProps) => {
-    const [isRecording, setIsRecording] = useState(false);
-    const [recordingCycleCount, setRecordingCycleCount] = useState(0);
-    const [isMuted, setIsMuted] = useState(false);
-    const [audioLevel, setAudioLevel] = useState(0);
-    const stopRecordingRef = useRef<(() => Promise<string | null>) | null>(
-      null
-    );
-    const setMutedRef = useRef<((muted: boolean) => void) | null>(null);
-    const queuedMessages = useCurrentQueuedMessages();
-    const latestMessageRenderComplete = useCurrentLatestMessageRenderComplete();
-    const enqueueCurrentMessage = useChatSessionStore(
-      (state) => state.enqueueCurrentMessage
-    );
-    const removeCurrentQueuedMessage = useChatSessionStore(
-      (state) => state.removeCurrentQueuedMessage
-    );
-    const { user, isAdmin } = useUser();
-    const isAutoSending = useRef(false);
-    const inputWrapperRef = useRef<HTMLDivElement>(null);
-    const appFocus = useAppFocus();
-    const isNewSession = appFocus.isNewSession();
-    const { state } = useQueryController();
-    const isClassifying = state.phase === "classifying";
-    const isSearchActive =
-      state.phase === "searching" || state.phase === "search-results";
-    const appMode = state.phase === "idle" ? state.appMode : undefined;
-    const isSearchMode =
-      (isNewSession && appMode === "search") || isSearchActive;
-    const {
-      stopTTS,
-      isTTSPlaying,
-      isManualTTSPlaying,
-      isTTSLoading,
-      isAwaitingAutoPlaybackStart,
-      isTTSMuted,
-      toggleTTSMute,
-    } = useVoiceMode();
-    const isVoicePlaybackActive =
-      isTTSPlaying || isTTSLoading || isAwaitingAutoPlaybackStart;
-    const { currentMessageFiles, setCurrentMessageFiles, currentProjectId } =
-      useProjectsContext();
-    const showFiles = !isSearchMode && currentMessageFiles.length > 0;
-    const [hasInputText, setHasInputText] = useState(
-      Boolean(initialMessage?.trim())
-    );
-    const [expandedWhileGenerating, setExpandedWhileGenerating] =
-      useState(false);
-    const isGenerating =
-      chatState === "streaming" ||
-      chatState === "loading" ||
-      chatState === "toolBuilding";
-    const isSqueezed =
-      !isSearchMode &&
-      isGenerating &&
-      !expandedWhileGenerating &&
-      !hasInputText &&
-      !showFiles &&
-      !isRecording &&
-      !isVoicePlaybackActive;
+  });
 
-    const {
-      ref: inputRef,
-      message,
-      setMessage,
-      clearMessage,
-      handleInput,
-      handleCompositionStart,
-      handleCompositionEnd,
-      pasteText,
-      handleCopy,
-      handleCut,
-      setCursorToEnd,
-      resize,
-      handleTileMouseDown,
-      handleTileClick,
-      handleTileKeyDown,
-      tilePopover,
-      dismissTilePopover,
-      updateTileText,
-      expandTile,
-    } = useContentEditable({
-      initialContent: initialMessage,
-      wrapperRef: inputWrapperRef,
-      minHeight: isSqueezed ? 34 : 44,
-      pasteTilesEnabled: user?.preferences?.paste_as_tile ?? false,
-      onContentChange: (text) => setHasInputText(Boolean(text.trim())),
-    });
-
-    const wasGeneratingRef = useRef(isGenerating);
-    useEffect(() => {
-      if (!isGenerating || (!wasGeneratingRef.current && isGenerating)) {
-        setExpandedWhileGenerating(false);
-      }
-      wasGeneratingRef.current = isGenerating;
-    }, [isGenerating]);
-
-    useEffect(() => {
-      resize();
-    }, [isSqueezed, resize]);
-
-    // Keyboard navigation + highlight state for the queued-message bar
-    // (shared with the Craft input bar).
-    const queueNav = useQueuedMessageNavigation({
-      messages: queuedMessages,
-      inputIsEmpty: !message,
-      onRemove: removeCurrentQueuedMessage,
-      onEdit: setMessage,
-    });
-
-    const filesWrapperRef = useRef<HTMLDivElement>(null);
-    const filesContentRef = useRef<HTMLDivElement>(null);
-    const containerRef = useRef<HTMLDivElement>(null);
-    const { sttEnabled } = useVoiceStatus();
-    // Show mic button: always if STT configured, or greyed-out for admins to prompt setup
-    const showMicButton = sttEnabled || isAdmin;
-    const isVoicePlaybackControllable = isVoicePlaybackActive && !isRecording;
-    const isTTSActuallySpeaking = isTTSPlaying || isManualTTSPlaying;
-
-    const handleRecordingChange = useCallback((nextIsRecording: boolean) => {
-      setIsRecording((prevIsRecording) => {
-        if (!prevIsRecording && nextIsRecording) {
-          setRecordingCycleCount((count) => count + 1);
-        }
-        return nextIsRecording;
-      });
-    }, []);
-
-    // Wrapper for onSubmit that stops TTS first to prevent overlapping voices
-    const handleSubmit = useCallback(
-      (text: string) => {
-        setExpandedWhileGenerating(false);
-        setHasInputText(false);
-        stopTTS();
-        onSubmit(text);
-      },
-      [stopTTS, onSubmit]
-    );
-    const submitMessage = useCallback(
-      (text: string) => {
-        if (!text.trim()) {
-          return;
-        }
-        handleSubmit(text);
-      },
-      [handleSubmit]
-    );
-
-    // Expose reset and focus methods to parent via ref
-    React.useImperativeHandle(ref, () => ({
-      reset: () => {
-        if (!isAutoSending.current) {
-          clearMessage();
-        }
-      },
-      focus: () => {
-        inputRef.current?.focus();
-        setCursorToEnd();
-      },
-      setText: (text: string) => {
-        setMessage(text);
-        inputRef.current?.focus();
-        requestAnimationFrame(() => setCursorToEnd());
-      },
-    }));
-
-    // Sync non-empty prop changes to internal state (e.g. NRFPage reads URL params
-    // after mount). Intentionally skips empty strings — clearing is handled via the
-    // imperative ref.reset() method, not by passing initialMessage="".
-    useEffect(() => {
-      if (initialMessage) {
-        setMessage(initialMessage);
-      }
-    }, [initialMessage]); // eslint-disable-line react-hooks/exhaustive-deps
-    const shouldShowRecordingWaveformBelow =
-      isRecording &&
-      !isVoicePlaybackActive &&
-      (isNewSession || recordingCycleCount === 1);
-
-    useEffect(() => {
-      if (isNewSession && !initialMessage) {
-        clearMessage();
-      }
-    }, [isNewSession, initialMessage]); // eslint-disable-line react-hooks/exhaustive-deps
-
-    const { forcedToolIds, setForcedToolIds } = useForcedTools();
-
-    const currentIndexingFiles = useMemo(() => {
-      return currentMessageFiles.filter(
-        (file) => file.status === UserFileStatus.PROCESSING
+  // Something is mentioned only when picked from the `/` menu, which puts a
+  // mention tile in the input. The tiles are the mentions: undo, cut and
+  // code that replaces the text all change them with the text.
+  const composed = useMemo(
+    (): ComposedMessage => ({ message, mentions }),
+    [message, mentions]
+  );
+  // These turns get no sandbox tools, which most built-ins need. The menu
+  // also leaves out deep research there, though the server still lists it.
+  const chatSkills = useChatSkills({
+    builtIns: !isMultiModelActive && !incognitoEnabled,
+  });
+  // The `/` menu offers the agent's connected integrations after the skills.
+  const integrationCatalog = useAgentChatIntegrations(activeAgent?.id);
+  // At the limit of distinct mentions, the `/` menu offers only what is
+  // already picked; a menu with no match stays closed.
+  const mentionEntries = useMemo(() => {
+    const integrations = integrationCatalog.integrations
+      .filter((integration) => integration.status.state === "connected")
+      .map((integration) => ({ kind: "integration" as const, integration }));
+    const picked = new Set(mentions.map(mentionKey));
+    if (picked.size < MAX_MENTIONS_PER_MESSAGE)
+      return { skills: chatSkills.entries.skills, integrations };
+    return {
+      skills: chatSkills.entries.skills.filter((skill) =>
+        picked.has(`skill:${skill.name}`)
+      ),
+      integrations: integrations.filter(({ integration }) =>
+        picked.has(`integration:${integration.id}`)
+      ),
+    };
+  }, [chatSkills.entries, integrationCatalog.integrations, mentions]);
+  const insertMention = useCallback(
+    (entry: PickerEntry, token: CaretText) => {
+      // Each mention kind maps its picker entry kind.
+      insertMentionTile(
+        entry.kind === "skill"
+          ? { type: "skill", name: entry.name }
+          : {
+              type: "integration",
+              integration_id: entry.integration.id,
+              name: entry.integration.name,
+            },
+        token
       );
-    }, [currentMessageFiles]);
+    },
+    [insertMentionTile]
+  );
+  // A pick from the Integrations menu goes after the text, as `/name `.
+  const appendIntegrationMention = useCallback(
+    (integration: MemberIntegration) => {
+      const mention: Mention = {
+        type: "integration",
+        integration_id: integration.id,
+        name: integration.name,
+      };
+      const picked = new Set(mentions.map(mentionKey));
+      if (
+        !picked.has(mentionKey(mention)) &&
+        picked.size >= MAX_MENTIONS_PER_MESSAGE
+      )
+        return;
+      appendMentionTile(mention);
+    },
+    [mentions, appendMentionTile]
+  );
+  const mentionPicker = useEntryPicker({
+    trigger: MENTION_TRIGGER,
+    entries: mentionEntries,
+    filter: filterMentionEntries,
+    onSelect: insertMention,
+  });
 
-    const hasUploadingFiles = useMemo(() => {
-      return currentMessageFiles.some(
+  useEffect(() => {
+    if (!message) mentionPicker.reset();
+  }, [message, mentionPicker.reset]);
+
+  const filesWrapperRef = useRef<HTMLDivElement>(null);
+  const filesContentRef = useRef<HTMLDivElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const { state } = useQueryController();
+  const isClassifying = state.phase === "classifying";
+  const isSearchActive =
+    state.phase === "searching" || state.phase === "search-results";
+  const {
+    stopTTS,
+    isTTSPlaying,
+    isManualTTSPlaying,
+    isTTSLoading,
+    isAwaitingAutoPlaybackStart,
+    isTTSMuted,
+    toggleTTSMute,
+  } = useVoiceMode();
+  const { sttEnabled } = useVoiceStatus();
+  const showMicButton = sttEnabled || isAdmin;
+  const isVoicePlaybackActive =
+    isTTSPlaying || isTTSLoading || isAwaitingAutoPlaybackStart;
+  const isVoicePlaybackControllable = isVoicePlaybackActive && !isRecording;
+  const isTTSActuallySpeaking = isTTSPlaying || isManualTTSPlaying;
+  const appPosition = useAppPosition();
+  const navigation = useNavigation();
+  const isNewSession = appPosition.isNewSession();
+  const appMode = state.phase === "idle" ? state.appMode : undefined;
+  const isSearchMode = (isNewSession && appMode === "search") || isSearchActive;
+  const combinedSettingsData = useSettings();
+  // Without a model the composer is locked; its tooltip says who can fix it.
+  // In the playground's read-only week it is locked too, with that reason.
+  const providerAuthority = usePermissionAuthority(Permission.MANAGE_LLMS);
+  const noModels = !llmManager.isLoadingProviders && !llmManager.hasAnyProvider;
+  const readOnly = usePlaygroundReadOnly();
+  const readOnlyHandoff = useSalesHandoff("read-only");
+  // Always given, so the lock's tooltip stays mounted and a change of
+  // state never remounts the composer; it shows only without models.
+  const lockedTooltip = readOnly
+    ? withSalesTail(t("appInputBar.readOnly.tooltip"), readOnlyHandoff)
+    : providerAuthority.isGlobalHolder || providerAuthority.isScopedManager
+      ? markdown(
+          tAdminModels("sections.chat.empty", {
+            url: ADMIN_ROUTES.AI_PROVIDERS.path,
+          })
+        )
+      : t("appInputBar.noModels.askAdminTooltip");
+
+  const activePlaceholder = readOnly
+    ? t("appInputBar.input.readOnlyPlaceholder")
+    : queuedMessages.length > 0 && !message
+      ? t("appInputBar.input.queuedPlaceholder")
+      : isRecording
+        ? t("appInputBar.input.listeningPlaceholder")
+        : isVoicePlaybackActive
+          ? t("appInputBar.input.speakingPlaceholder", {
+              appName: combinedSettingsData.appName,
+            })
+          : isSearchMode
+            ? t("appInputBar.input.searchPlaceholder")
+            : t("appInputBar.input.placeholder");
+
+  const chatSessionId = appPosition.chat();
+  const projectIdForDraft = appPosition.project();
+  const agentIdForDraft = appPosition.agent();
+  const draftConversation =
+    chatSessionId ??
+    (projectIdForDraft !== null
+      ? `new:project:${projectIdForDraft}`
+      : agentIdForDraft !== null
+        ? `new:agent:${agentIdForDraft}`
+        : "new");
+  const draftGeneration = useRef(getChatDraftGeneration()).current;
+  const draftOwner = user?.id ? `${user.tenant_id ?? ""}:${user.id}` : null;
+  const chatDraftStorageKey = draftOwner
+    ? draftKey("chat", `${draftOwner}:${draftConversation}`)
+    : null;
+  const composerScope =
+    !persistDraft || incognitoEnabled || isSearchMode || initialContent
+      ? null
+      : chatDraftStorageKey;
+  const editorScope = JSON.stringify([
+    draftConversation,
+    draftOwner,
+    incognitoEnabled,
+    incognitoEnabled ? incognitoSessionId : null,
+  ]);
+  const submitScope = JSON.stringify([editorScope, isSearchMode]);
+  const {
+    draft: chatDraft,
+    loaded: chatDraftLoaded,
+    save: saveChatDraft,
+    clear: clearChatDraft,
+  } = useDraft<StoredChatDraft>({
+    key: composerScope,
+    isEmpty: isChatDraftEmpty,
+    storage: "local",
+    debounceMs: 0,
+  });
+  const { currentMessageFiles, setCurrentMessageFiles } = useProjectsContext();
+  const draftSeededRef = useRef(false);
+  const skipNextDraftSaveRef = useRef(false);
+  const previousScopeRef = useRef(editorScope);
+  // Snapshot of the input, read non-reactively in the restore effect so
+  // seeding doesn't re-run on every keystroke, and after awaits.
+  const composedRef = useRef(composed);
+  const [heldSendKey, setHeldSendKey] = useState<string | null>(null);
+  const answeringRef = useRef(false);
+  const isRecordingRef = useRef(isRecording);
+  // Text returned after an unmount goes to the chat's draft instead.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    composedRef.current = composed;
+  }, [composed]);
+
+  useEffect(() => {
+    draftSeededRef.current = false;
+    skipNextDraftSaveRef.current = false;
+  }, [composerScope]);
+
+  useEffect(() => {
+    if (previousScopeRef.current === editorScope) return;
+    previousScopeRef.current = editorScope;
+    attachmentsScope = editorScope;
+    setHeldSendKey(null);
+    dropHeldUploads(editingRef.current?.stash.files ?? []);
+    setEditing(null);
+    clearMessage();
+    setCurrentMessageFiles([]);
+  }, [editorScope, clearMessage, setCurrentMessageFiles]);
+
+  // A link's content fills the composer once it takes input and the `/`
+  // menu offers each skill it picks, with the caret at its end. It runs
+  // after the scope reset above, so a composer that stays mounted fills
+  // for the new chat. Text the user typed while it waited stays, and the
+  // link fills nothing.
+  const seededContent = useRef<string | null>(null);
+  useEffect(() => {
+    if (!initialContent) {
+      seededContent.current = null;
+      return;
+    }
+    const key = JSON.stringify([editorScope, initialContent]);
+    if (disabled || seededContent.current === key) return;
+    // The editor's own text: `message` can still hold the text the scope
+    // reset above just cleared.
+    if (inputRef.current?.textContent?.trim()) {
+      seededContent.current = key;
+      return;
+    }
+    const offered = initialContent.mentions.every(
+      (mention) =>
+        mention.type !== "skill" ||
+        chatSkills.entries.skills.some((skill) => skill.name === mention.name)
+    );
+    if (!offered) return;
+    seededContent.current = key;
+    setMessage(initialContent.message, initialContent.mentions);
+  }, [disabled, initialContent, editorScope, chatSkills.entries, setMessage]);
+
+  // Restore once read: a URL prompt wins and a non-empty input is never
+  // clobbered.
+  useEffect(() => {
+    if (!chatDraftLoaded || draftSeededRef.current) return;
+    draftSeededRef.current = true;
+    const draft = chatDraft === null ? null : toChatDraft(chatDraft);
+    const hasMessage = Boolean(composedRef.current.message.trim());
+    skipNextDraftSaveRef.current = !hasMessage;
+    // Files left by a composer of another chat (e.g. before a visit to
+    // Settings) give way to this chat's draft files.
+    const ownsFiles = attachmentsScope === editorScope;
+    attachmentsScope = editorScope;
+    setCurrentMessageFiles((files) =>
+      ownsFiles && (files.length > 0 || hasMessage)
+        ? files
+        : (draft?.files ?? [])
+    );
+    if (draft && !hasMessage) {
+      setMessage(draft.message, draft.mentions, { focus: false });
+      setEditing(draft.edit ?? null);
+    }
+  }, [
+    chatDraftLoaded,
+    chatDraft,
+    editorScope,
+    setMessage,
+    setCurrentMessageFiles,
+  ]);
+
+  useEffect(() => {
+    if (
+      !chatDraftLoaded ||
+      !draftSeededRef.current ||
+      draftGeneration !== getChatDraftGeneration()
+    )
+      return;
+    if (skipNextDraftSaveRef.current) {
+      skipNextDraftSaveRef.current = false;
+      return;
+    }
+    saveChatDraft(toStoredChatDraft(composed, currentMessageFiles, editing));
+  }, [
+    composed,
+    currentMessageFiles,
+    chatDraftLoaded,
+    draftGeneration,
+    saveChatDraft,
+    editing,
+  ]);
+
+  const handleRecordingChange = useCallback((nextIsRecording: boolean) => {
+    const wasRecording = isRecordingRef.current;
+    isRecordingRef.current = nextIsRecording;
+    if (!wasRecording && nextIsRecording) {
+      setRecordingCycleCount((count) => count + 1);
+    }
+    setIsRecording(nextIsRecording);
+  }, []);
+
+  // While the agent's questions wait, typed text answers them instead of
+  // starting a turn, also while a foreground part of the response runs.
+  // An answer takes no files, so the composer holds a message with files.
+  const waitingQuestionIds = useWaitingQuestionIds();
+  const answerWithMessage = useAnswerWithMessage();
+  const questionWaits = waitingQuestionIds.length > 0;
+  const questionRefusesFiles = questionWaits && currentMessageFiles.length > 0;
+
+  function beginEdit(
+    messageId: number,
+    edited: ComposedMessage,
+    files: ProjectFile[]
+  ) {
+    if (!editing) holdUploads(currentMessageFiles);
+    setHeldSendKey(null);
+    setEditing({
+      messageId,
+      stash: editing?.stash ?? {
+        ...composedRef.current,
+        files: currentMessageFiles,
+      },
+    });
+    setMessage(edited.message, edited.mentions);
+    setCurrentMessageFiles(files);
+    setCursorToEnd();
+  }
+
+  // An upload of the set-aside draft that settles updates the draft, so the
+  // saved draft keeps the uploaded file.
+  const heldUploadsSettled = useHeldUploadsSettled();
+  useEffect(() => {
+    if (
+      !editing?.stash.files?.some(
         (file) => file.status === UserFileStatus.UPLOADING
-      );
-    }, [currentMessageFiles]);
+      )
+    )
+      return;
+    const files = releaseUploads(editing.stash.files);
+    setEditing({ ...editing, stash: { ...editing.stash, files } });
+  }, [heldUploadsSettled]);
 
-    // A file isn't queryable until indexing completes, so gate send on it.
-    const hasIndexingFiles = currentIndexingFiles.length > 0;
+  function endEdit(stash: ChatDraft) {
+    setHeldSendKey(null);
+    setEditing(null);
+    setMessage(stash.message, stash.mentions);
+    setCurrentMessageFiles(releaseUploads(stash.files ?? []));
+  }
 
-    // Convert ProjectFile to MinimalOnyxDocument format for viewing
-    const handleFileClick = useCallback(
-      (file: ProjectFile) => {
-        if (!setPresentingDocument) return;
-
-        const documentForViewer: MinimalOnyxDocument = {
-          document_id: `project_file__${file.file_id}`,
-          semantic_identifier: file.name,
-        };
-
-        setPresentingDocument(documentForViewer);
-      },
-      [setPresentingDocument]
+  // A switch to another version hides the edited message, and a resend of a
+  // hidden message fails, so the edit ends and the draft comes back. A
+  // message not loaded yet, such as one older than the first page, counts
+  // as shown.
+  const messageTree = useCurrentMessageTree();
+  const messageHistory = useCurrentMessageHistory();
+  const editedMessageId = editing?.messageId;
+  const editedMessageShown = useMemo(() => {
+    if (editedMessageId === undefined || !messageTree) return true;
+    const loaded = Array.from(messageTree.values()).some(
+      (message) => message.messageId === editedMessageId
     );
-
-    const handleUploadChange = useCallback(
-      async (e: React.ChangeEvent<HTMLInputElement>) => {
-        const files = e.target.files;
-        if (!files || files.length === 0) return;
-        handleFileUpload(Array.from(files));
-        e.target.value = "";
-      },
-      [handleFileUpload]
+    return (
+      !loaded ||
+      messageHistory.some((message) => message.messageId === editedMessageId)
     );
+  }, [editedMessageId, messageTree, messageHistory]);
+  useEffect(() => {
+    if (editing && !editedMessageShown) endEdit(editing.stash);
+  }, [editedMessageShown]);
 
-    const combinedSettingsData = useSettings();
+  function submitMessage(submitted: ComposedMessage) {
+    if (!submitted.message.trim()) return;
+    if (questionWaits && !editing) {
+      if (!questionRefusesFiles) void answerQuestion(submitted);
+      return;
+    }
+    if (chatState !== "input") return;
+    if (!toolConfiguration.optionsLoaded) {
+      setHeldSendKey(submitScope);
+      return;
+    }
+    // Stop TTS first to prevent overlapping voices.
+    stopTTS();
+    if (editing) {
+      onSubmit({ ...submitted, messageIdToResend: editing.messageId });
+      endEdit(editing.stash);
+      return;
+    }
+    onSubmit(submitted);
+    clearChatDraft();
+  }
 
-    const prevChatStateRef = useRef(chatState);
-    const prevAwaitingRef = useRef(awaitingPreferredSelection);
-    const prevRenderCompleteRef = useRef(latestMessageRenderComplete);
-
-    useEffect(() => {
-      // "Ready" requires the backend to be idle AND the previous answer
-      // to have finished drawing on screen. Without the render-complete
-      // gate, a queued follow-up fires while the smooth-streaming
-      // typewriter is still flushing the prior answer.
-      const wasReady =
-        prevChatStateRef.current === "input" &&
-        !prevAwaitingRef.current &&
-        prevRenderCompleteRef.current;
-      const isReady =
-        chatState === "input" &&
-        !awaitingPreferredSelection &&
-        latestMessageRenderComplete;
-
-      prevChatStateRef.current = chatState;
-      prevAwaitingRef.current = awaitingPreferredSelection;
-      prevRenderCompleteRef.current = latestMessageRenderComplete;
-
-      if (!wasReady && isReady && queuedMessages.length > 0) {
-        const nextMessage = queuedMessages[0]!.text;
-        isAutoSending.current = true;
-        stopTTS();
-        onSubmit(nextMessage);
-        isAutoSending.current = false;
-        removeCurrentQueuedMessage(0);
-      }
-    }, [
-      chatState,
-      awaitingPreferredSelection,
-      latestMessageRenderComplete,
-      queuedMessages,
-      removeCurrentQueuedMessage,
-      stopTTS,
-      onSubmit,
-    ]);
-
-    // Animate attached files wrapper to its content height so CSS transitions
-    // can interpolate between concrete pixel values (0px ↔ Npx).
-    useEffect(() => {
-      const wrapper = filesWrapperRef.current;
-      const content = filesContentRef.current;
-      if (!wrapper || !content) return;
-
-      if (showFiles) {
-        // Measure the inner content's actual height, then add padding (p-1 = 8px total)
-        const PADDING = 8;
-        wrapper.style.height = `${content.offsetHeight + PADDING}px`;
-      } else {
-        wrapper.style.height = "0px";
-      }
-    }, [showFiles, currentMessageFiles]);
-
-    function handlePaste(event: React.ClipboardEvent) {
-      if (disabled) return;
-      const pastedFiles = getPastedFilesIfNoText(event.clipboardData);
-      if (pastedFiles.length > 0) {
-        event.preventDefault();
-        handleFileUpload(pastedFiles);
+  // Expose reset and focus methods to parent via ref
+  React.useImperativeHandle(ref, () => ({
+    reset: () => {
+      dropHeldUploads(editing?.stash.files ?? []);
+      setEditing(null);
+      clearMessage();
+      clearChatDraft();
+    },
+    restore: (unsent: UnsentMessage) => {
+      if (unsent.messageIdToResend !== undefined) {
+        beginEdit(unsent.messageIdToResend, unsent, unsent.files);
         return;
       }
-
-      event.preventDefault();
-      const text = event.clipboardData.getData("text/plain");
-      if (!text) return;
-
-      pasteText(text);
-    }
-
-    const handleRemoveMessageFile = useCallback(
-      (fileId: string) => {
-        setCurrentMessageFiles((prev) => prev.filter((f) => f.id !== fileId));
-      },
-      [setCurrentMessageFiles]
-    );
-
-    const { activePromptShortcuts } = usePromptShortcuts();
-    const { vectorDbEnabled } = combinedSettingsData;
-    const { ccPairs, isLoading: ccPairsLoading } = useCCPairs(vectorDbEnabled);
-    const { data: federatedConnectorsData, isLoading: federatedLoading } =
-      useFederatedConnectors();
-
-    // Bottom controls are hidden until all data is loaded
-    const controlsLoading =
-      ccPairsLoading ||
-      federatedLoading ||
-      !selectedAgent ||
-      llmManager.isLoadingProviders;
-    const [showPrompts, setShowPrompts] = useState(false);
-
-    // Memoize availableSources to prevent unnecessary re-renders
-    const memoizedAvailableSources = useMemo(
-      () => [
-        ...ccPairs.map((ccPair) => ccPair.source),
-        ...(federatedConnectorsData?.map((connector) => connector.source) ||
-          []),
-      ],
-      [ccPairs, federatedConnectorsData]
-    );
-
-    const [tabbingIconIndex, setTabbingIconIndex] = useState(0);
-
-    const hidePrompts = useCallback(() => {
-      setTimeout(() => {
-        setShowPrompts(false);
-      }, 50);
-      setTabbingIconIndex(0);
-    }, []);
-
-    function updateInputPrompt(prompt: InputPrompt) {
-      hidePrompts();
-      setMessage(prompt.content);
-    }
-
-    const { filtered: filteredPrompts, setQuery: setPromptFilterQuery } =
-      useFilter(activePromptShortcuts, (prompt) => prompt.prompt);
-
-    // Memoize sorted prompts to avoid re-sorting on every render
-    const sortedFilteredPrompts = useMemo(
-      () => [...filteredPrompts].sort((a, b) => a.id - b.id),
-      [filteredPrompts]
-    );
-
-    // Reset tabbingIconIndex when filtered prompts change to avoid out-of-bounds
-    useEffect(() => {
-      setTabbingIconIndex(0);
-    }, [filteredPrompts]);
-
-    const handleContentEditableInput = useCallback(
-      (event: React.SyntheticEvent<HTMLDivElement>) => {
-        const text = handleInput(event);
-        if (text.startsWith("/")) {
-          setShowPrompts(true);
-          setPromptFilterQuery(text.slice(1));
-        } else {
-          hidePrompts();
-          setPromptFilterQuery("");
-        }
-      },
-      [handleInput, hidePrompts, setPromptFilterQuery]
-    );
-
-    // Determine if we should hide processing state based on context limits
-    const hideProcessingState = useMemo(() => {
-      if (currentMessageFiles.length > 0 && currentIndexingFiles.length > 0) {
-        // token_count is null until indexing finishes; don't hide the
-        // processing indicator while a file's size is still unknown.
-        const allTokenCountsKnown = currentIndexingFiles.every(
-          (file) => file.token_count !== null
+      // Keep a draft the user started while the failed send was pending.
+      if (message.trim() || currentMessageFiles.length > 0) return;
+      setMessage(unsent.message, unsent.mentions);
+      setCurrentMessageFiles(unsent.files);
+      setCursorToEnd();
+      // A send that created the chat moved to its URL, so the composer
+      // switches to that chat's draft next and clears the input. The
+      // message goes into that draft too.
+      const sessionId = useChatSessionStore.getState().currentSessionId;
+      if (
+        composerScope &&
+        draftOwner &&
+        sessionId &&
+        sessionId !== draftConversation
+      ) {
+        writeDraft(
+          draftKey("chat", `${draftOwner}:${sessionId}`),
+          toStoredChatDraft(unsent, unsent.files),
+          isChatDraftEmpty,
+          "local"
         );
-        if (!allTokenCountsKnown) {
-          return false;
-        }
-        const currentFilesTokenTotal = currentMessageFiles.reduce(
-          (acc, file) => acc + (file.token_count || 0),
-          0
-        );
-        const totalTokens =
-          (currentSessionFileTokenCount || 0) + currentFilesTokenTotal;
-        // Hide processing state when files are within context limits
-        return totalTokens < availableContextTokens;
       }
-      return false;
-    }, [
-      currentMessageFiles,
-      currentSessionFileTokenCount,
-      currentIndexingFiles,
-      availableContextTokens,
-    ]);
-
-    const shouldCompactImages = useMemo(() => {
-      return currentMessageFiles.length > 1;
-    }, [currentMessageFiles]);
-
-    // Check if the agent has search tools available (internal search or web search)
-    // AND if deep research is globally enabled in admin settings
-    const showDeepResearch = useMemo(() => {
-      const deepResearchGloballyEnabled =
-        combinedSettingsData?.deep_research_enabled ?? true;
-      const isProjectWorkflow = currentProjectId !== null;
-
-      // TODO(@yuhong): Re-enable Deep Research in Projects workflow once it is fully supported.
-      // https://linear.app/onyx-app/issue/ENG-3818/re-enable-deep-research-in-projects
-      return (
-        !isProjectWorkflow &&
-        deepResearchGloballyEnabled &&
-        hasSearchToolsAvailable(selectedAgent?.tools || [])
+    },
+    focus: () => {
+      // A locked composer's tooltip opens on focus, which the user did not ask for.
+      if (disabled) return;
+      inputRef.current?.focus();
+      setCursorToEnd();
+    },
+    paste: (data: DataTransfer) => {
+      if (disabled) return;
+      inputRef.current?.focus();
+      setCursorToEnd();
+      pasteClipboard(data);
+    },
+    editMessage: (edit: MessageEdit) => {
+      if (disabled || chatState !== "input" || withdrawingForEdit) return;
+      beginEdit(
+        edit.messageId,
+        edit,
+        edit.files.map(fileDescriptorToProjectFile)
       );
-    }, [
-      selectedAgent?.tools,
-      combinedSettingsData?.deep_research_enabled,
-      currentProjectId,
-    ]);
+    },
+  }));
 
-    function handleKeyDownForPromptShortcuts(
-      e: React.KeyboardEvent<HTMLDivElement>
-    ) {
-      if (!user?.preferences?.shortcut_enabled || !showPrompts) return;
+  const shouldShowRecordingWaveformBelow =
+    isRecording &&
+    !isVoicePlaybackActive &&
+    (isNewSession || recordingCycleCount === 1);
 
-      if (e.key === "Enter") {
-        e.preventDefault();
-        if (tabbingIconIndex === sortedFilteredPrompts.length) {
-          // "Create a new prompt" is selected
-          window.open("/app/settings/chat-preferences", "_self");
-        } else {
-          const selectedPrompt = sortedFilteredPrompts[tabbingIconIndex];
-          if (selectedPrompt) {
-            updateInputPrompt(selectedPrompt);
-          }
-        }
-      } else if (e.key === "Tab" && e.shiftKey) {
-        // Shift+Tab: cycle backward
-        e.preventDefault();
-        setTabbingIconIndex((prev) => Math.max(prev - 1, 0));
-      } else if (e.key === "Tab") {
-        // Tab: cycle forward
-        e.preventDefault();
-        setTabbingIconIndex((prev) =>
-          Math.min(prev + 1, sortedFilteredPrompts.length)
-        );
-      } else if (e.key === "ArrowDown") {
-        e.preventDefault();
-        setTabbingIconIndex((prev) =>
-          Math.min(prev + 1, sortedFilteredPrompts.length)
-        );
-      } else if (e.key === "ArrowUp") {
-        e.preventDefault();
-        setTabbingIconIndex((prev) => Math.max(prev - 1, 0));
-      }
+  // A new chat starts empty, unless a link fills it.
+  const fromLink = initialContent !== null;
+  useEffect(() => {
+    if (isNewSession && !fromLink) {
+      clearMessage();
     }
+  }, [isNewSession, fromLink]);
 
-    const chatControls = (
-      <div
-        {...(isSearchMode || isSqueezed ? { inert: true } : {})}
-        className={cn(
-          "flex justify-between items-center w-full",
-          isSearchMode || isSqueezed
-            ? "opacity-0 p-0 h-0 overflow-hidden pointer-events-none"
-            : "opacity-100 p-1 h-11 pointer-events-auto",
-          "transition-all duration-150"
-        )}
-      >
-        {/* Bottom left controls */}
-        <div className="flex flex-row items-center">
-          {/* (+) button - always visible */}
-          <FilePickerPopover
-            onFileClick={handleFileClick}
-            onPickRecent={(file: ProjectFile) => {
-              // Check if file with same ID already exists
-              if (
-                !currentMessageFiles.some(
-                  (existingFile) => existingFile.file_id === file.file_id
-                )
-              ) {
-                setCurrentMessageFiles((prev) => [...prev, file]);
-              }
-            }}
-            onUnpickRecent={(file: ProjectFile) => {
-              setCurrentMessageFiles((prev) =>
-                prev.filter(
-                  (existingFile) => existingFile.file_id !== file.file_id
-                )
-              );
-            }}
-            handleUploadChange={handleUploadChange}
-            trigger={(open) => (
-              <Button
-                disabled={disabled}
-                icon={SvgPaperclip}
-                tooltip="Attach Files"
-                interaction={open ? "hover" : "rest"}
-                prominence="tertiary"
-              />
-            )}
-            selectedFileIds={currentMessageFiles.map((f) => f.id)}
-          />
+  const { clearPreferredTool } = toolConfiguration;
+  const preference = effectiveChatPreference({
+    requestedToolId: toolConfiguration.preferredToolId,
+    requestedAction: toolConfiguration.preferredAction,
+    agent: activeAgent,
+    isIntegrationEnabled: toolConfiguration.isIntegrationEnabled,
+  });
+  const preferredToolId =
+    preference?.type === "capability" ? preference.tool_id : null;
 
-          {/* Controls that load in when data is ready */}
-          <div
-            data-testid="actions-container"
-            className={cn(
-              "flex flex-row items-center",
-              controlsLoading && "invisible"
-            )}
-          >
-            {selectedAgent && selectedAgent.tools.length > 0 && (
-              <ActionsPopover
-                selectedAgent={selectedAgent}
-                filterManager={filterManager}
-                availableSources={memoizedAvailableSources}
-                disabled={disabled}
-              />
-            )}
-            {onToggleTabReading ? (
-              <SelectButton
-                disabled={disabled}
-                icon={SvgGlobe}
-                onClick={onToggleTabReading}
-                state={tabReadingEnabled ? "selected" : "empty"}
-              >
-                {tabReadingEnabled
-                  ? currentTabUrl
-                    ? (() => {
-                        try {
-                          return new URL(currentTabUrl).hostname;
-                        } catch {
-                          return currentTabUrl;
-                        }
-                      })()
-                    : "Reading tab..."
-                  : "Read this tab"}
-              </SelectButton>
-            ) : (
-              showDeepResearch && (
-                <SelectButton
-                  disabled={disabled || isMultiModelActive}
-                  variant="select-light"
-                  icon={SvgHourglass}
-                  onClick={toggleDeepResearch}
-                  state={deepResearchEnabled ? "selected" : "empty"}
-                  foldable={!deepResearchEnabled}
-                  tooltip={
-                    isMultiModelActive
-                      ? "Deep Research is disabled in multi-model mode"
-                      : undefined
-                  }
-                >
-                  Deep Research
-                </SelectButton>
+  // A file isn't queryable until processing completes, so gate send on it.
+  const hasPendingFiles = useMemo(
+    () => currentMessageFiles.some((file) => isFilePending(file.status)),
+    [currentMessageFiles]
+  );
+
+  // The composer sends a normal message; tests read this as idle.
+  const acceptsSend =
+    chatState === "input" && !disabled && !isClassifying && !hasPendingFiles;
+
+  useEffect(() => {
+    if (
+      heldSendKey !== submitScope ||
+      !toolConfiguration.optionsLoaded ||
+      hasPendingFiles ||
+      disabled
+    )
+      return;
+    setHeldSendKey(null);
+    submitMessage(composedRef.current);
+  }, [
+    heldSendKey,
+    submitScope,
+    toolConfiguration.optionsLoaded,
+    hasPendingFiles,
+    disabled,
+  ]);
+
+  // Text typed while Onyx responds becomes pending input, unless it
+  // answers the agent's questions.
+  const hasPendingInput =
+    responding && Boolean(message.trim()) && !questionWaits && !editing;
+  const canSubmitPending =
+    queue.enabled &&
+    !queue.busy &&
+    responding &&
+    !isSearchMode &&
+    !queue.needsResponseSelection &&
+    // A queued message keeps one model; a comparison has none to keep.
+    !isMultiModelActive &&
+    currentMessageFiles.length === 0;
+
+  const pendingMessageHint = t(
+    incognitoEnabled
+      ? "appInputBar.pendingMessages.incognitoHint"
+      : !queue.enabled
+        ? "appInputBar.pendingMessages.waitHint"
+        : currentMessageFiles.length > 0
+          ? "appInputBar.pendingMessages.attachmentsHint"
+          : queue.needsResponseSelection
+            ? "appInputBar.pendingMessages.chooseResponseHint"
+            : isMultiModelActive
+              ? "appInputBar.pendingMessages.multiModelHint"
+              : sendDelivery === "interrupt"
+                ? "appInputBar.pendingMessages.interruptHint"
+                : "appInputBar.pendingMessages.sendHint"
+  );
+
+  // Returned text goes before any newer text, in the composer or, for a chat
+  // that is no longer open, in that chat's own draft.
+  function returnText(sessionId: string, returned: ComposedMessage) {
+    if (draftGeneration !== getChatDraftGeneration()) return;
+    const isOpen =
+      mountedRef.current &&
+      previousScopeRef.current === editorScope &&
+      useChatSessionStore.getState().currentSessionId === sessionId;
+    const key =
+      draftOwner && !incognitoEnabled
+        ? draftKey("chat", `${draftOwner}:${sessionId}`)
+        : null;
+    if (!isOpen && !key) return;
+    const newer: ChatDraft = isOpen
+      ? { ...composedRef.current, files: currentMessageFiles }
+      : toChatDraft((key && readDraft<StoredChatDraft>(key, "local")) || "");
+    const offset = returned.message.length + 2;
+    const combined: ComposedMessage = newer.message.trim()
+      ? {
+          message: `${returned.message}\n\n${newer.message}`,
+          mentions: [
+            ...returned.mentions,
+            ...newer.mentions.map((mention) =>
+              mention.index === undefined
+                ? mention
+                : { ...mention, index: mention.index + offset }
+            ),
+          ],
+        }
+      : returned;
+    const restoreKey = isOpen ? composerScope : key;
+    if (restoreKey) {
+      writeDraft(
+        restoreKey,
+        toStoredChatDraft(combined, newer.files ?? []),
+        isChatDraftEmpty,
+        "local"
+      );
+    }
+    if (!isOpen) return;
+    setMessage(combined.message, combined.mentions);
+    setCursorToEnd();
+  }
+
+  async function answerQuestion(submitted: ComposedMessage) {
+    const sessionId = currentSessionId;
+    if (sessionId === null || disabled || answeringRef.current) return;
+    answeringRef.current = true;
+    stopTTS();
+    clearMessage();
+    clearChatDraft();
+    try {
+      if (
+        !(await answerWithMessage(waitingQuestionIds, submitted.message.trim()))
+      )
+        returnText(sessionId, submitted);
+    } finally {
+      answeringRef.current = false;
+    }
+  }
+
+  async function submitPendingMessage(
+    delivery: PendingChatMessage["delivery"]
+  ) {
+    if (!canSubmitPending || !hasPendingInput || disabled || isClassifying)
+      return;
+    const sessionId = currentSessionId;
+    if (sessionId === null) return;
+    if (delivery === "interrupt") stopTTS({ manual: true });
+    clearMessage();
+    clearChatDraft();
+    if (
+      await queue.submit(
+        { ...composed, message: composed.message.trim() },
+        delivery,
+        {
+          llmOverride: {
+            model_provider: llmManager.currentLlm.name,
+            model_version: llmManager.currentLlm.modelName,
+            model_configuration_id:
+              llmManager.currentLlm.modelConfigurationId ?? null,
+            temperature: llmManager.hasTemperatureOverride
+              ? llmManager.temperature
+              : undefined,
+          },
+        }
+      )
+    )
+      return;
+    returnText(sessionId, composed);
+  }
+
+  async function withdrawPendingMessage(index: number, edit: boolean) {
+    const pending = queue.messages[index];
+    const sessionId = currentSessionId;
+    if (
+      !pending ||
+      sessionId === null ||
+      (edit && (composedRef.current.message.trim() || editing))
+    )
+      return;
+    if (edit) setEditWithdrawalSession(sessionId);
+    const withdrawn = await queue.withdraw(pending.id);
+    if (edit)
+      setEditWithdrawalSession((current) =>
+        current === sessionId ? null : current
+      );
+    if (edit && withdrawn)
+      returnText(sessionId, {
+        message: withdrawn.message,
+        mentions: withdrawn.mentions,
+      });
+  }
+
+  function interruptWithQueuedMessage(index: number) {
+    const pending = queue.messages[index];
+    if (!pending || disabled) return;
+    stopTTS({ manual: true });
+    void queue.interrupt(pending.id);
+  }
+
+  const queueNav = useQueuedMessageNavigation({
+    messages: queuedMessages,
+    inputIsEmpty: !message,
+    onRemove: (index) => void withdrawPendingMessage(index, false),
+    onEdit: (index) => void withdrawPendingMessage(index, true),
+    onSendNow: interruptWithQueuedMessage,
+  });
+
+  const handleFileClick = useCallback(
+    (file: ProjectFile) => {
+      if (!setPresentingDocument) return;
+
+      const documentForViewer: MinimalOnyxDocument = {
+        document_id: `project_file__${file.file_id}`,
+        semantic_identifier: file.name,
+        file_id: file.file_id,
+      };
+
+      setPresentingDocument(documentForViewer);
+    },
+    [setPresentingDocument]
+  );
+
+  const handleUploadChange = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const files = e.target.files;
+      if (!files || files.length === 0) return;
+      handleFileUpload(Array.from(files));
+      e.target.value = "";
+    },
+    [handleFileUpload]
+  );
+
+  // Animate attached files wrapper to its content height so CSS transitions
+  // can interpolate between concrete pixel values (0px ↔ Npx).
+  const showFiles = !isSearchMode && currentMessageFiles.length > 0;
+  useEffect(() => {
+    const wrapper = filesWrapperRef.current;
+    const content = filesContentRef.current;
+    if (!wrapper || !content) return;
+
+    if (showFiles) {
+      const PADDING = 8;
+      wrapper.style.height = `${content.offsetHeight + PADDING}px`;
+    } else {
+      wrapper.style.height = "0px";
+    }
+  }, [showFiles, currentMessageFiles]);
+
+  function pasteClipboard(data: DataTransfer) {
+    const pastedFiles = getPastedFilesIfNoText(data);
+    if (pastedFiles.length > 0) {
+      handleFileUpload(pastedFiles);
+      return;
+    }
+    const text = data.getData("text/plain");
+    if (text) pasteText(text);
+  }
+
+  function handlePaste(event: React.ClipboardEvent) {
+    if (disabled) return;
+    event.preventDefault();
+    pasteClipboard(event.clipboardData);
+  }
+
+  const handleRemoveMessageFile = useCallback(
+    (fileId: string) => {
+      cancelUpload(fileId);
+      setCurrentMessageFiles((prev) => prev.filter((f) => f.id !== fileId));
+    },
+    [setCurrentMessageFiles]
+  );
+
+  // The list itself belongs to ToolsPopover, which reads it directly; only
+  // the loading flag is wanted here, to hold the controls back.
+  const { isLoading: sourcesLoading } = useAvailableSources();
+
+  // Bottom controls are hidden until all data is loaded
+  const controlsLoading =
+    sourcesLoading || !activeAgent || llmManager.isLoadingProviders;
+  const handleContentEditableInput = useCallback(
+    (event: React.SyntheticEvent<HTMLDivElement>) => {
+      handleInput(event);
+      mentionPicker.onInput(event);
+    },
+    [handleInput, mentionPicker.onInput]
+  );
+
+  const shouldCompactImages = useMemo(() => {
+    return currentMessageFiles.length > 1;
+  }, [currentMessageFiles]);
+
+  const chatControls = (
+    <div
+      {...(isSearchMode ? { inert: true } : {})}
+      className={cn(
+        // A container, so controls can narrow with the composer, such as
+        // beside an open output panel, not only with the window
+        "@container/composer-controls relative flex justify-between items-center w-full",
+        isSearchMode
+          ? "opacity-0 p-0 h-0 overflow-hidden pointer-events-none"
+          : "opacity-100 p-1 h-11",
+        "transition-all duration-150"
+      )}
+    >
+      <div className="flex flex-row items-center">
+        <FilePickerPopover
+          onFileClick={handleFileClick}
+          onPickRecent={(file: ProjectFile) => {
+            if (
+              !currentMessageFiles.some(
+                (existingFile) => existingFile.file_id === file.file_id
               )
-            )}
+            ) {
+              setCurrentMessageFiles((prev) => [...prev, file]);
+            }
+          }}
+          onUnpickRecent={(file: ProjectFile) => {
+            setCurrentMessageFiles((prev) =>
+              prev.filter(
+                (existingFile) => existingFile.file_id !== file.file_id
+              )
+            );
+          }}
+          handleUploadChange={handleUploadChange}
+          trigger={(open) => (
+            <Button
+              disabled={disabled}
+              icon={SvgPaperclip}
+              tooltip={t("appInputBar.attachFilesButton.tooltip")}
+              interaction={open ? "hover" : "rest"}
+              prominence="tertiary"
+            />
+          )}
+          selectedFileIds={currentMessageFiles.map((f) => f.id)}
+        />
 
-            {selectedAgent &&
-              forcedToolIds.length > 0 &&
-              forcedToolIds.map((toolId) => {
-                const tool = selectedAgent.tools.find(
-                  (tool) => tool.id === toolId
-                );
-                if (!tool) {
-                  return null;
-                }
-                return (
-                  <Disabled disabled={disabled} key={toolId}>
-                    <SelectButton
-                      variant="select-light"
-                      icon={getIconForAction(tool)}
-                      onClick={() => {
-                        setForcedToolIds(
-                          forcedToolIds.filter((id) => id !== toolId)
-                        );
-                      }}
-                      state="selected"
-                    >
-                      {tool.display_name}
-                    </SelectButton>
-                  </Disabled>
-                );
-              })}
-          </div>
+        <div
+          data-testid="actions-container"
+          className={cn(
+            "flex flex-row items-center",
+            controlsLoading && "invisible"
+          )}
+        >
+          {activeAgent && (
+            // Keyed, so switching agents starts clean rather than carrying
+            // the previous agent's open panel and search term across.
+            <ToolsPopover
+              key={activeAgent.id}
+              agent={activeAgent}
+              toolConfiguration={toolConfiguration}
+              disabled={disabled}
+              onPickIntegration={appendIntegrationMention}
+            />
+          )}
+          {onToggleTabReading && (
+            <SelectButton
+              disabled={disabled}
+              icon={SvgGlobe}
+              onClick={onToggleTabReading}
+              state={tabReadingEnabled ? "selected" : "empty"}
+            >
+              {tabReadingEnabled
+                ? currentTabUrl
+                  ? (() => {
+                      try {
+                        return new URL(currentTabUrl).hostname;
+                      } catch {
+                        return currentTabUrl;
+                      }
+                    })()
+                  : t("appInputBar.tabReadingButton.readingLabel")
+                : t("appInputBar.tabReadingButton.readLabel")}
+            </SelectButton>
+          )}
+
+          {!isSearchMode && !controlsLoading && activeAgent && (
+            <IntegrationConnectPrompt
+              key={`integration-auth-${activeAgent.id}`}
+              agentId={activeAgent.id}
+              toolConfiguration={toolConfiguration}
+              disabled={disabled}
+              onConnectionsClosed={() => inputRef.current?.focus()}
+            />
+          )}
+
+          {(() => {
+            if (!activeAgent || preferredToolId === null) return null;
+            const tool = activeAgent.tools.find(
+              (tool) => tool.id === preferredToolId
+            );
+            if (!tool) return null;
+            return (
+              <Disabled disabled={disabled}>
+                <SelectButton
+                  variant="select-light"
+                  icon={getIconForAction(tool)}
+                  onClick={clearPreferredTool}
+                  state="selected"
+                >
+                  {tool.display_name}
+                </SelectButton>
+              </Disabled>
+            );
+          })()}
         </div>
+      </div>
 
-        {/* Bottom right controls */}
-        <div className="flex flex-row items-center gap-1.5">
-          <span
-            title="Attached files and connected workspace sources"
-            className="hidden sm:inline-flex items-center rounded-full bg-background-tint-01 border border-border-01 px-2.5 py-0.5 text-[11px] font-medium text-text-03 select-none"
-          >
-            {currentMessageFiles.length + connectedSourcesCount}{" "}
-            {currentMessageFiles.length + connectedSourcesCount === 1
-              ? "source"
-              : "sources"}
-          </span>
+      {/* One row, so the hints cannot overlap. */}
+      {(hasPendingInput || questionRefusesFiles) && (
+        <Section
+          flexDirection="row"
+          justifyContent="end"
+          width="auto"
+          height="fit"
+          gap={1}
+          padding={1}
+          className="min-w-0 flex-1"
+        >
+          {questionRefusesFiles && (
+            <Text
+              font="secondary-body"
+              color="text-03"
+              maxLines={1}
+              overflowTooltip
+              data-testid="question-attachments-hint"
+            >
+              {t("appInputBar.questionAttachmentsHint")}
+            </Text>
+          )}
+          {hasPendingInput && (
+            <Section
+              flexDirection="row"
+              justifyContent="end"
+              width="auto"
+              height="fit"
+              gap={1}
+              data-testid="pending-message-hint"
+              role="note"
+              aria-label={
+                !canSubmitPending
+                  ? pendingMessageHint
+                  : sendDelivery === "interrupt"
+                    ? t("appInputBar.pendingMessages.interruptKeyboardHint")
+                    : t("appInputBar.pendingMessages.keyboardHint")
+              }
+              className="min-w-0"
+            >
+              {canSubmitPending ? (
+                <>
+                  <Keycap>↵</Keycap>
+                  <Text font="secondary-body" color="text-03" maxLines={1}>
+                    {t(
+                      sendDelivery === "interrupt"
+                        ? "appInputBar.pendingMessages.interruptLabel"
+                        : "appInputBar.pendingMessages.sendLabel"
+                    )}
+                  </Text>
+                  <Keycap>
+                    {isMac ? "⌘" : t("appInputBar.pendingMessages.ctrlKey")}
+                  </Keycap>
+                  <Keycap>↵</Keycap>
+                  <Text font="secondary-body" color="text-03" maxLines={1}>
+                    {t("appInputBar.pendingMessages.queueLabel")}
+                  </Text>
+                </>
+              ) : (
+                <Text
+                  font="secondary-body"
+                  color="text-03"
+                  maxLines={1}
+                  overflowTooltip
+                >
+                  {pendingMessageHint}
+                </Text>
+              )}
+            </Section>
+          )}
+        </Section>
+      )}
+
+      <div className="flex flex-row items-center gap-1">
+        {/* No gap: the approvals menu sits against the voice button. */}
+        <div className="flex flex-row items-center">
+          {activeAgent && !controlsLoading && (
+            <ChatApprovalModeMenu
+              toolConfiguration={toolConfiguration}
+              disabled={disabled}
+            />
+          )}
           {showMicButton &&
             (sttEnabled ? (
               <MicrophoneButton
-                onTranscription={(text) => setMessage(text)}
+                // The transcript follows the text that was there when
+                // recording started, so the tiles in that text keep their
+                // places.
+                onTranscription={(text) =>
+                  setMessage(text, composedRef.current.mentions)
+                }
                 disabled={disabled || chatState === "streaming"}
                 autoSend={user?.preferences?.voice_auto_send ?? false}
                 autoListen={user?.preferences?.voice_auto_playback ?? false}
@@ -743,9 +1264,14 @@ const AppInputBar = React.memo(
                 stopRecordingRef={stopRecordingRef}
                 currentMessage={message}
                 onRecordingStart={() => {}}
-                onAutoSend={(text) => {
-                  submitMessage(text);
-                }}
+                // Like `setMessage`, keep only the mentions whose `/name`
+                // is still in the text.
+                onAutoSend={(text) =>
+                  submitMessage({
+                    message: text,
+                    mentions: placeMentions(text, composedRef.current.mentions),
+                  })
+                }
                 onMuteChange={setIsMuted}
                 setMutedRef={setMutedRef}
                 onAudioLevel={setAudioLevel}
@@ -754,392 +1280,388 @@ const AppInputBar = React.memo(
               <Button
                 disabled
                 icon={SvgMicrophone}
-                aria-label="Set up voice"
+                aria-label={t("appInputBar.voiceSetupButton.ariaLabel")}
                 prominence="tertiary"
-                tooltip="Voice not configured. Set up in admin settings."
+                tooltip={t("appInputBar.voiceSetupButton.tooltip")}
               />
             ))}
+        </div>
 
-          <Button
-            disabled={
-              (chatState === "input" &&
-                !isVoicePlaybackControllable &&
-                !message) ||
-              hasUploadingFiles ||
-              hasIndexingFiles ||
-              isClassifying
-            }
-            tooltip={
-              hasUploadingFiles || hasIndexingFiles
-                ? "Waiting for attached file(s) to finish processing"
-                : undefined
-            }
-            id={
-              isSearchMode || isSqueezed
-                ? undefined
-                : "onyx-chat-input-send-button"
-            }
-            icon={
-              isClassifying
-                ? SvgSimpleLoader
-                : (chatState !== "input" || awaitingPreferredSelection) &&
-                    message.trim()
-                  ? SvgArrowUp
-                  : chatState === "streaming" || isVoicePlaybackControllable
-                    ? SvgStop
-                    : SvgArrowUp
-            }
-            onClick={() => {
-              const canSubmitNormally =
-                chatState === "input" && !awaitingPreferredSelection;
-              if (!canSubmitNormally && message.trim()) {
-                if (queuedMessages.length < MAX_QUEUED_MESSAGES) {
-                  enqueueCurrentMessage(message.trim());
-                  clearMessage();
-                }
-              } else if (chatState == "streaming") {
+        {/* The main button sends the text, so Stop stays here. */}
+        {canStopGeneration &&
+          (hasPendingInput || (questionWaits && Boolean(message.trim()))) && (
+            <Button
+              prominence="tertiary"
+              icon={SvgStop}
+              aria-label={t("baseInputBar.stopButton.ariaLabel")}
+              tooltip={t("baseInputBar.stopButton.ariaLabel")}
+              onClick={() => {
                 stopTTS({ manual: true });
                 stopGenerating();
-              } else if (isVoicePlaybackControllable) {
-                stopTTS({ manual: true });
-              } else if (message) {
-                submitMessage(message);
-              }
-            }}
-          />
-        </div>
+              }}
+            />
+          )}
+        <Button
+          disabled={
+            chatState === "cancelling" ||
+            (isCheckingCompletion && chatState === "unconfirmed") ||
+            ((chatState === "input" || responding) &&
+              !canStopGeneration &&
+              !isVoicePlaybackControllable &&
+              !message) ||
+            hasPendingFiles ||
+            isClassifying ||
+            (hasPendingInput && !canSubmitPending) ||
+            (questionRefusesFiles && Boolean(message.trim()))
+          }
+          tooltip={
+            chatState === "cancelling"
+              ? t("appInputBar.sendButton.stoppingLabel")
+              : hasPendingFiles
+                ? t("appInputBar.sendButton.processingFilesTooltip")
+                : questionRefusesFiles
+                  ? t("appInputBar.questionAttachmentsHint")
+                  : hasPendingInput
+                    ? pendingMessageHint
+                    : undefined
+          }
+          aria-label={
+            !hasPendingInput
+              ? canStopGeneration && !message.trim()
+                ? t("baseInputBar.stopButton.ariaLabel")
+                : undefined
+              : sendDelivery === "interrupt"
+                ? t("appInputBar.pendingMessages.interruptLabel")
+                : t("baseInputBar.sendButton.sendLabel")
+          }
+          id="onyx-chat-input-send-button"
+          icon={
+            isCheckingCompletion && chatState === "unconfirmed"
+              ? IconLoader
+              : chatState === "unconfirmed"
+                ? SvgRefreshCw
+                : isClassifying || chatState === "cancelling"
+                  ? IconLoader
+                  : chatState !== "input" && message.trim()
+                    ? SvgArrowUp
+                    : canStopGeneration || isVoicePlaybackControllable
+                      ? SvgStop
+                      : SvgArrowUp
+          }
+          onClick={() => {
+            if (chatState === "unconfirmed") {
+              const store = useChatSessionStore.getState();
+              const sessionId = store.currentSessionId;
+              const session = sessionId
+                ? store.sessions.get(sessionId)
+                : undefined;
+              if (!sessionId || !session || isCheckingCompletion) return;
+              setCheckingSessions((pending) => new Set(pending).add(sessionId));
+              void settleChatSession({
+                sessionId,
+                controller: session.abortController,
+                errorMessage: tReadiness("checkFailed"),
+                mode: "recovery",
+              }).finally(() =>
+                setCheckingSessions((pending) => {
+                  const remaining = new Set(pending);
+                  remaining.delete(sessionId);
+                  return remaining;
+                })
+              );
+              return;
+            }
+            const canSubmitNormally = chatState === "input";
+            if (questionWaits && !editing && message.trim()) {
+              submitMessage(composed);
+            } else if (!canSubmitNormally && message.trim()) {
+              void submitPendingMessage(sendDelivery);
+            } else if (canStopGeneration) {
+              stopTTS({ manual: true });
+              stopGenerating();
+            } else if (isVoicePlaybackControllable) {
+              stopTTS({ manual: true });
+            } else if (message) {
+              submitMessage(composed);
+            }
+          }}
+        >
+          {chatState === "cancelling"
+            ? t("appInputBar.sendButton.stoppingLabel")
+            : chatState === "unconfirmed"
+              ? t("appInputBar.sendButton.reloadLabel")
+              : undefined}
+        </Button>
       </div>
-    );
+    </div>
+  );
 
-    return (
-      <>
-        <QueuedMessageBar
-          messages={queuedMessages}
-          highlightedIndex={queueNav.highlightedIndex}
-          awaitingPreferredSelection={awaitingPreferredSelection}
-          onDiscard={removeCurrentQueuedMessage}
-          onHighlight={queueNav.setHighlightedIndex}
-        />
-        <Disabled disabled={disabled} allowClick>
+  return (
+    <>
+      <QueuedMessageBar
+        messages={queuedMessages}
+        highlightedId={queueNav.highlightedId}
+        onDiscard={(index) => void withdrawPendingMessage(index, false)}
+        onEdit={(index) => void withdrawPendingMessage(index, true)}
+        onSendNow={interruptWithQueuedMessage}
+        disabled={queue.busy || disabled}
+        canEdit={!message.trim() && !editing}
+      />
+      {editing && <EditMessageBanner onCancel={() => endEdit(editing.stash)} />}
+      {queue.error && (
+        <Section padding={1} width="full" height="fit">
+          <Text font="secondary-body" color="text-03">
+            {queue.error}
+          </Text>
+        </Section>
+      )}
+      <Disabled
+        disabled={disabled}
+        tooltip={lockedTooltip}
+        tooltipHidden={!noModels && !readOnly}
+        tooltipSide="top"
+        tooltipAlign="follow"
+      >
+        <div
+          ref={containerRef}
+          id="onyx-chat-input"
+          data-chat-state={chatState}
+          data-accepts-send={acceptsSend}
+          className={cn(
+            "relative w-full flex flex-col bg-background-neutral-00 border border-border-01 rounded-20 transition-shadow duration-150 shadow-[0_14px_38px_-14px_rgba(10,10,10,0.15)] focus-within:border-theme-primary-05 focus-within:shadow-[0_14px_38px_-12px_rgba(52,60,237,0.22)]"
+            // # Note (from @raunakab):
+            //
+            // `shadow-box-01` extends ~14px below the element (2px offset + 12px blur).
+            // Because the content area in `Root` (app-layouts.tsx) uses `overflow-auto`,
+            // shadows that exceed the container bounds are clipped.
+            //
+            // The 14px breathing room is now applied externally via animated spacer
+            // divs in `AppPage.tsx` (above and below the AppInputBar) so that the
+            // spacing can transition smoothly when switching between search and chat
+            // modes. See the corresponding note there for details.
+          )}
+        >
+          {/* Voice waveform overlay (positioned outside normal flow to avoid resizing input) */}
+          {isTTSActuallySpeaking ? (
+            <div className="absolute bottom-full mb-1 start-1 z-10">
+              <Waveform
+                variant="speaking"
+                isActive={isTTSActuallySpeaking}
+                isMuted={isTTSMuted}
+                onMuteToggle={toggleTTSMute}
+              />
+            </div>
+          ) : isRecording &&
+            !isVoicePlaybackActive &&
+            !shouldShowRecordingWaveformBelow ? (
+            <div className="absolute bottom-full mb-1 start-1 end-1 z-10">
+              <Waveform
+                variant="recording"
+                isActive={isRecording}
+                isMuted={isMuted}
+                audioLevel={audioLevel}
+                onMuteToggle={() => {
+                  setMutedRef.current?.(!isMuted);
+                }}
+              />
+            </div>
+          ) : null}
+
           <div
-            ref={containerRef}
-            id="onyx-chat-input"
+            ref={filesWrapperRef}
+            {...(!showFiles ? { inert: true } : {})}
             className={cn(
-              "relative w-full flex flex-col bg-background-neutral-00 border border-border-01 focus-within:border-theme-primary-05 transition-all duration-150",
-              isSqueezed
-                ? "rounded-2xl shadow-[0_6px_20px_-8px_rgba(10,10,10,0.14)]"
-                : "rounded-20 shadow-[0_14px_38px_-14px_rgba(10,10,10,0.15)] focus-within:shadow-[0_14px_38px_-12px_rgba(52,60,237,0.22)]"
-              // # Note (from @raunakab):
-              //
-              // `shadow-01` extends ~14px below the element (2px offset + 12px blur).
-              // Because the content area in `Root` (app-layouts.tsx) uses `overflow-auto`,
-              // shadows that exceed the container bounds are clipped.
-              //
-              // The 14px breathing room is now applied externally via animated spacer
-              // divs in `AppPage.tsx` (above and below the AppInputBar) so that the
-              // spacing can transition smoothly when switching between search and chat
-              // modes. See the corresponding note there for details.
+              "transition-all duration-150",
+              showFiles
+                ? "opacity-100 p-1"
+                : "opacity-0 p-0 overflow-hidden pointer-events-none"
             )}
           >
-            {/* Voice waveform overlay (positioned outside normal flow to avoid resizing input) */}
-            {isTTSActuallySpeaking ? (
-              <div className="absolute bottom-full mb-1 left-1 z-10">
-                <Waveform
-                  variant="speaking"
-                  isActive={isTTSActuallySpeaking}
-                  isMuted={isTTSMuted}
-                  onMuteToggle={toggleTTSMute}
+            <div ref={filesContentRef} className="flex flex-wrap gap-1">
+              {currentMessageFiles.map((file) => (
+                <FileCard
+                  key={file.id}
+                  file={file}
+                  removeFile={handleRemoveMessageFile}
+                  removableWhileUploading
+                  onFileClick={handleFileClick}
+                  compactImages={shouldCompactImages}
                 />
-              </div>
-            ) : isRecording &&
-              !isVoicePlaybackActive &&
-              !shouldShowRecordingWaveformBelow ? (
-              <div className="absolute bottom-full mb-1 left-1 right-1 z-10">
-                <Waveform
-                  variant="recording"
-                  isActive={isRecording}
-                  isMuted={isMuted}
-                  audioLevel={audioLevel}
-                  onMuteToggle={() => {
-                    setMutedRef.current?.(!isMuted);
-                  }}
-                />
-              </div>
-            ) : null}
+              ))}
+            </div>
+          </div>
 
-            {/* Attached Files */}
+          <div className="flex flex-row items-center w-full">
             <div
-              ref={filesWrapperRef}
-              {...(!showFiles ? { inert: true } : {})}
-              className={cn(
-                "transition-all duration-150",
-                showFiles
-                  ? "opacity-100 p-1"
-                  : "opacity-0 p-0 overflow-hidden pointer-events-none"
-              )}
+              ref={inputWrapperRef}
+              className="px-3 py-2 flex-1 flex h-11 overflow-hidden"
             >
-              <div ref={filesContentRef} className="flex flex-wrap gap-1">
-                {currentMessageFiles.map((file) => (
-                  <FileCard
-                    key={file.id}
-                    file={file}
-                    removeFile={handleRemoveMessageFile}
-                    hideProcessingState={hideProcessingState}
-                    onFileClick={handleFileClick}
-                    compactImages={shouldCompactImages}
-                  />
-                ))}
-              </div>
-            </div>
+              <div
+                ref={inputRef}
+                id="onyx-chat-input-textbox"
+                role="textbox"
+                aria-label={t("appInputBar.input.ariaLabel")}
+                contentEditable={!disabled && !withdrawingForEdit}
+                // Direction follows what the user types. While empty
+                // it follows the placeholder so its punctuation sits
+                // on the correct side in every locale.
+                dir={
+                  message
+                    ? "auto"
+                    : (firstStrongTextDir(activePlaceholder) ?? "auto")
+                }
+                suppressContentEditableWarning
+                onPaste={handlePaste}
+                onCopy={handleCopy}
+                onCut={handleCut}
+                onMouseDown={handleTileMouseDown}
+                onClick={handleTileClick}
+                onFocus={chatSkills.onInputFocus}
+                onBlur={() => queueNav.setHighlightedId(null)}
+                onInput={handleContentEditableInput}
+                onCompositionStart={handleCompositionStart}
+                onCompositionEnd={handleCompositionEnd}
+                className="p-[2px] w-full h-full outline-hidden bg-transparent whitespace-pre-wrap wrap-break-word overflow-y-auto"
+                tabIndex={disabled ? -1 : 0}
+                style={{
+                  scrollbarWidth: "thin",
+                  scrollbarColor: "var(--border-02) transparent",
+                }}
+                aria-multiline={true}
+                aria-disabled={disabled}
+                aria-placeholder={t("appInputBar.input.placeholder")}
+                data-placeholder={activePlaceholder}
+                data-empty={!message ? "" : undefined}
+                onKeyDown={(event) => {
+                  if (handleInputNavKeys(event, queueNav, handleTileKeyDown))
+                    return;
 
-            <div className="flex flex-row items-center w-full">
-              <Popover
-                open={user?.preferences?.shortcut_enabled && showPrompts}
-                onOpenChange={setShowPrompts}
-              >
-                <Popover.Anchor asChild>
-                  <div
-                    ref={inputWrapperRef}
-                    className={cn(
-                      "px-3 flex-1 flex overflow-hidden transition-[height,padding] duration-150 ease-out",
-                      isSqueezed ? "py-1.5 h-[34px]" : "py-2 h-11"
-                    )}
-                  >
-                    <div
-                      ref={inputRef}
-                      id="onyx-chat-input-textbox"
-                      role="textbox"
-                      aria-label="Message input"
-                      contentEditable={!disabled}
-                      suppressContentEditableWarning
-                      onPaste={handlePaste}
-                      onCopy={handleCopy}
-                      onCut={handleCut}
-                      onMouseDown={(event) => {
-                        if (isGenerating) {
-                          setExpandedWhileGenerating(true);
-                        }
-                        handleTileMouseDown(event);
-                      }}
-                      onClick={handleTileClick}
-                      onBlur={() => {
-                        if (!message.trim()) {
-                          setExpandedWhileGenerating(false);
-                        }
-                        queueNav.setHighlightedIndex(null);
-                      }}
-                      onKeyDownCapture={handleKeyDownForPromptShortcuts}
-                      onInput={(event) => {
-                        if (isGenerating) {
-                          setExpandedWhileGenerating(true);
-                        }
-                        handleContentEditableInput(event);
-                      }}
-                      onCompositionStart={handleCompositionStart}
-                      onCompositionEnd={handleCompositionEnd}
-                      className="p-[2px] w-full h-full outline-hidden bg-transparent whitespace-pre-wrap wrap-break-word overflow-y-auto"
-                      tabIndex={disabled ? -1 : 0}
-                      style={{
-                        scrollbarWidth: "thin",
-                        scrollbarColor: "var(--border-02) transparent",
-                      }}
-                      aria-multiline={true}
-                      aria-disabled={disabled}
-                      aria-placeholder="How can I help you today?"
-                      data-placeholder={
-                        isSqueezed
-                          ? "Generating response… click or type to queue a follow-up"
-                          : queuedMessages.length > 0 && !message
-                            ? "Press up to edit queued messages"
-                            : isRecording
-                              ? "Listening..."
-                              : isVoicePlaybackActive
-                                ? "Onyx is speaking..."
-                                : isSearchMode
-                                  ? "Search connected sources"
-                                  : "How can I help you today?"
+                  if (
+                    event.key === "Escape" &&
+                    editing &&
+                    !mentionPicker.open &&
+                    !event.nativeEvent.isComposing
+                  ) {
+                    event.preventDefault();
+                    endEdit(editing.stash);
+                    return;
+                  }
+
+                  // Enter to submit or queue (Shift+Enter falls through
+                  // to browser default: inserts <br>).
+                  if (
+                    event.key === "Enter" &&
+                    !mentionPicker.open &&
+                    !event.shiftKey &&
+                    !event.nativeEvent.isComposing
+                  ) {
+                    event.preventDefault();
+                    if (questionWaits && !editing) {
+                      submitMessage(composed);
+                    } else if (chatState === "input") {
+                      if (message && acceptsSend) {
+                        submitMessage(composed);
                       }
-                      data-empty={!message ? "" : undefined}
-                      onKeyDown={(event) => {
-                        if (
-                          handleInputNavKeys(event, queueNav, handleTileKeyDown)
-                        )
-                          return;
-
-                        // Enter to submit or queue (Shift+Enter falls through to browser default: inserts <br>)
-                        if (
-                          event.key === "Enter" &&
-                          !showPrompts &&
-                          !event.shiftKey &&
-                          !(event.nativeEvent as any).isComposing
-                        ) {
-                          event.preventDefault();
-                          const canSubmitNormally =
-                            chatState === "input" &&
-                            !awaitingPreferredSelection;
-                          if (canSubmitNormally) {
-                            if (
-                              message &&
-                              !disabled &&
-                              !isClassifying &&
-                              !hasUploadingFiles
-                            ) {
-                              submitMessage(message);
-                            }
-                          } else if (
-                            message.trim() &&
-                            !disabled &&
-                            !isClassifying &&
-                            !hasUploadingFiles &&
-                            queuedMessages.length < MAX_QUEUED_MESSAGES
-                          ) {
-                            enqueueCurrentMessage(message.trim());
-                            clearMessage();
-                          }
-                        }
-                      }}
-                    />
-                  </div>
-                </Popover.Anchor>
-
-                <Popover.Content
-                  side="top"
-                  align="start"
-                  onOpenAutoFocus={(e) => e.preventDefault()}
-                  width="xl"
-                >
-                  <Popover.Menu>
-                    {[
-                      ...sortedFilteredPrompts.map((prompt, index) => (
-                        <LineItem
-                          key={prompt.id}
-                          selected={tabbingIconIndex === index}
-                          emphasized={tabbingIconIndex === index}
-                          description={prompt.content?.trim()}
-                          onClick={() => updateInputPrompt(prompt)}
-                        >
-                          {prompt.prompt}
-                        </LineItem>
-                      )),
-                      sortedFilteredPrompts.length > 0 ? null : undefined,
-                      <LineItem
-                        key="create-new"
-                        href="/app/settings/chat-preferences"
-                        icon={SvgPlus}
-                        selected={
-                          tabbingIconIndex === sortedFilteredPrompts.length
-                        }
-                        emphasized={
-                          tabbingIconIndex === sortedFilteredPrompts.length
-                        }
-                      >
-                        Create New Prompt
-                      </LineItem>,
-                    ]}
-                  </Popover.Menu>
-                </Popover.Content>
-              </Popover>
-
-              {isSqueezed && !isSearchMode && (
-                <div className="flex items-center gap-1.5 pr-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setExpandedWhileGenerating(true);
-                      inputRef.current?.focus();
-                    }}
-                    className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-background-tint-01/80 border border-border-01/80 px-2.5 py-0.5 text-[11px] font-medium text-text-03 hover:text-text-05 transition-colors cursor-pointer"
-                    title="Click to expand input and queue a follow-up"
-                  >
-                    <span className="h-1.5 w-1.5 rounded-full bg-theme-primary-05 animate-pulse" />
-                    <span>Generating…</span>
-                  </button>
-                  <Button
-                    id="onyx-chat-input-send-button"
-                    icon={SvgStop}
-                    tooltip="Stop generating"
-                    onClick={() => {
-                      stopTTS({ manual: true });
-                      stopGenerating();
-                    }}
-                  />
-                </div>
-              )}
-
-              {isSearchMode && (
-                <Section flexDirection="row" width="fit" gap={0}>
-                  <Button
-                    disabled={!message || isClassifying}
-                    icon={SvgX}
-                    onClick={() => clearMessage()}
-                    prominence="tertiary"
-                  />
-                  <Button
-                    disabled={!message || isClassifying || hasUploadingFiles}
-                    id={
-              isSearchMode || isSqueezed
-                ? undefined
-                : "onyx-chat-input-send-button"
-            }
-                    icon={isClassifying ? SvgSimpleLoader : SvgSearch}
-                    onClick={() => {
-                      if (chatState == "streaming") {
-                        stopGenerating();
-                      } else if (message) {
-                        submitMessage(message);
-                      }
-                    }}
-                    prominence="tertiary"
-                  />
-                  <Spacer orientation="horizontal" rem={0.25} />
-                </Section>
-              )}
-            </div>
-
-            {chatControls}
-
-            {/* First recording cycle waveform below input */}
-            {shouldShowRecordingWaveformBelow && (
-              <div className="absolute top-full mt-1 left-1 right-1 z-10">
-                <Waveform
-                  variant="recording"
-                  isActive={isRecording}
-                  isMuted={isMuted}
-                  audioLevel={audioLevel}
-                  onMuteToggle={() => {
-                    setMutedRef.current?.(!isMuted);
-                  }}
-                />
-              </div>
-            )}
-            {tilePopover && (
-              <PasteTilePopover
-                text={tilePopover.text}
-                tileElement={tilePopover.tile}
-                onDismiss={dismissTilePopover}
-                onTextChange={updateTileText}
-                onExpand={() => expandTile(tilePopover.tile)}
+                    } else if (canSubmitPending) {
+                      void submitPendingMessage(
+                        event.ctrlKey || event.metaKey ? "queue" : sendDelivery
+                      );
+                    }
+                  }
+                }}
               />
+            </div>
+
+            {isSearchMode && (
+              <Section flexDirection="row" width="fit" gap={0}>
+                <Button
+                  disabled={!message || isClassifying}
+                  icon={SvgX}
+                  onClick={() => clearMessage()}
+                  prominence="tertiary"
+                />
+                <Button
+                  disabled={
+                    !message ||
+                    isClassifying ||
+                    hasPendingFiles ||
+                    chatState === "cancelling" ||
+                    chatState === "unconfirmed"
+                  }
+                  id="onyx-chat-input-send-button"
+                  icon={isClassifying ? IconLoader : SvgSearch}
+                  onClick={() => {
+                    if (chatState == "streaming") {
+                      stopGenerating();
+                    } else if (message) {
+                      submitMessage(composed);
+                    }
+                  }}
+                  prominence="tertiary"
+                />
+                <Spacer orientation="horizontal" rem={0.25} />
+              </Section>
             )}
           </div>
-        </Disabled>
 
-        {!isSearchMode && (
-          <ContextOperationBar
-            message={message}
-            llmManager={llmManager}
-            selectedAgent={selectedAgent}
-            attachedFiles={currentMessageFiles}
-            sessionFileTokenCount={currentSessionFileTokenCount}
-            availableContextTokens={availableContextTokens}
-            isNewSession={isNewSession}
-            isStreaming={isGenerating}
+          {chatControls}
+
+          {/* First recording cycle waveform below input */}
+          {shouldShowRecordingWaveformBelow && (
+            <div className="absolute top-full mt-1 start-1 end-1 z-10">
+              <Waveform
+                variant="recording"
+                isActive={isRecording}
+                isMuted={isMuted}
+                audioLevel={audioLevel}
+                onMuteToggle={() => {
+                  setMutedRef.current?.(!isMuted);
+                }}
+              />
+            </div>
+          )}
+          {tilePopover && (
+            <PasteTilePopover
+              text={tilePopover.text}
+              tileElement={tilePopover.tile}
+              onDismiss={dismissTilePopover}
+              onTextChange={updateTileText}
+              onExpand={() => expandTile(tilePopover.tile)}
+            />
+          )}
+          <EntryPickerPopover
+            open={mentionPicker.open}
+            anchorRect={mentionPicker.anchorRect}
+            query={mentionPicker.query}
+            sections={mentionPicker.sections}
+            onSelect={mentionPicker.onSelect}
+            onEscape={mentionPicker.onEscape}
+            onDismiss={mentionPicker.reset}
+            trigger={MENTION_TRIGGER}
+            onManageSkills={() => navigation.go(customizeTabHref("skills"))}
           />
-        )}
-      </>
-    );
-  }
-);
+        </div>
+      </Disabled>
+      {incognitoEnabled && (
+        <Section
+          flexDirection="column"
+          alignItems="center"
+          height="fit"
+          gap={0.125}
+          padding={[3, 0, 0, 0]}
+          className="text-center"
+        >
+          <Text font="secondary-body" color="text-02">
+            {t("appInputBar.incognitoNotice.text")}
+          </Text>
+          <Text font="secondary-body" color="text-02">
+            {t("appInputBar.incognitoPolicyNotice.text")}
+          </Text>
+        </Section>
+      )}
+    </>
+  );
+});
 AppInputBar.displayName = "AppInputBar";
 
 export default AppInputBar;

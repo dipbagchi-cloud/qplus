@@ -1,6 +1,11 @@
-import { ValidSources } from "../types";
-import { OnyxDocument } from "./interfaces";
-import { openDocument } from "./utils";
+import { ValidSources } from "@/lib/connectors/types/source";
+import { OnyxDocument } from "@/lib/search/types";
+import {
+  countDocumentsBySource,
+  documentMatchesAnySource,
+  getDocumentSourceTypes,
+  openDocument,
+} from "./utils";
 
 function makeDocument(overrides: Partial<OnyxDocument>): OnyxDocument {
   return {
@@ -42,7 +47,8 @@ describe("openDocument", () => {
 
     expect(windowOpen).toHaveBeenCalledWith(
       "https://example.com/doc.pdf",
-      "_blank"
+      "_blank",
+      "noopener,noreferrer"
     );
     expect(updatePresentingDocument).not.toHaveBeenCalled();
   });
@@ -76,6 +82,20 @@ describe("openDocument", () => {
     expect(updatePresentingDocument).toHaveBeenCalledWith(document);
   });
 
+  it("opens the in-app preview for a connector document with a stored file", () => {
+    const updatePresentingDocument = jest.fn();
+    const document = makeDocument({
+      link: "",
+      source_type: ValidSources.Smb,
+      file_id: "stored-csv-id",
+    });
+
+    openDocument(document, updatePresentingDocument);
+
+    expect(windowOpen).not.toHaveBeenCalled();
+    expect(updatePresentingDocument).toHaveBeenCalledWith(document);
+  });
+
   it("does nothing for non-file sources without a link", () => {
     const updatePresentingDocument = jest.fn();
     const document = makeDocument({
@@ -97,5 +117,69 @@ describe("openDocument", () => {
 
     expect(() => openDocument(document)).not.toThrow();
     expect(windowOpen).not.toHaveBeenCalled();
+  });
+});
+
+describe("getDocumentSourceTypes", () => {
+  it("returns all unique source types when present", () => {
+    const document = makeDocument({
+      source_type: ValidSources.GoogleDrive,
+      source_types: [
+        ValidSources.GoogleDrive,
+        ValidSources.Sharepoint,
+        ValidSources.GoogleDrive,
+      ],
+    });
+
+    expect(getDocumentSourceTypes(document)).toEqual([
+      ValidSources.GoogleDrive,
+      ValidSources.Sharepoint,
+    ]);
+  });
+
+  it("falls back to the display source for old responses", () => {
+    const document = makeDocument({
+      source_type: ValidSources.Web,
+      source_types: null,
+    });
+
+    expect(getDocumentSourceTypes(document)).toEqual([ValidSources.Web]);
+  });
+
+  it("matches any full source and falls back to the display source", () => {
+    const multiSourceDocument = makeDocument({
+      source_type: ValidSources.GoogleDrive,
+      source_types: [ValidSources.GoogleDrive, ValidSources.Sharepoint],
+    });
+    const oldDocument = makeDocument({
+      source_type: ValidSources.Web,
+    });
+
+    expect(
+      documentMatchesAnySource(multiSourceDocument, [ValidSources.Sharepoint])
+    ).toBe(true);
+    expect(
+      documentMatchesAnySource(multiSourceDocument, [ValidSources.Slack])
+    ).toBe(false);
+    expect(documentMatchesAnySource(oldDocument, [ValidSources.Web])).toBe(
+      true
+    );
+  });
+
+  it("counts a multi-source document in each source facet", () => {
+    const counts = countDocumentsBySource([
+      makeDocument({
+        source_type: ValidSources.GoogleDrive,
+        source_types: [ValidSources.GoogleDrive, ValidSources.Sharepoint],
+      }),
+      makeDocument({ source_type: ValidSources.GoogleDrive }),
+    ]);
+
+    expect(counts).toEqual(
+      new Map([
+        [ValidSources.GoogleDrive, 2],
+        [ValidSources.Sharepoint, 1],
+      ])
+    );
   });
 });

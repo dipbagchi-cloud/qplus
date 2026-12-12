@@ -1,0 +1,32 @@
+@reference "#reference.css";
+
+.opal-input-field {
+  @apply w-full h-6 bg-transparent p-0.5 font-main-ui-body focus:outline-hidden;
+}
+
+.opal-input[data-variant="primary"] .opal-input-field,
+.opal-input[data-variant="internal"] .opal-input-field,
+.opal-input[data-variant="error"] .opal-input-field {
+  @apply text-text-04;
+}
+
+.opal-input[data-variant="disabled"] .opal-input-field {
+  @apply text-text-02 cursor-not-allowed;
+}
+
+.opal-input-field::-webkit-search-cancel-button {
+  @apply appearance-none;
+}
+
+.opal-input-field::placeholder {
+  @apply font-main-ui-muted text-text-02;
+}
+
+.opal-input[data-size="md"] .opal-input-field,
+.opal-input[data-size="md"] .opal-input-field::placeholder {
+  @apply font-secondary-body;
+}
+
+.opal-input-field[dir="auto"]:placeholder-shown {
+  direction: inherit;
+}

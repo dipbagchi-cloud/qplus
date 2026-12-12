@@ -29,8 +29,7 @@ import sys
 
 from sqlalchemy import select
 
-from onyx.db.engine.sql_engine import get_session_with_tenant
-from onyx.db.engine.sql_engine import SqlEngine
+from onyx.db.engine.sql_engine import SqlEngine, get_session_with_tenant
 from onyx.db.models import ConnectorCredentialPair
 
 
@@ -50,7 +49,6 @@ def get_tenant_connectors(tenant_id: str) -> dict:
         )
 
         with get_session_with_tenant(tenant_id=tenant_id) as db_session:
-            # Get all connector credential pairs
             stmt = select(ConnectorCredentialPair)
             cc_pairs = db_session.execute(stmt).scalars().all()
 

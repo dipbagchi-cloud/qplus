@@ -1,9 +1,11 @@
 import { Suspense } from "react";
-import AgentEditorPage from "@/refresh-pages/AgentEditorPage";
+import AgentEditorPage from "@/views/AgentEditorPage/page";
+import AgentEditorLoading from "@/views/AgentEditorPage/loading";
 
-export default async function Page() {
+// The editor reads `?template=` with useSearchParams, which needs a Suspense boundary.
+export default function Page() {
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<AgentEditorLoading />}>
       <AgentEditorPage />
     </Suspense>
   );

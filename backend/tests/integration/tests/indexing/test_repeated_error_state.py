@@ -1,7 +1,7 @@
 import time
 import uuid
 
-import httpx
+import httpx2
 
 from onyx.background.celery.tasks.docprocessing.utils import (
     NUM_REPEAT_ERRORS_BEFORE_REPEATED_ERROR_STATE,
@@ -12,19 +12,21 @@ from onyx.connectors.models import InputType
 from onyx.db.connector_credential_pair import get_connector_credential_pair_from_id
 from onyx.db.engine.sql_engine import get_session_with_current_tenant
 from onyx.db.enums import IndexingStatus
-from tests.integration.common_utils.constants import MOCK_CONNECTOR_SERVER_HOST
-from tests.integration.common_utils.constants import MOCK_CONNECTOR_SERVER_PORT
+from tests.integration.common_utils.constants import (
+    MOCK_CONNECTOR_SERVER_HOST,
+    MOCK_CONNECTOR_SERVER_PORT,
+)
+from tests.integration.common_utils.document_index import DocumentIndexClient
 from tests.integration.common_utils.managers.cc_pair import CCPairManager
 from tests.integration.common_utils.managers.document import DocumentManager
 from tests.integration.common_utils.managers.index_attempt import IndexAttemptManager
 from tests.integration.common_utils.test_document_utils import create_test_document
 from tests.integration.common_utils.test_models import DATestUser
-from tests.integration.common_utils.vespa import vespa_fixture
 
 
 def test_repeated_error_state_detection_and_recovery(
-    mock_server_client: httpx.Client,
-    vespa_client: vespa_fixture,
+    mock_server_client: httpx2.Client,
+    document_index_client: DocumentIndexClient,
     admin_user: DATestUser,
 ) -> None:
     """Test that a connector is marked as in a repeated error state after
@@ -34,7 +36,6 @@ def test_repeated_error_state_detection_and_recovery(
     This test ensures we properly wait for the required number of indexing attempts
     to fail before checking that the connector is in a repeated error state."""
 
-    # Create test document for successful response
     test_doc = create_test_document()
 
     # First, set up the mock server to consistently fail
@@ -45,8 +46,6 @@ def test_repeated_error_state_detection_and_recovery(
         "unhandled_exception": "Simulated unhandled error for testing repeated errors",
     }
 
-    # Create a list of failure responses with at least the same length
-    # as NUM_REPEAT_ERRORS_BEFORE_REPEATED_ERROR_STATE
     failure_behaviors = [error_response] * (
         5 * NUM_REPEAT_ERRORS_BEFORE_REPEATED_ERROR_STATE
     )
@@ -57,7 +56,6 @@ def test_repeated_error_state_detection_and_recovery(
     )
     assert response.status_code == 200
 
-    # Create a new CC pair for testing
     cc_pair = CCPairManager.create_from_scratch(
         name=f"mock-repeated-error-{uuid.uuid4()}",
         source=DocumentSource.MOCK_CONNECTOR,
@@ -106,12 +104,10 @@ def test_repeated_error_state_detection_and_recovery(
 
         time.sleep(2)
 
-    # Verify we have the correct number of failed attempts
     assert len(index_attempts) == NUM_REPEAT_ERRORS_BEFORE_REPEATED_ERROR_STATE
     for attempt in index_attempts:
         assert attempt.status == IndexingStatus.FAILED
 
-    # Check if the connector is in a repeated error state
     start_time = time.monotonic()
     while True:
         with get_session_with_current_tenant() as db_session:
@@ -121,9 +117,9 @@ def test_repeated_error_state_detection_and_recovery(
             )
             assert cc_pair_obj is not None
             if cc_pair_obj.in_repeated_error_state:
-                # Pausing only happens for cloud deployments and the IT don't run with
-                # that auth type :(
-                # if AUTH_TYPE == AuthType.CLOUD:
+                # Pausing only happens on Cloud (multi-tenant) and the IT suite
+                # doesn't run multi-tenant.
+                # if MULTI_TENANT:
                 #     assert cc_pair_obj.status == ConnectorCredentialPairStatus.PAUSED, (
                 #         f"Expected status to be PAUSED when in repeated error state, "
                 #         f"but got {cc_pair_obj.status}"
@@ -131,15 +127,15 @@ def test_repeated_error_state_detection_and_recovery(
                 break
 
         if time.monotonic() - start_time > 90:
-            assert False, "CC pair did not enter repeated error state within 90 seconds"
+            raise AssertionError(
+                "CC pair did not enter repeated error state within 90 seconds"
+            )
 
         time.sleep(2)
 
-    # Reset the mock server state
     response = mock_server_client.post("/reset")
     assert response.status_code == 200
 
-    # Now set up the mock server to succeed
     success_response = {
         "documents": [test_doc.model_dump(mode="json")],
         "checkpoint": MockConnectorCheckpoint(has_more=False).model_dump(mode="json"),
@@ -172,7 +168,6 @@ def test_repeated_error_state_detection_and_recovery(
         user_performing_action=admin_user,
     )
 
-    # Validate the indexing succeeded
     finished_recovery_attempt = IndexAttemptManager.get_index_attempt_by_id(
         index_attempt_id=recovery_index_attempt.id,
         cc_pair_id=cc_pair.id,
@@ -180,17 +175,15 @@ def test_repeated_error_state_detection_and_recovery(
     )
     assert finished_recovery_attempt.status == IndexingStatus.SUCCESS
 
-    # Verify the document was indexed
     with get_session_with_current_tenant() as db_session:
         documents = DocumentManager.fetch_documents_for_cc_pair(
             cc_pair_id=cc_pair.id,
             db_session=db_session,
-            vespa_client=vespa_client,
+            document_index_client=document_index_client,
         )
     assert len(documents) == 1
     assert documents[0].id == test_doc.id
 
-    # Verify the CC pair is no longer in a repeated error state
     start = time.monotonic()
     while True:
         with get_session_with_current_tenant() as db_session:

@@ -1,0 +1,72 @@
+@reference "#reference.css";
+
+.opal-sidebar-tab {
+  @apply relative isolate;
+
+  --sidebar-tab-label-opacity: 1;
+  --sidebar-tab-label-visibility: visible;
+  --sidebar-tab-label-visibility-delay: 0s;
+}
+
+.opal-sidebar-tab[data-folded="true"],
+:where(.opal-sidebar-root__inner[data-folded="true"])
+  .opal-sidebar-tab:not([data-folded="false"]) {
+  --sidebar-tab-label-opacity: 0;
+  --sidebar-tab-label-visibility: hidden;
+  --sidebar-tab-label-visibility-delay: var(--duration-sidebar-fold);
+}
+
+.opal-sidebar-tab__row {
+  @apply flex flex-row w-full items-stretch gap-4;
+}
+
+.opal-sidebar-tab__content {
+  @apply flex flex-row flex-1 min-w-0 self-start items-start gap-0.5;
+}
+
+.opal-sidebar-tab__icon {
+  @apply flex shrink-0 items-center justify-center p-0.5;
+  min-height: 1.25rem;
+}
+
+.opal-sidebar-tab__icon-svg {
+  @apply size-4;
+  color: var(--interactive-foreground-icon);
+}
+
+.opal-sidebar-tab__spacer {
+  @apply flex shrink-0 items-stretch;
+}
+
+@media (hover: none) {
+  .opal-sidebar-tab:has([data-touch-run-marker]) .opal-sidebar-tab__spacer {
+    padding-inline-end: 1.25rem;
+  }
+}
+
+.opal-sidebar-tab__fold {
+  @apply flex flex-row flex-1 min-w-0 items-start;
+
+  opacity: var(--sidebar-tab-label-opacity);
+  visibility: var(--sidebar-tab-label-visibility);
+  transition:
+    opacity var(--duration-sidebar-fold) ease-in-out,
+    visibility 0s linear var(--sidebar-tab-label-visibility-delay);
+}
+
+.opal-sidebar-tab__fold[data-label="element"] {
+  @apply items-center gap-2;
+}
+
+.opal-sidebar-tab__actions {
+  @apply absolute z-100 end-1.5 top-0 bottom-0 flex flex-col justify-center items-center pointer-events-none;
+}
+
+.opal-sidebar-tab__actions > * {
+  @apply pointer-events-auto;
+}
+
+.opal-sidebar-tab__actions
+  > .opal-badge:not([data-clickable]):not([data-type="editable"]) {
+  @apply pointer-events-none;
+}

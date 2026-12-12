@@ -14,8 +14,7 @@ from onyx.db.enums import UserFileStatus
 from tests.integration.common_utils.constants import API_SERVER_URL
 from tests.integration.common_utils.http_client import client
 from tests.integration.common_utils.managers.project import ProjectManager
-from tests.integration.common_utils.test_models import DATestLLMProvider
-from tests.integration.common_utils.test_models import DATestUser
+from tests.integration.common_utils.test_models import DATestLLMProvider, DATestUser
 
 POLL_INTERVAL_SECONDS = 1
 POLL_TIMEOUT_SECONDS = 30
@@ -149,7 +148,6 @@ def test_delete_blocked_while_associated(
     assert body["has_associations"] is True, "Should report existing associations"
     assert project.name in body["project_names"]
 
-    # File should still be accessible
     get_resp = client.get(
         f"{API_SERVER_URL}/user/projects/file/{file_id}",
         headers=admin_user.headers,

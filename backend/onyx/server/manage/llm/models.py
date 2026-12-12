@@ -1,29 +1,142 @@
 from __future__ import annotations
 
 from functools import cached_property
-from typing import Any
-from typing import Generic
-from typing import TYPE_CHECKING
-from typing import TypeVar
+from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
-from pydantic import BaseModel
-from pydantic import Field
-from pydantic import field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    computed_field,
+    field_validator,
+    model_validator,
+)
 
-from onyx.db.enums import LLMModelFlowType
-from onyx.llm.utils import get_max_input_tokens
-from onyx.llm.utils import litellm_thinks_model_supports_image_input
-from onyx.llm.utils import model_is_reasoning_model
-from onyx.server.manage.llm.utils import DYNAMIC_LLM_PROVIDERS
-from onyx.server.manage.llm.utils import extract_vendor_from_model_name
-from onyx.server.manage.llm.utils import filter_model_configurations
-from onyx.server.manage.llm.utils import is_reasoning_model
+from onyx.db.enums import LLMModelFlowType, LLMProviderPurpose, ModelRole
+from onyx.error_handling.error_codes import OnyxErrorCode
+from onyx.error_handling.exceptions import OnyxError
+from onyx.llm.api_surfaces import resolve_api_surface, resolve_serving_provider
+from onyx.llm.capabilities import static_capabilities
+from onyx.llm.constants import DYNAMIC_LLM_PROVIDERS, LlmProviderNames
+from onyx.llm.model_capabilities import (
+    anthropic_supports_thinking,
+    catalog_model_supports_image_input,
+    configured_model_max_input_tokens,
+    model_is_reasoning_model,
+    supported_reasoning_efforts,
+)
+from onyx.llm.model_capabilities import (
+    model_identity_names as resolve_model_identity_names,
+)
+from onyx.llm.models import (
+    ReasoningEffort,
+    parse_user_selectable_reasoning_effort,
+    reasoning_effort_exceeds,
+)
+from onyx.server.manage.llm.utils import (
+    extract_vendor_from_model_name,
+    filter_model_configurations,
+    is_reasoning_model,
+)
 
 if TYPE_CHECKING:
     from onyx.db.models import LLMProvider as LLMProviderModel
     from onyx.db.models import ModelConfiguration as ModelConfigurationModel
 
 T = TypeVar("T", "LLMProviderDescriptor", "LLMProviderView", "VisionProviderResponse")
+
+
+class EnabledModelFields(BaseModel):
+    """`is_enabled`: the admin enabled this model on this provider, so model
+    pickers show it. `is_visible` is its deprecated name, kept for pinned
+    Terraform and API clients: accepted as input (when both are sent,
+    `is_enabled` wins) and echoed in responses."""
+
+    is_enabled: bool
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_deprecated_is_visible(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "is_visible" in data:
+            data = dict(data)
+            deprecated = data.pop("is_visible")
+            data.setdefault("is_enabled", deprecated)
+        return data
+
+    # Deprecated: use is_enabled.
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def is_visible(self) -> bool:
+        return self.is_enabled
+
+
+def ensure_default_within_max(
+    default: ReasoningEffort | None, maximum: ReasoningEffort | None
+) -> None:
+    """Reject a policy whose default the cap would immediately override.
+
+    Pass the values that end up STORED, not just those a request carried.
+    """
+    if (
+        default is not None
+        and maximum is not None
+        and reasoning_effort_exceeds(default, maximum)
+    ):
+        raise OnyxError(
+            OnyxErrorCode.BAD_REQUEST,
+            "reasoning_effort_default cannot exceed reasoning_effort_max",
+        )
+
+
+# Shown for a stored api_secret, which is never returned in clear.
+STORED_API_SECRET_PLACEHOLDER = "********"
+_VOICE_CONFIG_CREDENTIAL_KEYS = frozenset({"api_key", "api_secret"})
+
+
+def _contains_credential_key(value: dict[str, Any] | list[Any]) -> bool:
+    items = value.items() if isinstance(value, dict) else enumerate(value)
+    for key, nested in items:
+        if isinstance(key, str) and key.lower() in _VOICE_CONFIG_CREDENTIAL_KEYS:
+            return True
+        if isinstance(nested, (dict, list)) and _contains_credential_key(nested):
+            return True
+    return False
+
+
+def reject_voice_config_credentials(
+    voice_config: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Credentials live only in the encrypted api_key / api_secret columns."""
+    if voice_config is not None and _contains_credential_key(voice_config):
+        raise OnyxError(
+            OnyxErrorCode.VALIDATION_ERROR,
+            "voice_config cannot contain API credentials.",
+        )
+    return voice_config
+
+
+def _strip_credentials(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            key: _strip_credentials(nested)
+            for key, nested in value.items()
+            if not (
+                isinstance(key, str) and key.lower() in _VOICE_CONFIG_CREDENTIAL_KEYS
+            )
+        }
+    if isinstance(value, list):
+        return [_strip_credentials(item) for item in value]
+    return value
+
+
+def voice_config_to_view(
+    voice_config: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """The stored voice settings, with any credential key an old row holds
+    removed."""
+    if voice_config is None:
+        return None
+    return _strip_credentials(voice_config)
 
 
 class CustomProviderOption(BaseModel):
@@ -33,28 +146,72 @@ class CustomProviderOption(BaseModel):
     label: str
 
 
+class CatalogModelCapabilities(BaseModel):
+    """Whether Onyx's model catalog sets a model's capabilities. When it does,
+    the catalog's values win over what an admin saves for the model."""
+
+    model_name: str
+    capabilities_from_catalog: bool
+    # The catalog's value, or null when the catalog does not know the model.
+    supports_image_input: bool | None
+
+
 class TestLLMRequest(BaseModel):
-    # provider level
     id: int | None = None
     provider: str
     model: str
     api_key: str | None = None
+    api_secret: str | None = None
     api_base: str | None = None
     api_version: str | None = None
     custom_config: dict[str, str] | None = None
+    voice_config: dict[str, Any] | None = None
+    purpose: LLMProviderPurpose | None = None
 
-    # model level
     deployment_name: str | None = None
+    # The model behind the tested deployment, when it is an alias.
+    base_model: str | None = None
 
-    # if try and use the existing API/custom config key
     api_key_changed: bool
     custom_config_changed: bool
+    api_secret_changed: bool = False
+
+    @field_validator("voice_config")
+    @classmethod
+    def _reject_voice_config_credentials(
+        cls, value: dict[str, Any] | None
+    ) -> dict[str, Any] | None:
+        return reject_voice_config_credentials(value)
 
     @field_validator("provider", mode="before")
     @classmethod
     def normalize_provider(cls, value: str) -> str:
         """Normalize provider name by stripping whitespace and lowercasing."""
         return value.strip().lower()
+
+
+def build_model_configuration_views(
+    llm_provider_model: "LLMProviderModel",
+    model_configurations: list["ModelConfigurationModel"],
+) -> list["ModelConfigurationView"]:
+    """Views over one page of a provider's rows, dated duplicates dropped and
+    the provider's recommended default marked."""
+    from onyx.llm.well_known_providers.llm_provider_options import (
+        fetch_default_model_for_provider,
+    )
+
+    provider = llm_provider_model.provider
+    views = filter_model_configurations(
+        model_configurations,
+        provider,
+        use_stored_display_name=llm_provider_model.custom_config is not None,
+        custom_config=llm_provider_model.custom_config,
+        deployment_name=llm_provider_model.deployment_name,
+    )
+    default_model = fetch_default_model_for_provider(provider)
+    for view in views:
+        view.is_recommended_default = view.name == default_model
+    return views
 
 
 class LLMProviderDescriptor(BaseModel):
@@ -64,40 +221,36 @@ class LLMProviderDescriptor(BaseModel):
     id: int
     name: str | None
     provider: str
-    provider_display_name: str  # Human-friendly name like "Claude (Anthropic)"
+    provider_display_name: str
     model_configurations: list["ModelConfigurationView"]
+    # First stored row the listing left out, None when every row is included.
+    # Required (no default) so pre-paging cache entries fail validation and
+    # rebuild instead of hiding the rest of a large provider.
+    next_model_configuration_offset: int | None
 
     @classmethod
     def from_model(
         cls,
         llm_provider_model: "LLMProviderModel",
+        model_configurations: list["ModelConfigurationModel"],
+        next_model_configuration_offset: int | None,
     ) -> "LLMProviderDescriptor":
-        from onyx.llm.well_known_providers.llm_provider_options import (
-            fetch_default_model_for_provider,
-        )
+        """`model_configurations` is one page of the provider's rows, passed
+        explicitly so a provider loaded without them never lazy-loads all."""
         from onyx.llm.well_known_providers.llm_provider_options import (
             get_provider_display_name,
         )
 
         provider = llm_provider_model.provider
-
-        model_configurations = filter_model_configurations(
-            llm_provider_model.model_configurations,
-            provider,
-            use_stored_display_name=llm_provider_model.custom_config is not None,
-        )
-        default_model = fetch_default_model_for_provider(provider)
-        for model_configuration in model_configurations:
-            model_configuration.is_recommended_default = (
-                model_configuration.name == default_model
-            )
-
         return cls(
             id=llm_provider_model.id,
             name=llm_provider_model.name,
             provider=provider,
             provider_display_name=get_provider_display_name(provider),
-            model_configurations=model_configurations,
+            model_configurations=build_model_configuration_views(
+                llm_provider_model, model_configurations
+            ),
+            next_model_configuration_offset=next_model_configuration_offset,
         )
 
 
@@ -105,14 +258,54 @@ class LLMProvider(BaseModel):
     name: str | None = None
     provider: str
     api_key: str | None = None
+    # Second credential for providers that sign with a key pair (Zoom). Write
+    # only: views return STORED_API_SECRET_PLACEHOLDER when one is stored.
+    api_secret: str | None = None
     api_base: str | None = None
     api_version: str | None = None
     custom_config: dict[str, str] | None = None
+    voice_config: dict[str, Any] | None = None
     is_public: bool = True
     is_auto_mode: bool = False
     groups: list[int] = Field(default_factory=list)
     personas: list[int] = Field(default_factory=list)
     deployment_name: str | None = None
+    # The deployment is an image model's (an Azure image target URI): image
+    # calls use it. Otherwise they call the model by name. An update that
+    # omits it keeps the saved value.
+    deployment_serves_images: bool = False
+
+
+class DecisionProviderConnection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: int | None = None
+    name: str | None = None
+    provider: str
+    api_key: str | None = None
+    api_key_changed: bool = False
+    api_secret: str | None = None
+    api_secret_changed: bool = False
+    api_base: str | None = None
+    api_version: str | None = None
+    custom_config: dict[str, str] | None = None
+    custom_config_changed: bool = False
+
+
+class DecisionProviderUpsertRequest(DecisionProviderConnection):
+    selected_model_names: list[str]
+    # Every model the form lists, selected or not; each keeps a row, disabled
+    # when unselected. Saved models left out keep their rows.
+    listed_model_names: list[str] | None = None
+    # The names listed models show, by model name. None shows the model's
+    # name. A model left out keeps its stored name, or takes its starter name
+    # when new.
+    display_names: dict[str, str | None] = {}
+    # Defaults this save moves or clears, as in LLMProviderUpsertRequest.
+    default_changes: dict[ModelRole, "DefaultModelRequest | None"] = {}
+
+
+class TestDecisionProviderRequest(DecisionProviderConnection):
+    model: str
 
 
 class LLMProviderUpsertRequest(LLMProvider):
@@ -120,8 +313,46 @@ class LLMProviderUpsertRequest(LLMProvider):
     # for default providers, the built-in model names are used
     id: int | None = None
     api_key_changed: bool = False
+    api_secret_changed: bool = False
     custom_config_changed: bool = False
+    # The write replaces model_configurations, and the read hides obsolete and
+    # dated-duplicate models, so a read-modify-write drops the disabled rows. With
+    # this set, models absent from the request are left alone and the request
+    # only adds or updates.
+    keep_existing_models: bool = False
     model_configurations: list["ModelConfigurationUpsertRequest"] = []
+    # Deployment defaults this save moves (a model) or clears (None), by role.
+    # A save that hides or removes a role's model names each such role here;
+    # the changes apply in the same transaction, and a role listed here never
+    # blocks the save.
+    default_changes: dict[ModelRole, "DefaultModelRequest | None"] = {}
+    image_models: list["ImageModelRequest"] = []
+    # A model of this provider to make the chat default, if it can serve chat:
+    # a first provider's model, whose capabilities the client cannot know.
+    chat_default_candidate: str | None = None
+    # The section a new provider serves (chat or voice; decision providers save
+    # through PUT /decision-provider). None takes the type's first one. An
+    # update keeps the stored purpose and refuses another.
+    purpose: LLMProviderPurpose | None = None
+
+    @model_validator(mode="after")
+    def validate_typesafe_configuration(self) -> LLMProviderUpsertRequest:
+        if self.provider == LlmProviderNames.TYPESAFE:
+            if any(model.supports_chat is True for model in self.model_configurations):
+                raise ValueError(
+                    "TypeSafe AI does not support chat model configuration"
+                )
+            if self.api_base or self.custom_config:
+                raise ValueError("TypeSafe AI uses its hosted System One API")
+            self.is_auto_mode = False
+        return self
+
+    @field_validator("voice_config")
+    @classmethod
+    def _reject_voice_config_credentials(
+        cls, value: dict[str, Any] | None
+    ) -> dict[str, Any] | None:
+        return reject_voice_config_credentials(value)
 
     @field_validator("provider", mode="before")
     @classmethod
@@ -134,13 +365,30 @@ class LLMProviderView(LLMProvider):
     """Stripped down representation of LLMProvider for display / limited access info only"""
 
     id: int
+    # The AI Providers section this row serves; its models carry only that
+    # section's capabilities.
+    purpose: LLMProviderPurpose = LLMProviderPurpose.CHAT
     model_configurations: list["ModelConfigurationView"]
+    # Set when the response holds only a page of the models (the admin
+    # listing with page_models). None means every model is included.
+    next_model_configuration_offset: int | None = None
 
     @classmethod
     def from_model(
         cls,
         llm_provider_model: "LLMProviderModel",
+        include_api_key: bool = True,
+        model_configurations: list["ModelConfigurationModel"] | None = None,
+        next_model_configuration_offset: int | None = None,
+        include_image_generation_models: bool = False,
+        include_voice_models: bool = False,
     ) -> "LLMProviderView":
+        # ``model_configurations`` is one page of the provider's rows when the
+        # caller paged them, otherwise the loaded relationship is used.
+
+        # ``include_api_key=False`` skips the decrypt + credential-access audit
+        # for callers that only need catalog metadata (e.g. the Craft gateway
+        # model list, which never uses the real key — the proxy injects it).
         # Safely get groups - handle detached instance case
         try:
             groups = [group.id for group in llm_provider_model.groups]
@@ -156,7 +404,7 @@ class LLMProviderView(LLMProvider):
         provider = llm_provider_model.provider
 
         api_key: str | None = None
-        if llm_provider_model.api_key:
+        if include_api_key and llm_provider_model.api_key:
             # NOTE: this decrypts the stored LLM provider key (chat hot path).
             # No user is in scope here, so attribution relies on
             # request_id / client_ip context. Audit is best-effort and never
@@ -176,61 +424,180 @@ class LLMProviderView(LLMProvider):
             name=llm_provider_model.name,
             provider=provider,
             api_key=api_key,
+            api_secret=(
+                STORED_API_SECRET_PLACEHOLDER if llm_provider_model.api_secret else None
+            ),
             api_base=llm_provider_model.api_base,
             api_version=llm_provider_model.api_version,
             custom_config=llm_provider_model.custom_config,
+            voice_config=voice_config_to_view(llm_provider_model.voice_config),
             is_public=llm_provider_model.is_public,
             is_auto_mode=llm_provider_model.is_auto_mode,
+            # An unsaved row has no purpose yet; the column default is chat.
+            purpose=llm_provider_model.purpose or LLMProviderPurpose.CHAT,
             groups=groups,
             personas=personas,
             deployment_name=llm_provider_model.deployment_name,
+            deployment_serves_images=llm_provider_model.deployment_serves_images,
             model_configurations=filter_model_configurations(
-                llm_provider_model.model_configurations,
+                (
+                    llm_provider_model.model_configurations
+                    if model_configurations is None
+                    else model_configurations
+                ),
                 provider,
                 use_stored_display_name=llm_provider_model.custom_config is not None,
+                custom_config=llm_provider_model.custom_config,
+                deployment_name=llm_provider_model.deployment_name,
+                include_image_generation=include_image_generation_models,
+                include_voice=include_voice_models,
             ),
+            next_model_configuration_offset=next_model_configuration_offset,
         )
 
 
-class ModelConfigurationUpsertRequest(BaseModel):
+class ModelConfigurationUpsertRequest(EnabledModelFields):
     name: str
-    is_visible: bool
+    # The model behind an aliased deployment; null means the name is the model.
+    base_model: str | None = None
+    supports_decisions: bool | None = None
+    supports_chat: bool | None = None
+    # Speech to text / text to speech. None keeps the stored capability, or
+    # takes the voice catalog's for a new model.
+    supports_stt: bool | None = None
+    supports_tts: bool | None = None
     max_input_tokens: int | None = None
+    # Stored for every model, but used only when the catalog does not know
+    # the model (see `ModelConfigurationView.capabilities_from_catalog`).
     supports_image_input: bool | None = None
     supports_reasoning: bool | None = None
-    display_name: str | None = None  # For dynamic providers, from source API
-    custom_display_name: str | None = None  # Admin-specified override
+    # The admin's name for the model; null shows its suggested name. Omitted
+    # keeps a saved model's name.
+    display_name: str | None = None
+    # Deprecated: Terraform providers before the display_name contract send
+    # the admin's name here. See `_accept_legacy_custom_display_name`.
+    custom_display_name: str | None = None
+    is_router: bool = False
+    reasoning_effort_max: ReasoningEffort | None = None
+    reasoning_effort_default: ReasoningEffort | None = None
+    temperature_default: float | None = None
 
+    @model_validator(mode="before")
     @classmethod
-    def from_model(
-        cls, model_configuration_model: "ModelConfigurationModel"
-    ) -> "ModelConfigurationUpsertRequest":
-        return cls(
-            name=model_configuration_model.name,
-            is_visible=model_configuration_model.is_visible,
-            max_input_tokens=model_configuration_model.max_input_tokens,
-            supports_image_input=model_configuration_model.supports_image_input,
-            supports_reasoning=(
-                LLMModelFlowType.REASONING
-                in model_configuration_model.llm_model_flow_types
-            ),
-            display_name=model_configuration_model.display_name,
-            custom_display_name=model_configuration_model.custom_display_name,
+    def _accept_legacy_custom_display_name(cls, data: Any) -> Any:
+        """Older clients send the admin's name as `custom_display_name`, and a
+        `display_name` (usually null) that meant something else. Their custom
+        name, when set, is the name; otherwise their `display_name` is
+        ignored, so the saved name stays."""
+        if not isinstance(data, dict) or "custom_display_name" not in data:
+            return data
+        data = dict(data)
+        custom = data.get("custom_display_name")
+        if isinstance(custom, str) and custom.strip():
+            data["display_name"] = custom
+        else:
+            data.pop("display_name", None)
+        return data
+
+    @property
+    def legacy_custom_name_sent(self) -> bool:
+        return "custom_display_name" in self.model_fields_set
+
+    @field_validator("reasoning_effort_max", "reasoning_effort_default", mode="before")
+    @classmethod
+    def _validate_reasoning_effort(cls, value: Any) -> Any:
+        if value is None:
+            return value
+        try:
+            return parse_user_selectable_reasoning_effort(
+                value.value if isinstance(value, ReasoningEffort) else value
+            )
+        except ValueError as e:
+            raise OnyxError(OnyxErrorCode.BAD_REQUEST, str(e))
+
+    @field_validator("temperature_default")
+    @classmethod
+    def _validate_temperature(cls, value: float | None) -> float | None:
+        if value is not None and not 0 <= value <= 2:
+            raise OnyxError(
+                OnyxErrorCode.BAD_REQUEST,
+                f"temperature_default must be between 0 and 2, got {value}",
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _validate_default_within_max(self) -> "ModelConfigurationUpsertRequest":
+        ensure_default_within_max(
+            self.reasoning_effort_default, self.reasoning_effort_max
         )
+        return self
+
+    # Provided distinguishes an omitted field from an explicit null, so an
+    # older client that omits the settings cannot clear an admin's cap.
+    @property
+    def reasoning_effort_max_provided(self) -> bool:
+        return "reasoning_effort_max" in self.model_fields_set
+
+    @property
+    def reasoning_effort_default_provided(self) -> bool:
+        return "reasoning_effort_default" in self.model_fields_set
+
+    @property
+    def temperature_default_provided(self) -> bool:
+        return "temperature_default" in self.model_fields_set
+
+    @property
+    def base_model_provided(self) -> bool:
+        return "base_model" in self.model_fields_set
 
 
-class ModelConfigurationView(BaseModel):
+def suggested_display_name(provider_name: str, model_name: str) -> str | None:
+    """The name a model shows while it has no admin name."""
+    # Imported here: the provider options build these views.
+    from onyx.llm.well_known_providers.llm_provider_options import (
+        starter_display_name,
+    )
+
+    return starter_display_name(provider_name, model_name)
+
+
+class ModelConfigurationView(EnabledModelFields):
     id: int | None = None
     name: str
-    is_visible: bool
+    # The model behind an aliased deployment; null means the name is the model.
+    base_model: str | None = None
+    supports_decisions: bool = False
+    supports_chat: bool = True
+    supports_image_generation: bool = False
+    supports_stt: bool = False
+    supports_tts: bool = False
     max_input_tokens: int | None = None
+    # The persisted override/source value, before static-provider capability
+    # enrichment. Internal consumers use this to distinguish an intentional
+    # limit from a fallback inferred from the display model name.
+    configured_max_input_tokens: int | None = Field(default=None, exclude=True)
     supports_image_input: bool
+    # The catalog knows the model, so its capabilities come from the catalog
+    # and the admin's saved values for them have no effect.
+    capabilities_from_catalog: bool = False
     supports_reasoning: bool = False
-    # True when this is the provider's recommended default model.
+    # Effort levels this model tells apart, ascending. Read alongside
+    # supports_reasoning: an empty list on a reasoning model means the model
+    # takes no effort parameter. The model picker offers exactly these.
+    supported_reasoning_efforts: list[ReasoningEffort] = Field(default_factory=list)
+    reasoning_effort_max: ReasoningEffort | None = None
+    reasoning_effort_default: ReasoningEffort | None = None
+    temperature_default: float | None = None
+    is_router: bool = False
     is_recommended_default: bool = False
+    # The name an admin gave the model, or null to show the suggested name.
     display_name: str | None = None
+    # Deprecated: the name older Terraform providers last saved, which they
+    # read back. Newer clients use `display_name`.
     custom_display_name: str | None = None
-    provider_display_name: str | None = None
+    # The suggested name (curated, else built from the id), which the model
+    # shows while display_name is null. Computed when read, never stored.
+    starter_display_name: str | None = None
     vendor: str | None = None
     version: str | None = None
     region: str | None = None
@@ -241,9 +608,53 @@ class ModelConfigurationView(BaseModel):
         model_configuration_model: "ModelConfigurationModel",
         provider_name: str,
         use_stored_display_name: bool = False,
+        custom_config: dict[str, str] | None = None,
+        deployment_name: str | None = None,
     ) -> "ModelConfigurationView":
-        # For dynamic providers (OpenRouter, Bedrock, Ollama) and custom-config
-        # providers, use the display_name stored in DB. Skip LiteLLM parsing.
+        base_model = model_configuration_model.base_model
+        model_identity_names = resolve_model_identity_names(
+            model_configuration_model.name, deployment_name, base_model
+        )
+        # Capabilities come from the catalog of the provider that serves the
+        # model, e.g. anthropic for a Claude deployment on an azure row.
+        serving_provider = resolve_serving_provider(
+            provider_name, model_configuration_model.name, deployment_name, base_model
+        )
+        # The admin's chosen wire protocol decides which reasoning parameters
+        # reach the model, so it decides which effort levels are selectable.
+        reasoning_efforts = supported_reasoning_efforts(
+            serving_provider,
+            model_identity_names,
+            resolve_api_surface(serving_provider, custom_config),
+        )
+
+        flows = model_configuration_model.llm_model_flow_types
+        # The same lookup `llm_model_flow_types` resolves with.
+        capabilities_from_catalog = (
+            static_capabilities(provider_name, model_configuration_model.name)
+            is not None
+        )
+        if (LLMModelFlowType.STT in flows or LLMModelFlowType.TTS in flows) and not (
+            set(flows) - {LLMModelFlowType.STT, LLMModelFlowType.TTS}
+        ):
+            return cls(
+                id=model_configuration_model.id,
+                name=model_configuration_model.name,
+                starter_display_name=suggested_display_name(
+                    provider_name, model_configuration_model.name
+                ),
+                base_model=base_model,
+                supports_chat=False,
+                supports_stt=LLMModelFlowType.STT in flows,
+                supports_tts=LLMModelFlowType.TTS in flows,
+                is_enabled=model_configuration_model.is_enabled,
+                max_input_tokens=None,
+                supports_image_input=False,
+                capabilities_from_catalog=capabilities_from_catalog,
+                display_name=model_configuration_model.display_name,
+                custom_display_name=model_configuration_model.custom_display_name,
+            )
+
         if (
             provider_name in DYNAMIC_LLM_PROVIDERS or use_stored_display_name
         ) and model_configuration_model.display_name:
@@ -255,88 +666,136 @@ class ModelConfigurationView(BaseModel):
             return cls(
                 id=model_configuration_model.id,
                 name=model_configuration_model.name,
-                is_visible=model_configuration_model.is_visible,
+                starter_display_name=suggested_display_name(
+                    provider_name, model_configuration_model.name
+                ),
+                base_model=base_model,
+                supports_decisions=LLMModelFlowType.DECISION
+                in model_configuration_model.llm_model_flow_types,
+                supports_chat=LLMModelFlowType.CHAT
+                in model_configuration_model.llm_model_flow_types,
+                supports_image_generation=LLMModelFlowType.IMAGE_GENERATION
+                in model_configuration_model.llm_model_flow_types,
+                supports_stt=LLMModelFlowType.STT
+                in model_configuration_model.llm_model_flow_types,
+                supports_tts=LLMModelFlowType.TTS
+                in model_configuration_model.llm_model_flow_types,
+                is_enabled=model_configuration_model.is_enabled,
                 max_input_tokens=model_configuration_model.max_input_tokens,
-                # Custom-config providers (LiteLLM Proxy, etc.) under-report
-                # vision; fall back to the LiteLLM cost map when no VISION flow.
+                configured_max_input_tokens=model_configuration_model.max_input_tokens,
+                # Dynamic/custom-config providers under-report vision; fall back
+                # to the model catalog when no VISION flow is stored.
                 supports_image_input=(
                     LLMModelFlowType.VISION
                     in model_configuration_model.llm_model_flow_types
-                    or (
-                        use_stored_display_name
-                        and litellm_thinks_model_supports_image_input(
-                            model_configuration_model.name, provider_name
-                        )
+                    or any(
+                        catalog_model_supports_image_input(name, serving_provider)
+                        for name in model_identity_names
                     )
                 ),
-                # Prefer the stored REASONING flow; fall back to a substring
-                # heuristic on model name/display name for legacy rows that
-                # were saved before the flow existed.
+                # Prefer the stored flow, then the Claude version parse, then
+                # the model catalog, then a name/display-name substring
+                # heuristic. Mirrors multi_llm.py's is_reasoning.
                 supports_reasoning=(
                     LLMModelFlowType.REASONING
                     in model_configuration_model.llm_model_flow_types
-                    or is_reasoning_model(
-                        model_configuration_model.name,
-                        model_configuration_model.display_name or "",
+                    or any(
+                        anthropic_supports_thinking(name)
+                        for name in model_identity_names
+                    )
+                    or any(
+                        model_is_reasoning_model(name, serving_provider)
+                        for name in model_identity_names
+                    )
+                    or any(
+                        is_reasoning_model(
+                            name, model_configuration_model.display_name or ""
+                        )
+                        for name in model_identity_names
                     )
                 ),
+                supported_reasoning_efforts=reasoning_efforts,
+                reasoning_effort_max=model_configuration_model.reasoning_effort_max,
+                reasoning_effort_default=model_configuration_model.reasoning_effort_default,
+                temperature_default=model_configuration_model.temperature_default,
+                is_router=model_configuration_model.is_router,
+                capabilities_from_catalog=capabilities_from_catalog,
                 display_name=model_configuration_model.display_name,
                 custom_display_name=model_configuration_model.custom_display_name,
-                provider_display_name=None,  # Not needed for dynamic providers
                 vendor=vendor,
                 version=None,
                 region=None,
             )
 
-        # For static providers (OpenAI, Anthropic, etc.), use LiteLLM enrichments
+        # For static providers (OpenAI, Anthropic, etc.), the parsed name gives
+        # the vendor, version and region; the name shown is the stored one.
         from onyx.llm.model_name_parser import parse_litellm_model_name
 
-        # Parse the model name to get display information
         # Include provider prefix if not already present (enrichments use full keys like "vertex_ai/...")
         model_name = model_configuration_model.name
         if provider_name and not model_name.startswith(f"{provider_name}/"):
             model_name = f"{provider_name}/{model_name}"
         parsed = parse_litellm_model_name(model_name)
 
-        # Include region in display name for Bedrock cross-region models
-        display_name = (
-            f"{parsed.display_name} ({parsed.region})"
-            if parsed.region
-            else parsed.display_name
-        )
-
         return cls(
             id=model_configuration_model.id,
             name=model_configuration_model.name,
-            is_visible=model_configuration_model.is_visible,
+            starter_display_name=suggested_display_name(
+                provider_name, model_configuration_model.name
+            ),
+            base_model=base_model,
+            supports_decisions=LLMModelFlowType.DECISION
+            in model_configuration_model.llm_model_flow_types,
+            supports_chat=LLMModelFlowType.CHAT
+            in model_configuration_model.llm_model_flow_types,
+            supports_image_generation=LLMModelFlowType.IMAGE_GENERATION
+            in model_configuration_model.llm_model_flow_types,
+            supports_stt=LLMModelFlowType.STT
+            in model_configuration_model.llm_model_flow_types,
+            supports_tts=LLMModelFlowType.TTS
+            in model_configuration_model.llm_model_flow_types,
+            is_enabled=model_configuration_model.is_enabled,
             max_input_tokens=(
                 model_configuration_model.max_input_tokens
-                or get_max_input_tokens(
-                    model_name=model_configuration_model.name,
-                    model_provider=provider_name,
+                or configured_model_max_input_tokens(
+                    provider_name,
+                    model_configuration_model.name,
+                    deployment_name,
+                    base_model,
                 )
             ),
+            configured_max_input_tokens=model_configuration_model.max_input_tokens,
             supports_image_input=(
                 True
                 if LLMModelFlowType.VISION
                 in model_configuration_model.llm_model_flow_types
-                else litellm_thinks_model_supports_image_input(
-                    model_configuration_model.name, provider_name
+                else any(
+                    catalog_model_supports_image_input(name, serving_provider)
+                    for name in model_identity_names
                 )
             ),
-            # Prefer the stored REASONING flow; fall back to LiteLLM-based
-            # detection for legacy rows that were saved before the flow existed.
+            # Prefer the stored flow, then the Claude version parse, then
+            # LiteLLM-based detection for legacy rows saved before the flow
+            # existed. Mirrors multi_llm.py's is_reasoning.
             supports_reasoning=(
                 LLMModelFlowType.REASONING
                 in model_configuration_model.llm_model_flow_types
-                or model_is_reasoning_model(
-                    model_configuration_model.name, provider_name
+                or any(
+                    anthropic_supports_thinking(name) for name in model_identity_names
+                )
+                or any(
+                    model_is_reasoning_model(name, serving_provider)
+                    for name in model_identity_names
                 )
             ),
-            # Populate display fields from parsed model name
-            display_name=display_name,
+            supported_reasoning_efforts=reasoning_efforts,
+            reasoning_effort_max=model_configuration_model.reasoning_effort_max,
+            reasoning_effort_default=model_configuration_model.reasoning_effort_default,
+            temperature_default=model_configuration_model.temperature_default,
+            is_router=model_configuration_model.is_router,
+            capabilities_from_catalog=capabilities_from_catalog,
+            display_name=model_configuration_model.display_name,
             custom_display_name=model_configuration_model.custom_display_name,
-            provider_display_name=parsed.provider_display_name,
             vendor=parsed.vendor,
             version=parsed.version,
             region=parsed.region,
@@ -360,25 +819,30 @@ class BedrockModelsRequest(BaseModel):
     aws_access_key_id: str | None = None
     aws_secret_access_key: str | None = None
     aws_bearer_token_bedrock: str | None = None
-    provider_name: str | None = None  # Optional: to save models to existing provider
+    # Cross-account: role to assume (via the credentials above) before listing
+    aws_role_name: str | None = None
+    aws_external_id: str | None = None
+    # Existing provider id; resolves the stored key and syncs fetched models on edit
+    provider_id: int | None = None
 
 
 class BedrockFinalModelResponse(BaseModel):
-    name: str  # Model ID (e.g., "anthropic.claude-3-5-sonnet-20241022-v2:0")
-    display_name: str  # Human-readable name from AWS (e.g., "Claude 3.5 Sonnet v2")
-    max_input_tokens: int  # From LiteLLM, our mapping, or default 32000
+    name: str
+    display_name: str
+    max_input_tokens: int
     supports_image_input: bool
 
 
 class OllamaModelsRequest(BaseModel):
     api_base: str
-    provider_name: str | None = None  # Optional: to save models to existing provider
+    # Existing provider id; resolves the stored key and syncs fetched models on edit
+    provider_id: int | None = None
 
 
 class OllamaFinalModelResponse(BaseModel):
     name: str
-    display_name: str  # Generated from model name (e.g., "llama3:7b" → "Llama 3 7B")
-    max_input_tokens: int | None  # From Ollama API or None if unavailable
+    display_name: str
+    max_input_tokens: int | None
     supports_image_input: bool
 
 
@@ -387,7 +851,6 @@ class OllamaModelDetails(BaseModel):
 
     model_info: dict[str, Any]
     capabilities: list[str] = []
-    # Newline-delimited "<key>  <value>" pairs from the Modelfile.
     parameters: str | None = None
 
     def supports_completion(self) -> bool:
@@ -419,25 +882,42 @@ class OllamaModelDetails(BaseModel):
         return value if value > 0 else None
 
 
-# OpenRouter dynamic models fetch
+class TypeSafeModelsRequest(BaseModel):
+    api_key: str | None = None
+    provider_id: int | None = None
+
+
 class OpenRouterModelsRequest(BaseModel):
     api_base: str
     api_key: str
-    provider_name: str | None = None  # Optional: to save models to existing provider
+    # Existing provider id; resolves the stored key and syncs fetched models on edit
+    provider_id: int | None = None
 
 
 class OpenRouterModelDetails(BaseModel):
     """Response model for OpenRouter /api/v1/models endpoint"""
 
-    # This is used to ignore any extra fields that are returned from the API
     model_config = {"extra": "ignore"}
 
     id: str
-    # OpenRouter API returns "name" but we use "display_name" for consistency
     display_name: str = Field(alias="name")
     # context_length may be missing or 0 for some models
     context_length: int | None = None
-    architecture: dict[str, Any] = {}  # Contains 'input_modalities' key
+    architecture: dict[str, Any] = {}
+    # Router entries bill at the routed upstream's rate, reported as "-1".
+    pricing: dict[str, Any] | None = None
+
+    @property
+    def supports_decisions(self) -> bool:
+        output_modalities = self.architecture.get("output_modalities", [])
+        return isinstance(output_modalities, list) and "decisions" in output_modalities
+
+    @property
+    def supports_chat(self) -> bool:
+        output_modalities = self.architecture.get("output_modalities")
+        if output_modalities is None:
+            return True
+        return isinstance(output_modalities, list) and "text" in output_modalities
 
     @property
     def supports_image_input(self) -> bool:
@@ -449,28 +929,38 @@ class OpenRouterModelDetails(BaseModel):
         output_modalities = self.architecture.get("output_modalities", [])
         return isinstance(output_modalities, list) and "embeddings" in output_modalities
 
+    @property
+    def is_router(self) -> bool:
+        """Virtual models that delegate to an upstream (openrouter/auto, fusion, ...).
+        OpenRouter marks them with tokenizer "Router" and prices them at -1."""
+        if self.architecture.get("tokenizer") == "Router":
+            return True
+        pricing: dict[str, Any] = self.pricing or {}
+        return pricing.get("prompt") == "-1" or pricing.get("completion") == "-1"
+
 
 class OpenRouterFinalModelResponse(BaseModel):
-    name: str  # Model ID (e.g., "openai/gpt-5-pro")
-    display_name: str  # Human-readable name from OpenRouter API
-    max_input_tokens: (
-        int | None
-    )  # From OpenRouter API context_length (may be missing for some models)
+    name: str
+    display_name: str
+    max_input_tokens: int | None
     supports_image_input: bool
+    supports_decisions: bool = False
+    supports_chat: bool = True
+    is_router: bool = False
 
 
-# LM Studio dynamic models fetch
 class LMStudioModelsRequest(BaseModel):
     api_base: str
     api_key: str | None = None
     api_key_changed: bool = False
-    provider_name: str | None = None  # Optional: to save models to existing provider
+    # Existing provider id; resolves the stored key and syncs fetched models on edit
+    provider_id: int | None = None
 
 
 class LMStudioFinalModelResponse(BaseModel):
-    name: str  # Model ID from LM Studio (e.g., "lmstudio-community/Meta-Llama-3-8B")
-    display_name: str  # Human-readable name
-    max_input_tokens: int | None  # From LM Studio API or None if unavailable
+    name: str
+    display_name: str
+    max_input_tokens: int | None
     supports_image_input: bool
     supports_reasoning: bool
 
@@ -491,10 +981,45 @@ class DefaultModel(BaseModel):
         )
 
 
+class DefaultModelRequest(BaseModel):
+    """A role's new model in a provider save. With no provider_id, the model
+    is on the provider being saved, which a new provider has no id for yet."""
+
+    provider_id: int | None = None
+    model_name: str
+
+
+class ImageModelRequest(EnabledModelFields):
+    """One of a provider's image models, as a provider save leaves it."""
+
+    name: str
+    # The name the model shows. An absent field keeps the stored name (or
+    # gives a new row its starter name), and null shows the model's name.
+    display_name: str | None = None
+    # The model behind an aliased deployment (an Azure image deployment's
+    # model), stored on the model row. Absent keeps the stored value; null
+    # clears it, as for a chat model.
+    base_model: str | None = None
+
+
+class DefaultModelChanges(BaseModel):
+    """Roles to move (a model) or clear (None) in one transaction: e.g.
+    before a provider that holds them is deleted."""
+
+    default_changes: dict[ModelRole, DefaultModel | None]
+
+
 class LLMProviderResponse(BaseModel, Generic[T]):
     providers: list[T]
     default_text: DefaultModel | None = None
     default_vision: DefaultModel | None = None
+    default_chat_naming: DefaultModel | None = None
+    default_search_selection: DefaultModel | None = None
+    default_auto_approval: DefaultModel | None = None
+    default_stt: DefaultModel | None = None
+    default_tts: DefaultModel | None = None
+    default_memory_dreaming: DefaultModel | None = None
+    default_image_generation: DefaultModel | None = None
 
     @classmethod
     def from_models(
@@ -502,11 +1027,55 @@ class LLMProviderResponse(BaseModel, Generic[T]):
         providers: list[T],
         default_text: DefaultModel | None = None,
         default_vision: DefaultModel | None = None,
+        default_chat_naming: DefaultModel | None = None,
+        default_search_selection: DefaultModel | None = None,
+        default_auto_approval: DefaultModel | None = None,
+        default_stt: DefaultModel | None = None,
+        default_tts: DefaultModel | None = None,
+        default_memory_dreaming: DefaultModel | None = None,
+        default_image_generation: DefaultModel | None = None,
     ) -> LLMProviderResponse[T]:
         return cls(
             providers=providers,
             default_text=default_text,
             default_vision=default_vision,
+            default_chat_naming=default_chat_naming,
+            default_search_selection=default_search_selection,
+            default_auto_approval=default_auto_approval,
+            default_stt=default_stt,
+            default_tts=default_tts,
+            default_memory_dreaming=default_memory_dreaming,
+            default_image_generation=default_image_generation,
+        )
+
+
+class VoiceOption(BaseModel):
+    """A voice a text-to-speech provider offers."""
+
+    id: str
+    name: str
+
+
+class ModelConfigurationPage(BaseModel):
+    """One window of a provider's models, past what the listing returned."""
+
+    model_configurations: list[ModelConfigurationView]
+    # Offset of the next stored row, None at the end of the list or, for a
+    # name search, of the matches.
+    next_offset: int | None
+
+    @classmethod
+    def from_model(
+        cls,
+        llm_provider_model: "LLMProviderModel",
+        model_configurations: list["ModelConfigurationModel"],
+        next_offset: int | None,
+    ) -> "ModelConfigurationPage":
+        return cls(
+            model_configurations=build_model_configuration_views(
+                llm_provider_model, model_configurations
+            ),
+            next_offset=next_offset,
         )
 
 
@@ -514,16 +1083,24 @@ class SyncModelEntry(BaseModel):
     """Typed model for syncing fetched models to the DB."""
 
     name: str
+    base_model: str | None = None
+    supports_decisions: bool = False
+    supports_chat: bool = True
     display_name: str
     max_input_tokens: int | None = None
     supports_image_input: bool = False
     supports_reasoning: bool = False
+    is_router: bool = False
+    # An image deployment refreshes the model behind an existing row only; it
+    # gets its row when the admin selects it.
+    supports_image_generation: bool = False
 
 
 class LitellmModelsRequest(BaseModel):
     api_key: str
     api_base: str
-    provider_name: str | None = None  # Optional: to save models to existing provider
+    # Existing provider id; resolves the stored key and syncs fetched models on edit
+    provider_id: int | None = None
 
 
 class LitellmModelDetails(BaseModel):
@@ -567,11 +1144,9 @@ class LitellmModelDetails(BaseModel):
         if not self.model_info:
             return None
 
-        # Prefer max_input_tokens, fall back to max_tokens.
         for key in ("max_input_tokens", "max_tokens"):
             value = self.model_info.get(key)
 
-            # bool is a subclass of int — exclude explicitly.
             if isinstance(value, bool):
                 continue
 
@@ -594,39 +1169,102 @@ class LitellmModelDetails(BaseModel):
 
 
 class LitellmFinalModelResponse(BaseModel):
-    provider_name: str  # Provider name (e.g. "openai")
-    model_name: str  # Public Model Name
-    litellm_params_model: str  # LiteLLM Model Name
+    provider_name: str
+    model_name: str
+    litellm_params_model: str
     max_input_tokens: int | None = None
     supports_image_input: bool = False
     supports_reasoning: bool = False
 
 
-# Bifrost dynamic models fetch
 class BifrostModelsRequest(BaseModel):
     api_base: str
     api_key: str | None = None
-    provider_name: str | None = None  # Optional: to save models to existing provider
+    # Existing provider id; resolves the stored key and syncs fetched models on edit
+    provider_id: int | None = None
 
 
 class BifrostFinalModelResponse(BaseModel):
-    name: str  # Model ID in provider/model format (e.g. "anthropic/claude-sonnet-4-6")
-    display_name: str  # Human-readable name from Bifrost API
+    name: str
+    display_name: str
     max_input_tokens: int | None
     supports_image_input: bool
     supports_reasoning: bool
+
+
+class NebiusTokenfactoryModelsRequest(BaseModel):
+    api_base: str
+    api_key: str | None = None
+    # Existing provider id; resolves the stored key and syncs fetched models on edit
+    provider_id: int | None = None
+
+
+class NebiusTokenfactoryFinalModelResponse(BaseModel):
+    name: str
+    display_name: str
+    max_input_tokens: int | None
+    supports_image_input: bool
+    supports_reasoning: bool
+    # Display-only metadata shown in the model picker (not persisted).
+    quantization: str | None = None
+    country_code: str | None = None
+    requests_per_minute: float | None = None
+    supported_features: list[str] = []
 
 
 # OpenAI Compatible dynamic models fetch
 class OpenAICompatibleModelsRequest(BaseModel):
     api_base: str
     api_key: str | None = None
-    provider_name: str | None = None  # Optional: to save models to existing provider
+    # Existing provider id; resolves the stored key and syncs fetched models on edit
+    provider_id: int | None = None
 
 
 class OpenAICompatibleFinalModelResponse(BaseModel):
-    name: str  # Model ID (e.g. "meta-llama/Llama-3-8B-Instruct")
-    display_name: str  # Human-readable name from API
+    name: str
+    display_name: str
     max_input_tokens: int | None
     supports_image_input: bool
     supports_reasoning: bool
+    # The model behind an aliased deployment (Azure), when the source names it.
+    base_model: str | None = None
+    # An image generation model, listed for opt-in image generation, not chat.
+    supports_image_generation: bool = False
+
+
+class VercelAIGatewayModelsRequest(BaseModel):
+    # The catalog is public, so api_base alone is enough to list models.
+    api_base: str | None = None
+    api_key: str | None = None
+    # Existing provider id; syncs fetched models on edit
+    provider_id: int | None = None
+
+
+class VercelAIGatewayFinalModelResponse(BaseModel):
+    name: str
+    display_name: str
+    max_input_tokens: int | None
+    supports_image_input: bool
+    supports_reasoning: bool
+    supports_chat: bool = True
+    supports_decisions: bool = False
+
+
+class PortkeyModelsRequest(BaseModel):
+    api_base: str
+    api_key: str | None = None
+    # Existing provider id; resolves the stored key and syncs fetched models on edit
+    provider_id: int | None = None
+
+
+class PortkeyFinalModelResponse(BaseModel):
+    name: str
+    display_name: str
+    max_input_tokens: int | None
+    supports_image_input: bool
+    supports_reasoning: bool
+
+
+class ModelRoutingUpdateRequest(BaseModel):
+    model_routing_enabled: bool | None = None
+    model_routing_model_configuration_id: int | None = None

@@ -1,22 +1,35 @@
-import type { Notification } from "@/lib/notifications/interfaces";
+import type { PlaygroundRestrictedFeature } from "@/lib/playground/types";
+import { Tier } from "@/lib/tiers/types";
+import type { Notification } from "@/lib/notifications/types";
+import type { Locale } from "@/i18n/config";
 
 export enum ApplicationStatus {
   PAYMENT_REMINDER = "payment_reminder",
   GATED_ACCESS = "gated_access",
   ACTIVE = "active",
   SEAT_LIMIT_EXCEEDED = "seat_limit_exceeded",
-}
-
-export enum Tier {
-  COMMUNITY = "community",
-  BUSINESS = "business",
-  ENTERPRISE = "enterprise",
+  // Playground only: the week after the trial, before the data is deleted.
+  READ_ONLY = "read_only",
 }
 
 export enum QueryHistoryType {
   DISABLED = "disabled",
   ANONYMIZED = "anonymized",
   NORMAL = "normal",
+}
+
+export enum PluginPublishingPolicy {
+  OPEN = "OPEN",
+  REQUIRES_REVIEW = "REQUIRES_REVIEW",
+  OFF = "OFF",
+}
+
+// Which plugins' hooks run, like Claude Code's allowManagedHooksOnly and
+// disableAllHooks.
+export enum PluginHooksPolicy {
+  ALL = "ALL",
+  ORG_INSTALLED = "ORG_INSTALLED",
+  OFF = "OFF",
 }
 
 export interface Settings {
@@ -32,6 +45,12 @@ export interface Settings {
   application_status: ApplicationStatus;
   auto_scroll: boolean;
   temperature_override_enabled: boolean;
+  reasoning_override_enabled?: boolean;
+  // Model selector shows one flat list instead of per-provider groups.
+  hide_provider_grouping?: boolean;
+
+  model_routing_enabled?: boolean;
+  model_routing_model_configuration_id?: number | null;
   query_history_type: QueryHistoryType;
 
   // Visibility-only: hides the sidebar page; query-history APIs + recording stay on.
@@ -40,33 +59,46 @@ export interface Settings {
   deep_research_enabled?: boolean;
   multi_model_chat_enabled?: boolean;
   search_ui_enabled?: boolean;
+  auto_detect_search_filters?: boolean;
 
-  // Image processing settings
   image_extraction_and_analysis_enabled?: boolean;
-  image_analysis_max_size_mb?: number | null;
 
-  // User Knowledge settings
+  // Global limit on indexing embedding requests; null means no limit
+  embedding_rate_limit_requests?: number | null;
+  embedding_rate_limit_period_seconds?: number;
+
   user_knowledge_enabled?: boolean;
   user_file_max_upload_size_mb?: number | null;
   file_token_count_threshold_k?: number | null;
 
-  // Connector settings
   show_extra_connectors?: boolean;
 
-  // Default Assistant settings
   disable_default_assistant?: boolean;
 
-  // Onyx Craft (Build Mode) feature flag
-  onyx_craft_enabled?: boolean;
+  // Admin switch for the chat browser: the agent's browser tools and the
+  // live view in the chat panel.
+  browser_enabled?: boolean;
+  // Workspace-wide switch for user memory. Off, chats neither read nor
+  // update memory, no daily dream tidies it, and the user settings hide
+  // memory.
+  memory_enabled?: boolean;
+  chrome_browser_enabled?: boolean;
+  // The chat browser is on and chat sandboxes exist on this deployment.
+  chat_browser_available?: boolean;
+  // The user's chats can use the user's own Chrome (the Onyx extension)
+  chrome_browser_available?: boolean;
 
-  // Dev/debug flag: when true, the Craft UI renders an "Opencode pod logs"
-  // button that streams the user's sandbox pod logs in real time. Backed
-  // by the ENABLE_OPENCODE_DEBUGGING env var on the server. Never set in
-  // production — the underlying SSE endpoint also gates on the env var.
-  opencode_debugging_enabled?: boolean;
+  // Workspace UI language for users without a stored language of their own.
+  default_language: Locale;
 
-  // Whether EE features are unlocked (user has a valid enterprise license).
-  // Controls UI visibility of EE features like user groups, analytics, RBAC.
+  llm_gateway_enabled?: boolean;
+
+  oauth_provider_enabled?: boolean;
+
+  plugin_publishing?: PluginPublishingPolicy;
+  plugin_hooks?: PluginHooksPolicy;
+  plugin_sharing?: boolean;
+
   ee_features_enabled?: boolean;
   tier?: Tier;
 
@@ -74,29 +106,37 @@ export interface Settings {
   seat_count?: number | null;
   used_seats?: number | null;
 
-  // OpenSearch migration
-  opensearch_indexing_enabled?: boolean;
-
-  // Vector DB availability flag - false when DISABLE_VECTOR_DB is set.
-  // When false, connectors, RAG search, document sets, and related features
-  // are unavailable.
   vector_db_enabled?: boolean;
 
-  // True when hooks are available: single-tenant deployment with HOOK_ENABLED=true.
+  // HIDE_ONYX_BRANDING env var, honored only on the Enterprise tier.
+  hide_onyx_branding?: boolean;
+
+  // True when hooks are available: single-tenant deployments only.
   hooks_enabled?: boolean;
 
-  // Application version from the ONYX_VERSION env var on the server.
+  is_playground?: boolean;
+  // The features the playground restricts. Empty off the playground.
+  playground_restrictions?: PlaygroundRestrictedFeature[];
+  // The playground trial: when it ends and when the data is deleted after the
+  // read-only week (ISO 8601), the cal.com booking link for "Talk to sales",
+  // and whether a lead can be emailed. Unset off the playground.
+  playground_trial_end?: string | null;
+  playground_delete_at?: string | null;
+  playground_sales_cal_link?: string | null;
+  playground_sales_email_enabled?: boolean;
+
   version?: string | null;
+  commit?: string | null;
+  commit_date?: string | null;
+  git_ref?: string | null;
   // Hard ceiling for user_file_max_upload_size_mb, derived from env var.
   max_allowed_upload_size_mb?: number;
 
-  // Factory defaults for the restore button.
   default_pruning_freq?: number;
+  default_refresh_freq?: number;
   default_user_file_max_upload_size_mb?: number;
   default_file_token_count_threshold_k?: number;
 
-  // True when the backend runs inside a container (Docker/Podman).
-  // Used to default local-service URLs to host.docker.internal.
   is_containerized?: boolean;
 
   // PostHog client key + host for the web app; null = analytics off.
@@ -117,10 +157,8 @@ export interface EnterpriseSettings {
   use_custom_logotype: boolean;
   logo_display_style: "logo_and_name" | "logo_only" | "name_only" | null;
 
-  // custom navigation
   custom_nav_items: NavigationItem[];
 
-  // custom Chat components
   custom_lower_disclaimer_content: string | null;
   custom_header_content: string | null;
   two_lines_for_chat_header: boolean | null;
@@ -130,27 +168,10 @@ export interface EnterpriseSettings {
   consent_screen_prompt: string | null;
   show_first_visit_notice: boolean | null;
   custom_greeting_message: string | null;
+  custom_login_subtitle: string | null;
 
-  // Custom help link surfaced in the profile dropdown alongside "Help & FAQ".
   custom_help_link_url: string | null;
   custom_help_link_label: string | null;
-
-  // Hide the "Powered by Onyx" tagline under the sidebar logo.
-  hide_onyx_branding: boolean | null;
-}
-
-/**
- * Combined settings shape returned by the server-side `fetchSettingsSS`
- * helper in `components/settings/lib.ts`. Used only for SSR — client
- * components access settings via the SWR hooks in `lib/settings/hooks.ts`.
- */
-export interface CombinedSettings {
-  settings: Settings;
-  enterpriseSettings: EnterpriseSettings | null;
-  customAnalyticsScript: string | null;
-  webVersion: string | null;
-  webDomain: string | null;
-  appName: string;
 }
 
 /**

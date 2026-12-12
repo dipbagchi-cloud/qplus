@@ -1,21 +1,16 @@
 import os
-from unittest.mock import MagicMock
-from unittest.mock import patch
-from urllib.parse import parse_qs
-from urllib.parse import unquote
-from urllib.parse import urlparse
+from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, unquote, urlparse
 
 import pytest
 
 from onyx.configs.constants import BlobType
 from onyx.connectors.blob.connector import BlobStorageConnector
 from onyx.connectors.cross_connector_utils.tabular_section_utils import is_tabular_file
-from onyx.connectors.models import Document
-from onyx.connectors.models import HierarchyNode
-from onyx.connectors.models import TabularSection
-from onyx.connectors.models import TextSection
+from onyx.connectors.models import Document, HierarchyNode, TabularSection, TextSection
 from onyx.file_processing.extract_file_text import get_file_ext
 from onyx.file_processing.file_types import OnyxFileExtensions
+from tests.daily.connectors.utils import set_test_staging_callback
 from tests.utils.secret_names import TestSecret
 
 pytestmark = pytest.mark.secrets(
@@ -120,6 +115,7 @@ def test_blob_s3_connector(
     This is intentional in order to allow searching by just the title even if we can't
     index the file content.
     """
+    staged_csvs = set_test_staging_callback(blob_connector)
     all_docs: list[Document] = []
     document_batches = blob_connector.load_from_state()
     for doc_batch in document_batches:
@@ -135,7 +131,8 @@ def test_blob_s3_connector(
 
         if is_tabular_file(doc.semantic_identifier):
             assert isinstance(section, TabularSection)
-            assert len(section.text) > 0
+            assert section.csv_file_id
+            assert len(staged_csvs[section.csv_file_id]) > 0
             continue
 
         assert isinstance(section, TextSection)
@@ -166,34 +163,30 @@ def test_blob_s3_cross_region_and_citation_link(
 
     assert blob_connector.bucket_region == "ap-south-1"
 
-    # Load documents and validate the single object + its link
     all_docs: list[Document] = []
     for doc_batch in blob_connector.load_from_state():
         all_docs.extend(
             [doc for doc in doc_batch if not isinstance(doc, HierarchyNode)]
         )
 
-    # The test bucket contains exactly one object named "Chapter 6.pdf"
     assert len(all_docs) == 1
     doc = all_docs[0]
     assert doc.semantic_identifier == "Chapter 6.pdf"
+    assert doc.source_mime_type == "application/pdf"
+    assert doc.source_size_bytes is not None and doc.source_size_bytes > 0
 
-    # Validate link
     assert len(doc.sections) >= 1
     link = doc.sections[0].link
     assert link is not None and isinstance(link, str) and len(link) > 0
 
     parsed = urlparse(link)
-    # Expect the link to be the AWS S3 console object URL
     assert parsed.netloc == "s3.console.aws.amazon.com"
     assert parsed.path == "/s3/object/s3-role-connector-test"
 
-    # Query should include region and prefix
     query = parse_qs(parsed.query)
     assert query.get("region") == ["ap-south-1"]
     assert "prefix" in query and len(query["prefix"]) == 1
     prefix_val = query["prefix"][0]
-    # The prefix (object key) should decode to the filename
     decoded_prefix = unquote(prefix_val)
     assert decoded_prefix == "Chapter 6.pdf" or decoded_prefix.endswith(
         "/Chapter 6.pdf"
@@ -267,7 +260,6 @@ def test_blob_gcs_connector(
             [doc for doc in doc_batch if not isinstance(doc, HierarchyNode)]
         )
 
-    # At least one object from the test bucket
     assert len(all_docs) >= 1
     doc = all_docs[0]
     assert len(doc.sections) >= 1

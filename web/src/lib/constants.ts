@@ -1,34 +1,22 @@
 export const IS_DEV = process.env.NODE_ENV === "development";
 
-export enum AuthType {
-  BASIC = "basic",
-  GOOGLE_OAUTH = "google_oauth",
-  OIDC = "oidc",
-  SAML = "saml",
-  CLOUD = "cloud",
-}
-
 export const HOST_URL = process.env.WEB_DOMAIN || "http://localhost:3000";
 
 export const INTERNAL_URL = process.env.INTERNAL_URL || "http://localhost:8080";
 
-// Documentation URLs
 export const DOCS_BASE_URL = "https://docs.onyx.app";
 export const DOCS_ADMINS_PATH = `${DOCS_BASE_URL}/admins`;
+export const DOCS_SELF_HOST_URL = `${DOCS_BASE_URL}/deployment/getting_started/quickstart`;
+export const DOCS_EDITIONS_URL = `${DOCS_BASE_URL}/deployment/enterprise_edition`;
+
+export const CONTACT_SALES_URL = "https://www.onyx.app/contact-sales";
+
+// Placeholder: the playground terms page does not exist yet.
+export const PLAYGROUND_TERMS_URL =
+  "https://www.onyx.app/legal/playground-terms";
 
 export const MCP_INTERNAL_URL =
   process.env.MCP_INTERNAL_URL || "http://127.0.0.1:8090";
-
-// NOTE: this should ONLY be used on the server-side (including middleware).
-// The AUTH_TYPE environment variable is set in the backend and shared with Next.js
-export const SERVER_SIDE_ONLY__AUTH_TYPE = (process.env.AUTH_TYPE ||
-  AuthType.BASIC) as AuthType;
-
-export const NEXT_PUBLIC_DO_NOT_USE_TOGGLE_OFF_DANSWER_POWERED =
-  process.env.NEXT_PUBLIC_DO_NOT_USE_TOGGLE_OFF_DANSWER_POWERED?.toLowerCase() ===
-  "true";
-
-export const TENANT_ID_COOKIE_NAME = "onyx_tid";
 
 // Name of the FastAPI-Users auth cookie. Configurable via env (shared with the
 // backend's AUTH_COOKIE_NAME) so deployments sharing a hostname — e.g. parallel
@@ -40,24 +28,23 @@ export const SERVER_SIDE_ONLY__AUTH_COOKIE_NAME =
 export const SEARCH_TYPE_COOKIE_NAME = "search_type";
 export const AGENTIC_SEARCH_TYPE_COOKIE_NAME = "agentic_type";
 
+/** The query parameter that names the page an add-connector page goes back
+ * to once the connector is added. */
+export const CONNECTOR_RETURN_PARAM = "return_to";
+/** Holds that page across a Google sign-in, whose callback has no query of
+ * ours. One per sign-in route (`gmail`, `google-drive`), as the backend keeps
+ * one credential cookie per source. */
+export function connectorReturnCookieName(connector: string): string {
+  return `connector_return_to_${connector}`;
+}
+
 export const LOGOUT_DISABLED =
   process.env.NEXT_PUBLIC_DISABLE_LOGOUT?.toLowerCase() === "true";
-
-export const TOGGLED_CONNECTORS_COOKIE_NAME = "toggled_connectors";
 
 /* Enterprise-only settings */
 export const NEXT_PUBLIC_CUSTOM_REFRESH_URL =
   process.env.NEXT_PUBLIC_CUSTOM_REFRESH_URL;
 
-// NOTE: this should ONLY be used on the server-side. If used client side,
-// it will not be accurate (will always be false).
-// Mirrors backend logic: EE is enabled if EITHER the legacy flag OR license
-// enforcement is active. LICENSE_ENFORCEMENT_ENABLED defaults to true on the
-// backend, so we treat undefined as enabled here to match.
-export const SERVER_SIDE_ONLY__PAID_ENTERPRISE_FEATURES_ENABLED =
-  process.env.ENABLE_PAID_ENTERPRISE_EDITION_FEATURES?.toLowerCase() ===
-    "true" ||
-  process.env.LICENSE_ENFORCEMENT_ENABLED?.toLowerCase() !== "false";
 // NOTE: since this is a `NEXT_PUBLIC_` variable, it will be set at
 // build-time
 // TODO: consider moving this to an API call so that the api_server
@@ -88,8 +75,6 @@ export const NEXT_PUBLIC_FORGOT_PASSWORD_ENABLED =
 export const NEXT_PUBLIC_TEST_ENV =
   process.env.NEXT_PUBLIC_TEST_ENV?.toLowerCase() === "true";
 
-// Cookie controlling the per-character typewriter reveal in chat.
-// "false" disables smooth streaming — chunks render as they arrive.
 export const SMOOTH_STREAMING_COOKIE_NAME = "smoothStreamingEnabled";
 
 export const NEXT_PUBLIC_INCLUDE_ERROR_POPUP_SUPPORT_LINK =
@@ -99,7 +84,6 @@ export const NEXT_PUBLIC_INCLUDE_ERROR_POPUP_SUPPORT_LINK =
 // Restrict markdown links to safe protocols
 export const ALLOWED_URL_PROTOCOLS = ["http:", "https:", "mailto:"] as const;
 
-// Agent/Persona related constants
 export const MAX_CHARACTERS_PERSONA_DESCRIPTION = 5000000;
 export const MAX_CHARACTERS_AGENT_DESCRIPTION = 500;
 export const MAX_STARTER_MESSAGES = 4;
@@ -111,7 +95,6 @@ export const STARTER_MESSAGES_EXAMPLES = [
   "Summarize my goals for today.",
 ];
 
-//Credential form data key constants
 export const CREDENTIAL_NAME = "name";
 export const CREDENTIAL_SOURCE = "source";
 export const CREDENTIAL_UPLOADED_FILE = "uploaded_file";
@@ -128,15 +111,13 @@ export const GENERAL_ASSISTANT_ID = -1;
 export const IMAGE_ASSISTANT_ID = -2;
 export const ART_ASSISTANT_ID = -3;
 
-// Used in the File Picker to show a max number of files.
-// The rest will be hidden behind an "All Recent Files" button.
 export const MAX_FILES_TO_SHOW = 3;
 
 // SIZES — sidebar breakpoints are canonical in Opal; imported here for app consumers
 export {
-  MOBILE_SIDEBAR_BREAKPOINT_PX,
-  DESKTOP_SMALL_BREAKPOINT_PX,
-  DESKTOP_MEDIUM_BREAKPOINT_PX,
+  SMALL_BREAKPOINT_PX,
+  MEDIUM_BREAKPOINT_PX,
+  LARGE_BREAKPOINT_PX,
 } from "@opal/constants";
 export const DEFAULT_AVATAR_SIZE_PX = 18;
 export const HORIZON_DISTANCE_PX = 800;
@@ -144,7 +125,5 @@ export const DEFAULT_LOGO_SIZE_PX = 24;
 
 export const DEFAULT_CONTEXT_TOKENS = 120_000;
 export const MAX_CHUNKS_FED_TO_CHAT = 25;
-
-export const APP_SLOGAN = "Work AI Platform";
 
 export const DEFAULT_PAGE_SIZE = 10;

@@ -1,41 +1,44 @@
 """External dependency unit tests for the file_id cleanup that runs alongside
 document deletion across the three deletion paths:
 
-    1. `document_by_cc_pair_cleanup_task` (pruning + connector deletion)
+    1. `document_batch_by_cc_pair_cleanup_task` (pruning + connector deletion)
     2. `delete_ingestion_doc` (public ingestion API DELETE)
-    3. `delete_all_documents_for_connector_credential_pair` (index swap)
+    3. `delete_all_documents_for_connector_credential_pair__no_commit` (index swap)
 
 Each path captures attached `Document.file_id`s before the row is removed and
 best-effort deletes the underlying files after the DB commit.
 """
 
 from collections.abc import Generator
-from unittest.mock import MagicMock
 from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
 from sqlalchemy.orm import Session
 
-from onyx.background.celery.tasks.shared.tasks import document_by_cc_pair_cleanup_task
-from onyx.connectors.models import Document
-from onyx.connectors.models import IndexAttemptMetadata
-from onyx.db.document import delete_all_documents_for_connector_credential_pair
-from onyx.db.document import upsert_document_by_connector_credential_pair
+from onyx.background.celery.tasks.shared.tasks import (
+    document_batch_by_cc_pair_cleanup_task,
+)
+from onyx.connectors.models import Document, IndexAttemptMetadata
+from onyx.db.document import (
+    delete_all_documents_for_connector_credential_pair__no_commit,
+    get_document_connector_count,
+    upsert_document_by_connector_credential_pair,
+)
 from onyx.db.models import ConnectorCredentialPair
+from onyx.file_store.staging import delete_files_best_effort
 from onyx.indexing.indexing_pipeline import index_doc_batch_prepare
 from onyx.server.onyx_api.ingestion import delete_ingestion_doc
-from tests.external_dependency_unit.constants import TEST_TENANT_ID
-from tests.external_dependency_unit.indexing_helpers import cleanup_cc_pair
-from tests.external_dependency_unit.indexing_helpers import get_doc_row
-from tests.external_dependency_unit.indexing_helpers import get_filerecord
-from tests.external_dependency_unit.indexing_helpers import make_cc_pair
-from tests.external_dependency_unit.indexing_helpers import make_doc
-from tests.external_dependency_unit.indexing_helpers import stage_file
-
-# ---------------------------------------------------------------------------
-# Helpers (file-local)
-# ---------------------------------------------------------------------------
+from shared_configs.configs import POSTGRES_DEFAULT_SCHEMA_STANDARD_VALUE
+from tests.external_dependency_unit.conftest import create_test_user
+from tests.external_dependency_unit.indexing_helpers import (
+    cleanup_cc_pair,
+    get_doc_row,
+    get_filerecord,
+    make_cc_pair,
+    make_doc,
+    stage_file,
+)
 
 
 def _index_doc(
@@ -52,11 +55,6 @@ def _index_doc(
         ignore_time_skip=True,
     )
     db_session.commit()
-
-
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -96,11 +94,6 @@ def attempt_metadata(cc_pair: ConnectorCredentialPair) -> IndexAttemptMetadata:
     )
 
 
-# ---------------------------------------------------------------------------
-# Tests
-# ---------------------------------------------------------------------------
-
-
 class TestDeleteAllDocumentsForCcPair:
     """Path 3: bulk delete during index swap (`INSTANT` switchover)."""
 
@@ -121,11 +114,13 @@ class TestDeleteAllDocumentsForCcPair:
         assert get_filerecord(db_session, file_id_a) is not None
         assert get_filerecord(db_session, file_id_b) is not None
 
-        delete_all_documents_for_connector_credential_pair(
+        file_ids = delete_all_documents_for_connector_credential_pair__no_commit(
             db_session=db_session,
             connector_id=cc_pair.connector_id,
             credential_id=cc_pair.credential_id,
         )
+        db_session.commit()
+        delete_files_best_effort(file_ids)
 
         assert get_doc_row(db_session, doc_a.id) is None
         assert get_doc_row(db_session, doc_b.id) is None
@@ -147,11 +142,13 @@ class TestDeleteAllDocumentsForCcPair:
         _index_doc(db_session, doc_with, attempt_metadata)
         _index_doc(db_session, doc_without, attempt_metadata)
 
-        delete_all_documents_for_connector_credential_pair(
+        file_ids = delete_all_documents_for_connector_credential_pair__no_commit(
             db_session=db_session,
             connector_id=cc_pair.connector_id,
             credential_id=cc_pair.credential_id,
         )
+        db_session.commit()
+        delete_files_best_effort(file_ids)
 
         assert get_doc_row(db_session, doc_with.id) is None
         assert get_doc_row(db_session, doc_without.id) is None
@@ -178,15 +175,10 @@ class TestDeleteIngestionDoc:
         _index_doc(db_session, doc, attempt_metadata)
         assert get_filerecord(db_session, file_id) is not None
 
-        # Patch out Vespa — we're testing the file cleanup, not the document
-        # index integration.
-        with patch(
-            "onyx.server.onyx_api.ingestion.get_all_document_indices",
-            return_value=[],
-        ):
+        with patch("onyx.server.onyx_api.ingestion.get_default_document_index"):
             delete_ingestion_doc(
                 document_id=doc.id,
-                _=MagicMock(),  # auth dep — not used by the function body
+                user=create_test_user(db_session, "ingestion_delete", is_admin=True),
                 db_session=db_session,
             )
 
@@ -194,8 +186,8 @@ class TestDeleteIngestionDoc:
         assert get_filerecord(db_session, file_id) is None
 
 
-class TestDocumentByCcPairCleanupTask:
-    """Path 1: per-doc cleanup task fired by pruning / connector deletion."""
+class TestDocumentBatchCleanupTask:
+    """Path 1: batch cleanup task fired by pruning / connector deletion."""
 
     def test_count_1_branch_cleans_up_file(
         self,
@@ -212,18 +204,15 @@ class TestDocumentByCcPairCleanupTask:
 
         assert get_filerecord(db_session, file_id) is not None
 
-        # Patch out Vespa interaction — no chunks were ever written, and we're
-        # not testing the document index here.
         with patch(
-            "onyx.background.celery.tasks.shared.tasks.get_all_document_indices",
-            return_value=[],
+            "onyx.background.celery.tasks.shared.tasks.get_default_document_index"
         ):
-            result = document_by_cc_pair_cleanup_task.apply(
+            result = document_batch_by_cc_pair_cleanup_task.apply(
                 args=(
-                    doc.id,
+                    [doc.id],
                     cc_pair.connector_id,
                     cc_pair.credential_id,
-                    TEST_TENANT_ID,
+                    POSTGRES_DEFAULT_SCHEMA_STANDARD_VALUE,
                 ),
             )
 
@@ -256,21 +245,120 @@ class TestDocumentByCcPairCleanupTask:
         db_session.commit()
 
         with patch(
-            "onyx.background.celery.tasks.shared.tasks.get_all_document_indices",
-            return_value=[],
+            "onyx.background.celery.tasks.shared.tasks.get_default_document_index"
         ):
-            result = document_by_cc_pair_cleanup_task.apply(
-                args=(
-                    doc.id,
-                    cc_pair.connector_id,
-                    cc_pair.credential_id,
-                    TEST_TENANT_ID,
-                ),
-            )
+            results = [
+                document_batch_by_cc_pair_cleanup_task.apply(
+                    args=(
+                        [doc.id],
+                        cc_pair.connector_id,
+                        cc_pair.credential_id,
+                        POSTGRES_DEFAULT_SCHEMA_STANDARD_VALUE,
+                    ),
+                )
+                for _ in range(2)
+            ]
 
-        assert result.successful(), result.traceback
-        # Document row still exists (other cc_pair owns it).
+        assert all(result.successful() for result in results)
         assert get_doc_row(db_session, doc.id) is not None
         # File MUST still exist.
         record = get_filerecord(db_session, file_id)
         assert record is not None
+
+    def test_shared_doc_removes_relationship_before_index_update(
+        self,
+        db_session: Session,
+        cc_pair: ConnectorCredentialPair,
+        second_cc_pair: ConnectorCredentialPair,
+        attempt_metadata: IndexAttemptMetadata,
+        full_deployment_setup: None,  # noqa: ARG002
+    ) -> None:
+        doc = make_doc(f"doc-{uuid4().hex[:8]}")
+        _index_doc(db_session, doc, attempt_metadata)
+        upsert_document_by_connector_credential_pair(
+            db_session,
+            second_cc_pair.connector_id,
+            second_cc_pair.credential_id,
+            [doc.id],
+        )
+        db_session.commit()
+        indexed_doc = get_doc_row(db_session, doc.id)
+        assert indexed_doc is not None
+        assert indexed_doc.last_modified is not None
+        indexed_at = indexed_doc.last_modified
+
+        def assert_relationship_removed(_update_requests: object) -> None:
+            db_session.expire_all()
+            stored_doc = get_doc_row(db_session, doc.id)
+            assert stored_doc is not None
+            assert stored_doc.last_modified is not None
+            assert get_document_connector_count(db_session, doc.id) == 1
+            assert stored_doc.last_modified > indexed_at
+
+        with patch(
+            "onyx.background.celery.tasks.shared.tasks.get_default_document_index"
+        ) as mock_get_document_index:
+            mock_get_document_index.return_value.update.side_effect = (
+                assert_relationship_removed
+            )
+            result = document_batch_by_cc_pair_cleanup_task.apply(
+                args=(
+                    [doc.id],
+                    cc_pair.connector_id,
+                    cc_pair.credential_id,
+                    POSTGRES_DEFAULT_SCHEMA_STANDARD_VALUE,
+                ),
+            )
+
+        assert result.successful(), result.traceback
+
+    def test_index_failure_hands_the_doc_to_reconciliation_on_last_retry(
+        self,
+        db_session: Session,
+        cc_pair: ConnectorCredentialPair,
+        attempt_metadata: IndexAttemptMetadata,
+        full_deployment_setup: None,  # noqa: ARG002
+    ) -> None:
+        """When the index delete keeps failing, the task retries, and on the
+        last attempt it drops the cc_pair link and marks the doc modified so
+        stale-document reconciliation removes it later. The file stays, because
+        the document row still exists."""
+        file_id = stage_file()
+        doc = make_doc(f"doc-{uuid4().hex[:8]}", file_id=file_id)
+        _index_doc(db_session, doc, attempt_metadata)
+        indexed_doc = get_doc_row(db_session, doc.id)
+        assert indexed_doc is not None
+        assert indexed_doc.last_modified is not None
+        indexed_at = indexed_doc.last_modified
+
+        with patch(
+            "onyx.background.celery.tasks.shared.tasks.get_default_document_index"
+        ) as mock_get_document_index:
+            mock_get_document_index.return_value.delete_documents.side_effect = (
+                RuntimeError("document index unavailable")
+            )
+            result = document_batch_by_cc_pair_cleanup_task.apply(
+                args=(
+                    [doc.id],
+                    cc_pair.connector_id,
+                    cc_pair.credential_id,
+                    POSTGRES_DEFAULT_SCHEMA_STANDARD_VALUE,
+                ),
+            )
+            delete_calls = (
+                mock_get_document_index.return_value.delete_documents.call_count
+            )
+
+        assert result.successful(), result.traceback
+        assert result.result is False
+        max_retries = document_batch_by_cc_pair_cleanup_task.max_retries
+        assert max_retries is not None
+        assert delete_calls == max_retries + 1
+
+        db_session.expire_all()
+        assert get_document_connector_count(db_session, doc.id) == 0
+        stored_doc = get_doc_row(db_session, doc.id)
+        assert stored_doc is not None
+        assert stored_doc.last_modified is not None
+        assert stored_doc.last_modified > indexed_at
+        assert get_filerecord(db_session, file_id) is not None

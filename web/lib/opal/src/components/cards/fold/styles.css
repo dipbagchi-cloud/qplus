@@ -1,0 +1,42 @@
+@reference "#reference.css";
+
+.opal-card-fold-body {
+  @apply w-full bg-transparent;
+}
+
+.opal-card-fold-scroll {
+  border-bottom-left-radius: var(--opal-card-radius);
+  border-bottom-right-radius: var(--opal-card-radius);
+}
+
+.opal-card-fold-scroll[data-content-height="80"] {
+  @apply max-h-80 overflow-y-auto;
+}
+
+.opal-card-fold-body {
+  @apply relative;
+  border-bottom-left-radius: var(--opal-card-radius);
+  border-bottom-right-radius: var(--opal-card-radius);
+}
+
+.opal-card-fold-body:not([data-border="none"]) {
+  margin-top: -1px;
+  padding: 0 1px 1px;
+}
+
+.opal-card-fold-body:not([data-border="none"])::before {
+  @apply pointer-events-none absolute inset-x-0 bottom-0 border border-t-0;
+  content: "";
+  top: calc(1px - var(--opal-card-radius));
+  border-color: inherit;
+  border-bottom-left-radius: inherit;
+  border-bottom-right-radius: inherit;
+}
+
+.opal-card-fold-body[data-border="dashed"]::before {
+  @apply border-dashed;
+}
+
+.opal-fold[data-visible="false"] > .opal-card-fold-body {
+  border-color: transparent !important;
+}

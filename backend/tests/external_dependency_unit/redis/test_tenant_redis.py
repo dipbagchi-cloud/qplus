@@ -22,9 +22,11 @@ from uuid import uuid4
 import pytest
 from redis import Redis
 
-from onyx.redis.redis_pool import get_raw_redis_client
-from onyx.redis.redis_pool import redis_pool
-from onyx.redis.tenant_redis_client import TenantRedisClient
+from onyx.redis.redis_pool import get_raw_redis_client, redis_pool
+from onyx.redis.tenant_redis_client import (
+    TenantRedisClient,
+    TenantRedisPipeline,
+)
 
 
 def _unique_tenant() -> str:
@@ -57,11 +59,6 @@ def raw_redis() -> Redis:
     return get_raw_redis_client()
 
 
-# ------------------------------------------------------------------------------
-# Writes land under the prefixed key
-# ------------------------------------------------------------------------------
-
-
 class TestPrefixingOnWrite:
     def test_set_writes_to_prefixed_key(
         self,
@@ -71,9 +68,7 @@ class TestPrefixingOnWrite:
     ) -> None:
         key = _unique_key()
         tenant_redis.set(key, "value")
-        # Raw client sees the prefixed key.
         assert raw_redis.get(f"{tenant_id}:{key}") == b"value"
-        # And nothing under the bare key.
         assert raw_redis.get(key) is None
 
     def test_hset_writes_to_prefixed_key(
@@ -109,11 +104,6 @@ class TestPrefixingOnWrite:
         assert raw_redis.lrange(f"{tenant_id}:{key}", 0, -1) == [b"a", b"b"]
 
 
-# ------------------------------------------------------------------------------
-# Write/read pairs target the same key
-# ------------------------------------------------------------------------------
-
-
 class TestRoundTrip:
     def test_set_get(self, tenant_redis: TenantRedisClient) -> None:
         key = _unique_key()
@@ -137,6 +127,16 @@ class TestRoundTrip:
             None,
         ]
 
+    def test_set_mget(self, tenant_redis: TenantRedisClient) -> None:
+        first, second = _unique_key(), _unique_key()
+        tenant_redis.set(first, "v1")
+        tenant_redis.set(second, "v2")
+        assert tenant_redis.mget([first, second, _unique_key()]) == [
+            b"v1",
+            b"v2",
+            None,
+        ]
+
     def test_incr_then_get_sees_same_counter(
         self, tenant_redis: TenantRedisClient
     ) -> None:
@@ -147,11 +147,6 @@ class TestRoundTrip:
         tenant_redis.incr(key)
         tenant_redis.incr(key)
         assert tenant_redis.get(key) == b"3"
-
-
-# ------------------------------------------------------------------------------
-# Tenant isolation
-# ------------------------------------------------------------------------------
 
 
 class TestTenantIsolation:
@@ -186,11 +181,6 @@ class TestTenantIsolation:
                 raw.delete(k)
 
 
-# ------------------------------------------------------------------------------
-# Idempotent prefixing
-# ------------------------------------------------------------------------------
-
-
 class TestIdempotentPrefix:
     def test_set_with_already_prefixed_key_does_not_double_prefix(
         self,
@@ -200,9 +190,7 @@ class TestIdempotentPrefix:
     ) -> None:
         key = _unique_key()
         tenant_redis.set(f"{tenant_id}:{key}", "value")
-        # Single prefix in storage.
         assert raw_redis.get(f"{tenant_id}:{key}") == b"value"
-        # No double-prefixed key was created.
         assert raw_redis.get(f"{tenant_id}:{tenant_id}:{key}") is None
 
 
@@ -226,17 +214,11 @@ class TestTTLFamily:
         assert 0 < ttl <= 60
 
     def test_setex_then_ttl(self, tenant_redis: TenantRedisClient) -> None:
-        # Sanity precondition: key doesn't exist yet (TTL = -2).
         key = _unique_key()
         assert tenant_redis.ttl(key) == -2
         tenant_redis.setex(key, 60, "value")
         ttl = tenant_redis.ttl(key)
         assert 0 < ttl <= 60
-
-
-# ------------------------------------------------------------------------------
-# scan_iter strips returned prefix
-# ------------------------------------------------------------------------------
 
 
 class TestScanIter:
@@ -274,24 +256,17 @@ class TestScanIter:
                 k.decode() if isinstance(k, bytes) else k
                 for k in tenant_redis.scan_iter()
             }
-            # We see our own key, unprefixed.
             assert my_key in returned
             # We do not see the other tenant's key in any form — neither under
             # its bare name nor with the foreign tenant prefix bolted on (the
             # pre-fix leak shape).
             assert other_key not in returned
             assert f"{other_tenant}:{other_key}" not in returned
-            # And nothing in our result still wears the other tenant's prefix.
             assert not any(k.startswith(f"{other_tenant}:") for k in returned)
         finally:
             raw = get_raw_redis_client()
             for k in raw.scan_iter(match=f"{other_tenant}:*"):
                 raw.delete(k)
-
-
-# ------------------------------------------------------------------------------
-# BLPOP — input prefixing, return-key un-prefixing, multi-key, isolation
-# ------------------------------------------------------------------------------
 
 
 class TestBlpop:
@@ -396,12 +371,80 @@ class TestEval:
         assert result == sentinel.encode()
 
 
-# ------------------------------------------------------------------------------
-# Pipeline
-# ------------------------------------------------------------------------------
-
-
 class TestPipeline:
+    def test_queued_reads_and_hash_writes(
+        self,
+        tenant_redis: TenantRedisClient,
+        tenant_id: str,
+        raw_redis: Redis,
+    ) -> None:
+        key: str = _unique_key("read")
+        hash_key: str = _unique_key("hash")
+        pipe: TenantRedisPipeline
+        with tenant_redis.pipeline() as pipe:
+            assert pipe.set(key, "value").get(key).get(_unique_key()) is pipe
+            assert pipe.hset(hash_key, {b"field": b"content"}) is pipe
+            assert pipe.hget(hash_key, b"field").hget(hash_key, "missing") is pipe
+            assert pipe.hgetall(hash_key).hgetall(_unique_key()) is pipe
+            assert pipe.execute() == [
+                True,
+                b"value",
+                None,
+                1,
+                b"content",
+                None,
+                {b"field": b"content"},
+                {},
+            ]
+        assert raw_redis.hget(f"{tenant_id}:{hash_key}", "field") == b"content"
+        assert raw_redis.hget(hash_key, "field") is None
+
+    def test_queued_reads_isolate_tenants(
+        self, tenant_redis: TenantRedisClient, raw_redis: Redis
+    ) -> None:
+        other_id: str = _unique_tenant()
+        other: TenantRedisClient = TenantRedisClient(other_id, raw_redis)
+        key: str = _unique_key()
+        hash_key: str = _unique_key("hash")
+        try:
+            tenant_redis.set(key, "mine")
+            tenant_redis.hset(hash_key, "field", "mine")
+            other.set(key, "other")
+            other.hset(hash_key, "field", "other")
+            pipe: TenantRedisPipeline
+            with other.pipeline() as pipe:
+                assert pipe.get(key).hget(hash_key, "field").hgetall(
+                    hash_key
+                ).execute() == [
+                    b"other",
+                    b"other",
+                    {b"field": b"other"},
+                ]
+            with tenant_redis.pipeline() as pipe:
+                assert pipe.get(key).hget(hash_key, "field").hgetall(
+                    hash_key
+                ).execute() == [
+                    b"mine",
+                    b"mine",
+                    {b"field": b"mine"},
+                ]
+        finally:
+            other.delete(key, hash_key)
+
+    def test_reset_discards_queued_writes(
+        self, tenant_redis: TenantRedisClient
+    ) -> None:
+        key: str = _unique_key()
+        tenant_redis.set(key, "before")
+        pipe: TenantRedisPipeline
+        with tenant_redis.pipeline() as pipe:
+            pipe.set(key, "discarded")
+            pipe.reset()
+            assert pipe.get(key).execute() == [b"before"]
+        with tenant_redis.pipeline() as pipe:
+            pipe.set(key, "discarded")
+        assert tenant_redis.get(key) == b"before"
+
     def test_pipeline_set_targets_prefixed_key(
         self,
         tenant_redis: TenantRedisClient,
@@ -453,3 +496,70 @@ class TestPipeline:
 
         members = raw_redis.smembers(f"{tenant_id}:{key}")
         assert members == {b"a", b"b", b"c"}
+
+    def test_pipeline_pexpire_and_pttl_target_the_prefixed_key(
+        self,
+        tenant_redis: TenantRedisClient,
+        tenant_id: str,
+        raw_redis: Redis,
+    ) -> None:
+        key = _unique_key("pipe_pexpire")
+        raw_redis.set(key, "unprefixed", px=5_000)
+        try:
+            with tenant_redis.pipeline() as pipe:
+                left = (
+                    pipe.set(key, "1", px=5_000)
+                    .pexpire(key, 60_000, gt=True)
+                    .pttl(key)
+                    .execute()[-1]
+                )
+            assert 5_000 < left <= 60_000
+            assert 5_000 < cast(int, raw_redis.pttl(f"{tenant_id}:{key}")) <= 60_000
+            # The unprefixed key keeps its own TTL.
+            assert cast(int, raw_redis.pttl(key)) <= 5_000
+        finally:
+            raw_redis.delete(key)
+
+    def test_pipeline_hincrby_targets_the_prefixed_key(
+        self,
+        tenant_redis: TenantRedisClient,
+        tenant_id: str,
+        raw_redis: Redis,
+    ) -> None:
+        key = _unique_key("pipe_hincrby")
+        with tenant_redis.pipeline() as pipe:
+            assert pipe.hincrby(key, "f", 3).hincrby(key, "f", -1).execute() == [3, 2]
+        assert raw_redis.hget(f"{tenant_id}:{key}", "f") == b"2"
+        assert raw_redis.hget(key, "f") is None
+
+
+def test_hincrby_targets_the_prefixed_key(
+    tenant_redis: TenantRedisClient, tenant_id: str, raw_redis: Redis
+) -> None:
+    key = _unique_key("hincrby")
+    assert tenant_redis.hincrby(key, "f", 5) == 5
+    assert tenant_redis.hincrby(key, "f", -2) == 3
+    assert raw_redis.hget(f"{tenant_id}:{key}", "f") == b"3"
+    assert raw_redis.hget(key, "f") is None
+
+
+def test_time_is_the_server_time(tenant_redis: TenantRedisClient) -> None:
+    seconds, microseconds = tenant_redis.time()
+    assert abs(seconds - time.time()) < 60
+    assert 0 <= microseconds < 1_000_000
+
+
+def test_renew_if_value_renews_only_the_tenant_key(
+    tenant_redis: TenantRedisClient, tenant_id: str, raw_redis: Redis
+) -> None:
+    key = _unique_key()
+    tenant_redis.set(key, "owner", ex=10)
+    raw_redis.set(key, "owner", ex=10)
+    try:
+        assert not tenant_redis.renew_if_value(key, b"other", 60)
+        assert tenant_redis.renew_if_value(key, b"owner", 60)
+        assert cast(int, raw_redis.ttl(f"{tenant_id}:{key}")) > 10
+        assert cast(int, raw_redis.ttl(key)) <= 10
+        assert not tenant_redis.renew_if_value(_unique_key(), b"owner", 60)
+    finally:
+        raw_redis.delete(key)

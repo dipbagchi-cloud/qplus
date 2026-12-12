@@ -1,5 +1,4 @@
-from concurrent.futures import as_completed
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from onyx.configs.constants import QAFeedbackType
 from tests.integration.common_utils.managers.api_key import APIKeyManager
@@ -8,8 +7,8 @@ from tests.integration.common_utils.managers.chat import ChatSessionManager
 from tests.integration.common_utils.managers.document import DocumentManager
 from tests.integration.common_utils.managers.llm_provider import LLMProviderManager
 from tests.integration.common_utils.managers.user import UserManager
-from tests.integration.common_utils.test_models import DAQueryHistoryEntry
-from tests.integration.common_utils.test_models import DATestUser
+from tests.integration.common_utils.managers.user_group import UserGroupManager
+from tests.integration.common_utils.test_models import DAQueryHistoryEntry, DATestUser
 
 
 def _create_chat_session_with_feedback(
@@ -18,7 +17,6 @@ def _create_chat_session_with_feedback(
     feedback_type: QAFeedbackType | None,
 ) -> tuple[QAFeedbackType | None, DAQueryHistoryEntry]:
     print(f"Creating chat session {i} with feedback type {feedback_type}")
-    # Create chat session with timestamp spread over 30 days
     chat_session = ChatSessionManager.create(
         persona_id=0,
         description=f"Test chat session {i}",
@@ -50,7 +48,6 @@ def _create_chat_session_with_feedback(
             user_performing_action=admin_user,
         )
 
-    # Second message with different feedback types
     ChatSessionManager.send_message(
         chat_session_id=chat_session.id,
         message=f"Follow up {i}?",
@@ -58,7 +55,6 @@ def _create_chat_session_with_feedback(
         parent_message_id=messages[-1].id,
     )
 
-    # Get updated messages to get the ID of the second message
     messages = ChatSessionManager.get_chat_history(
         chat_session=chat_session,
         user_performing_action=admin_user,
@@ -76,13 +72,17 @@ def _create_chat_session_with_feedback(
 def setup_chat_sessions_with_different_feedback() -> tuple[
     DATestUser, dict[QAFeedbackType | None, list[DAQueryHistoryEntry]]
 ]:
-    # Create admin user and required resources
     admin_user: DATestUser = UserManager.create(name="admin_user")
     cc_pair = CCPairManager.create_from_scratch(user_performing_action=admin_user)
-    api_key = APIKeyManager.create(user_performing_action=admin_user)
+    admin_group = UserGroupManager.get_default(
+        user_performing_action=admin_user, name="Admin"
+    )
+    api_key = APIKeyManager.create(
+        user_performing_action=admin_user,
+        group_ids=[admin_group.id],
+    )
     LLMProviderManager.create(user_performing_action=admin_user)
 
-    # Seed a document
     cc_pair.documents = []
     cc_pair.documents.append(
         DocumentManager.seed_doc_with_content(
@@ -95,11 +95,8 @@ def setup_chat_sessions_with_different_feedback() -> tuple[
     chat_sessions_by_feedback_type: dict[
         QAFeedbackType | None, list[DAQueryHistoryEntry]
     ] = {}
-    # Use ThreadPoolExecutor to create chat sessions in parallel
     with ThreadPoolExecutor(max_workers=5) as executor:
-        # Submit all tasks and store futures
         j = 0
-        # Will result in 40 sessions
         number_of_sessions = 10
         futures = []
         for feedback_type in [

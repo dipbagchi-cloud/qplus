@@ -6,8 +6,7 @@ from typing import Any
 import pytest
 
 from onyx.utils.encryption import mask_env_value_for_logging
-from onyx.utils.sensitive import SensitiveAccessError
-from onyx.utils.sensitive import SensitiveValue
+from onyx.utils.sensitive import SensitiveAccessError, SensitiveValue
 
 
 def _encrypt_string(value: str) -> bytes:
@@ -51,7 +50,6 @@ class TestSensitiveValueString:
             is_json=False,
         )
         result = sensitive.get_value(apply_mask=True)
-        # Short strings get fully masked
         assert result == "••••••••••••"
 
     def test_get_value_custom_mask_fn(self) -> None:
@@ -185,7 +183,6 @@ class TestSensitiveValueJson:
             is_json=True,
         )
         result = sensitive.get_value(apply_mask=True)
-        # Values should be masked
         assert "my-very-long-api-key-value" not in str(result)
         assert "user123456789" not in str(result)
 
@@ -259,7 +256,6 @@ class TestMaskEnvValueForLogging:
         assert mask_env_value_for_logging("AWS_REGION", "us-east-1") == "us-east-1"
 
     def test_api_base_suffix_readable(self) -> None:
-        # Provider-specific base URLs matched by suffix, e.g. OLLAMA_API_BASE.
         assert (
             mask_env_value_for_logging("OLLAMA_API_BASE", "http://localhost:11434")
             == "http://localhost:11434"

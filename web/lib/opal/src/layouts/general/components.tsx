@@ -2,7 +2,8 @@
 
 import React from "react";
 import { cn } from "@opal/utils";
-import type { WithoutStyles } from "@opal/types";
+import type { Spacing, WithoutStyles } from "@opal/types";
+import { spacingToRem } from "@opal/shared";
 
 type FlexDirection = "row" | "column";
 type JustifyContent = "start" | "center" | "end" | "between";
@@ -36,6 +37,13 @@ const heightClassmap: Record<Exclude<Length, number>, string> = {
   full: "h-full min-h-0",
 };
 
+/** CSS `padding` order: all sides, `[vertical, horizontal]`, or
+ *  `[top, right, bottom, left]`. */
+type SectionPadding =
+  | Spacing
+  | [Spacing, Spacing]
+  | [Spacing, Spacing, Spacing, Spacing];
+
 interface SectionProps extends WithoutStyles<
   React.HtmlHTMLAttributes<HTMLDivElement>
 > {
@@ -46,9 +54,29 @@ interface SectionProps extends WithoutStyles<
   width?: Length;
   height?: Length;
 
-  gap?: number;
-  padding?: number;
+  /** Spacing between children, as a {@link Spacing} step (`N / 4` rem). @default 4 */
+  gap?: Spacing;
+  /**
+   * Inner padding, in {@link Spacing} steps (`N / 4` rem), read like CSS
+   * `padding`: one value for every side, `[vertical, horizontal]`, or
+   * `[top, right, bottom, left]`. @default 0
+   */
+  padding?: SectionPadding;
   wrap?: boolean;
+  /** Spacing between wrapped lines, as a {@link Spacing} step. @default gap */
+  wrapGap?: Spacing;
+
+  /** As a flex child: the share of the free space it takes. Setting it, or
+   * `basis`, lets the content shrink below its own width. */
+  grow?: number;
+  /** As a flex child: `false` keeps it from shrinking. @default true */
+  shrink?: boolean;
+  /** As a flex child: its starting size along the parent's row or column, in rem. */
+  basis?: number;
+  /** Minimum height, in rem. */
+  minHeight?: number;
+  /** Minimum width, in rem. */
+  minWidth?: number;
 
   ref?: React.Ref<HTMLDivElement>;
 }
@@ -60,9 +88,15 @@ function Section({
   alignItems = "center",
   width = "full",
   height = "full",
-  gap = 1,
+  gap = 4,
   padding = 0,
   wrap,
+  wrapGap,
+  grow,
+  shrink = true,
+  basis,
+  minHeight,
+  minWidth,
   ref,
   ...rest
 }: SectionProps) {
@@ -80,13 +114,26 @@ function Section({
         typeof height === "number" && "overflow-hidden",
 
         wrap && "flex-wrap",
+        (grow !== undefined || basis !== undefined) && "min-w-0",
+        !shrink && "shrink-0",
         className
       )}
       style={{
-        gap: `${gap}rem`,
-        padding: `${padding}rem`,
+        // Longhands only: React drops a removed longhand without re-applying
+        // a `gap` shorthand beside it.
+        rowGap: spacingToRem(flexDirection === "row" ? (wrapGap ?? gap) : gap),
+        columnGap: spacingToRem(
+          flexDirection === "row" ? gap : (wrapGap ?? gap)
+        ),
+        padding: (Array.isArray(padding) ? padding : [padding])
+          .map(spacingToRem)
+          .join(" "),
         ...(typeof width === "number" && { width: `${width}rem` }),
         ...(typeof height === "number" && { height: `${height}rem` }),
+        ...(grow !== undefined && { flexGrow: grow }),
+        ...(basis !== undefined && { flexBasis: `${basis}rem` }),
+        ...(minHeight !== undefined && { minHeight: `${minHeight}rem` }),
+        ...(minWidth !== undefined && { minWidth: `${minWidth}rem` }),
       }}
       {...rest}
     />

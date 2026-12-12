@@ -1,0 +1,16 @@
+@reference "#reference.css";
+
+.opal-input-single-select {
+  @apply relative w-full;
+}
+
+.opal-input-single-select[data-trigger="button"] .opal-input-field {
+  @apply caret-transparent select-none;
+}
+.opal-input-single-select[data-trigger="button"]
+  .opal-input-field:not(:disabled) {
+  @apply cursor-pointer;
+}
+
+/* A loading select's chosen option shimmers with TextLoader's rule, in
+   loaders/styles.css. */

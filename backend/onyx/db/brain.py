@@ -14,7 +14,9 @@ from sqlalchemy.orm import Session
 
 from onyx.configs.constants import MessageType
 from onyx.db.insights import _load_users_map
+from onyx.db.insights import classify_error_category
 from onyx.db.insights import estimate_cost_usd
+from onyx.db.insights import record_llm_telemetry_event
 from onyx.db.models import BrainEvent
 from onyx.db.models import BrainNightlyRun
 from onyx.db.models import BrainSettings
@@ -645,3 +647,93 @@ def trigger_nightly_pass(
         "tokens_used": run.tokens_used,
         "cost_usd": run.cost_usd,
     }
+
+
+def record_chat_response_telemetry(
+    db_session: Session,
+    *,
+    message_id: int,
+    provider: str,
+    model_name: str,
+    latency_ms: int,
+    cancelled: bool,
+    error_text: str | None,
+    error_code: str | None,
+) -> None:
+    """Record the LLM telemetry and brain events of one saved chat response.
+
+    Never raises: telemetry must not break the chat response."""
+    try:
+        message = db_session.get(ChatMessage, message_id)
+        if message is None:
+            # Incognito responses are not saved, so there is nothing to record.
+            return
+        chat_session = message.chat_session
+        user_id = chat_session.user_id
+        out_tok = int(message.token_count or 0)
+        parent = message.parent_message
+        in_tok = int(parent.token_count or 0) if parent is not None else 0
+        if in_tok <= 0:
+            in_tok = out_tok * 3
+        citation_count = len(message.citations) if message.citations else 0
+        if error_text:
+            status = "error"
+        elif cancelled:
+            status = "cancelled"
+        else:
+            status = "ok"
+
+        record_llm_telemetry_event(
+            db_session,
+            user_id=user_id,
+            chat_session_id=chat_session.id,
+            persona_id=chat_session.persona_id,
+            provider=provider or "unknown",
+            model_name=model_name or "unknown",
+            input_tokens=in_tok,
+            output_tokens=0 if error_text else out_tok,
+            latency_ms=latency_ms,
+            status=status,
+            error_category=(
+                classify_error_category(error_text, error_code) if error_text else None
+            ),
+            error_message=error_text,
+            citation_count=citation_count,
+        )
+        if error_text:
+            return
+
+        if chat_session.project_id is not None:
+            record_brain_event(
+                db_session,
+                scope="project",
+                event_type="capture",
+                user_id=user_id,
+                project_id=chat_session.project_id,
+                chat_session_id=chat_session.id,
+                kind="Project",
+                source="Projects",
+                hit_count=citation_count,
+                context_tokens=in_tok,
+                synthesis_tokens=out_tok,
+            )
+        user = chat_session.user
+        if user is not None and user.use_memories:
+            memory_count = db_session.scalar(
+                select(func.count(Memory.id)).where(Memory.user_id == user.id)
+            )
+            record_brain_event(
+                db_session,
+                scope="user",
+                event_type="preinject",
+                user_id=user_id,
+                chat_session_id=chat_session.id,
+                kind="Workspace Note",
+                source="Memory",
+                hit_count=int(memory_count or 0),
+                context_tokens=in_tok,
+                synthesis_tokens=out_tok,
+            )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Failed to record chat response telemetry")

@@ -1,6 +1,5 @@
 import json
-from datetime import datetime
-from datetime import timezone
+from datetime import datetime, timezone
 from typing import Any
 
 import requests
@@ -8,22 +7,24 @@ import requests
 from onyx.configs.app_configs import INDEX_BATCH_SIZE
 from onyx.configs.constants import DocumentSource
 from onyx.connectors.cross_connector_utils.miscellaneous_utils import time_str_to_utc
-from onyx.connectors.interfaces import GenerateDocumentsOutput
-from onyx.connectors.interfaces import LoadConnector
-from onyx.connectors.interfaces import PollConnector
-from onyx.connectors.interfaces import SecondsSinceUnixEpoch
-from onyx.connectors.models import BasicExpertInfo
-from onyx.connectors.models import ConnectorMissingCredentialError
-from onyx.connectors.models import Document
-from onyx.connectors.models import HierarchyNode
-from onyx.connectors.models import TextSection
+from onyx.connectors.interfaces import (
+    GenerateDocumentsOutput,
+    LoadConnector,
+    PollConnector,
+    SecondsSinceUnixEpoch,
+)
+from onyx.connectors.models import (
+    BasicExpertInfo,
+    ConnectorMissingCredentialError,
+    Document,
+    HierarchyNode,
+    TextSection,
+)
 from onyx.file_processing.html_utils import parse_html_page_basic
 from onyx.utils.logger import setup_logger
 
 logger = setup_logger()
 
-# Potential Improvements
-# 1. Support fetching per collection via collection token (configured at connector creation)
 GURU_API_BASE = "https://api.getguru.com/api/v1/"
 GURU_QUERY_ENDPOINT = GURU_API_BASE + "search/query"
 GURU_CARDS_URL = "https://app.getguru.com/card/"
@@ -40,12 +41,10 @@ class GuruConnector(LoadConnector, PollConnector):
     def __init__(
         self,
         batch_size: int = INDEX_BATCH_SIZE,
-        guru_user: str | None = None,
-        guru_user_token: str | None = None,
     ) -> None:
         self.batch_size = batch_size
-        self.guru_user = guru_user
-        self.guru_user_token = guru_user_token
+        self.guru_user: str | None = None
+        self.guru_user_token: str | None = None
 
     def load_credentials(self, credentials: dict[str, Any]) -> dict[str, Any] | None:
         self.guru_user = credentials["guru_user"]
@@ -82,6 +81,7 @@ class GuruConnector(LoadConnector, PollConnector):
                 link = GURU_CARDS_URL + card["slug"]
                 content_text = parse_html_page_basic(card["content"])
                 last_updated = time_str_to_utc(card["lastModified"])
+                date_created = time_str_to_utc(card["dateCreated"])
                 last_verified = (
                     time_str_to_utc(card.get("lastVerified"))
                     if card.get("lastVerified")
@@ -101,7 +101,6 @@ class GuruConnector(LoadConnector, PollConnector):
 
                 boards = [board.get("title") for board in card.get("boards", [])]
                 if boards:
-                    # In UI it's called Folders
                     metadata_dict["folders"] = boards
 
                 collection = card.get("collection", {})
@@ -124,8 +123,8 @@ class GuruConnector(LoadConnector, PollConnector):
                         source=DocumentSource.GURU,
                         semantic_identifier=title,
                         doc_updated_at=latest_time,
+                        doc_created_at=date_created,
                         primary_owners=[author] if author is not None else None,
-                        # Can add verifies and commenters later
                         metadata=metadata_dict,
                     )
                 )

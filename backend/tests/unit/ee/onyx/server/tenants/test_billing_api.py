@@ -1,8 +1,6 @@
 """Tests for billing API endpoints."""
 
-from unittest.mock import AsyncMock
-from unittest.mock import MagicMock
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
@@ -53,7 +51,6 @@ class TestGetStripePublishableKey:
 
         with patch("httpx.AsyncClient") as mock_client:
             result = await get_stripe_publishable_key()
-            # Should not call S3
             mock_client.assert_not_called()
 
         assert result.publishable_key == "pk_test_override123"

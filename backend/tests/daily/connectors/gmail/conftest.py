@@ -7,21 +7,14 @@ import pytest
 from onyx.connectors.gmail.connector import GmailConnector
 from onyx.connectors.google_utils.shared_constants import (
     DB_CREDENTIALS_AUTHENTICATION_METHOD,
-)
-from onyx.connectors.google_utils.shared_constants import (
     DB_CREDENTIALS_DICT_SERVICE_ACCOUNT_KEY,
-)
-from onyx.connectors.google_utils.shared_constants import DB_CREDENTIALS_DICT_TOKEN_KEY
-from onyx.connectors.google_utils.shared_constants import (
+    DB_CREDENTIALS_DICT_TOKEN_KEY,
     DB_CREDENTIALS_PRIMARY_ADMIN_KEY,
-)
-from onyx.connectors.google_utils.shared_constants import (
     GoogleOAuthAuthenticationMethod,
 )
 from tests.load_env_vars import load_env_vars
 from tests.utils.secret_names import TestSecret
 
-# Load environment variables at the module level
 load_env_vars()
 
 
@@ -66,7 +59,8 @@ def google_gmail_service_acct_connector_factory(
         primary_admin_email: str = "admin@onyx-test.com",
     ) -> GmailConnector:
         print("Creating GmailConnector with service account credentials")
-        connector = GmailConnector()
+        # The delegation of the test Workspace lacks the Groups settings scope.
+        connector = GmailConnector(index_collaborative_inboxes=False)
 
         json_string = test_secrets[TestSecret.GOOGLE_GMAIL_SERVICE_ACCOUNT_JSON_STR]
         refried_json_string = json.dumps(parse_credentials(json_string))

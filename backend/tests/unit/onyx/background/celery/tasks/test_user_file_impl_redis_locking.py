@@ -6,17 +6,12 @@ Verifies that:
 - Both paths execute the same business logic (DB lookup, status check)
 """
 
-from unittest.mock import MagicMock
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 from onyx.background.celery.tasks.user_file_processing.tasks import (
     delete_user_file_impl,
-)
-from onyx.background.celery.tasks.user_file_processing.tasks import (
     process_user_file_impl,
-)
-from onyx.background.celery.tasks.user_file_processing.tasks import (
     project_sync_user_file_impl,
 )
 
@@ -28,11 +23,6 @@ def _mock_session_returning_none() -> MagicMock:
     session = MagicMock()
     session.get.return_value = None
     return session
-
-
-# ------------------------------------------------------------------
-# process_user_file_impl
-# ------------------------------------------------------------------
 
 
 class TestProcessUserFileImpl:
@@ -139,11 +129,6 @@ class TestProcessUserFileImpl:
         assert call_count_true == call_count_false == 1
 
 
-# ------------------------------------------------------------------
-# delete_user_file_impl
-# ------------------------------------------------------------------
-
-
 class TestDeleteUserFileImpl:
     @patch(f"{TASKS_MODULE}.get_session_with_current_tenant")
     @patch(f"{TASKS_MODULE}.get_redis_client")
@@ -212,11 +197,6 @@ class TestDeleteUserFileImpl:
 
         mock_get_redis.assert_not_called()
         mock_get_session.assert_called_once()
-
-
-# ------------------------------------------------------------------
-# project_sync_user_file_impl
-# ------------------------------------------------------------------
 
 
 @patch(

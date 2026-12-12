@@ -1,5 +1,4 @@
-from fastapi import APIRouter
-from fastapi import Depends
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from onyx.auth.permissions import require_permission
@@ -7,33 +6,43 @@ from onyx.configs.constants import TMP_DRALPHA_PERSONA_NAME
 from onyx.configs.kg_configs import KG_BETA_ASSISTANT_DESCRIPTION
 from onyx.db.engine.sql_engine import get_session
 from onyx.db.entities import get_entity_stats_by_grounded_source_name
-from onyx.db.entity_type import get_configured_entity_types
-from onyx.db.entity_type import update_entity_types_and_related_connectors__commit
+from onyx.db.entity_type import (
+    get_configured_entity_types,
+    update_entity_types_and_related_connectors__commit,
+)
 from onyx.db.enums import Permission
-from onyx.db.kg_config import disable_kg
-from onyx.db.kg_config import enable_kg
-from onyx.db.kg_config import get_kg_config_settings
-from onyx.db.kg_config import set_kg_config_settings
+from onyx.db.kg_config import (
+    disable_kg,
+    enable_kg,
+    get_kg_config_settings,
+    set_kg_config_settings,
+)
 from onyx.db.models import User
-from onyx.db.persona import create_update_persona
-from onyx.db.persona import get_persona_by_id
-from onyx.db.persona import mark_persona_as_deleted
-from onyx.db.persona import mark_persona_as_not_deleted
+from onyx.db.persona import (
+    create_update_persona,
+    get_persona_by_id,
+    mark_persona_as_deleted,
+    mark_persona_as_not_deleted,
+)
 from onyx.db.tools import get_builtin_tool
 from onyx.kg.resets.reset_index import reset_full_kg_index__commit
 from onyx.kg.setup.kg_default_entity_definitions import (
     populate_missing_default_entity_types__commit,
 )
-from onyx.prompts.kg_prompts import KG_BETA_ASSISTANT_SYSTEM_PROMPT
-from onyx.prompts.kg_prompts import KG_BETA_ASSISTANT_TASK_PROMPT
+from onyx.prompts.kg_prompts import (
+    KG_BETA_ASSISTANT_SYSTEM_PROMPT,
+    KG_BETA_ASSISTANT_TASK_PROMPT,
+)
 from onyx.server.features.persona.models import PersonaUpsertRequest
-from onyx.server.kg.models import DisableKGConfigRequest
-from onyx.server.kg.models import EnableKGConfigRequest
-from onyx.server.kg.models import EntityType
-from onyx.server.kg.models import KGConfig
+from onyx.server.kg.models import (
+    DisableKGConfigRequest,
+    EnableKGConfigRequest,
+    EntityType,
+    KGConfig,
+    SourceAndEntityTypeView,
+    SourceStatistics,
+)
 from onyx.server.kg.models import KGConfig as KGConfigAPIModel
-from onyx.server.kg.models import SourceAndEntityTypeView
-from onyx.server.kg.models import SourceStatistics
 from onyx.tools.tool_implementations.knowledge_graph.knowledge_graph_tool import (
     KnowledgeGraphTool,
 )
@@ -54,9 +63,6 @@ def get_kg_exposed(
     return kg_config_settings.KG_EXPOSED
 
 
-# global resets
-
-
 @admin_router.put("/reset")
 def reset_kg(
     _: User = Depends(require_permission(Permission.FULL_ADMIN_PANEL_ACCESS)),
@@ -65,9 +71,6 @@ def reset_kg(
     reset_full_kg_index__commit(db_session)
     populate_missing_default_entity_types__commit(db_session=db_session)
     return get_kg_entity_types(db_session=db_session)
-
-
-# configurations
 
 
 @admin_router.get("/config")
@@ -97,20 +100,16 @@ def enable_or_disable_kg(
         disable_kg()
         return
 
-    # Enable KG
     enable_kg(enable_req=req)
     populate_missing_default_entity_types__commit(db_session=db_session)
 
-    # Get the search and knowledge graph tools
     search_tool = get_builtin_tool(db_session=db_session, tool_type=SearchTool)
     kg_tool = get_builtin_tool(db_session=db_session, tool_type=KnowledgeGraphTool)
 
-    # Check if we have a previously created persona
     kg_config_settings = get_kg_config_settings()
     persona_id = kg_config_settings.KG_BETA_PERSONA_ID
 
     if persona_id is not None:
-        # Try to restore the existing persona
         try:
             persona = get_persona_by_id(
                 persona_id=persona_id,
@@ -130,7 +129,6 @@ def enable_or_disable_kg(
             # If persona doesn't exist or can't be restored, create a new one below
             pass
 
-    # Create KG Beta persona (private to the admin who enabled KG)
     persona_request = PersonaUpsertRequest(
         name=TMP_DRALPHA_PERSONA_NAME,
         description=KG_BETA_ASSISTANT_DESCRIPTION,
@@ -156,12 +154,8 @@ def enable_or_disable_kg(
         user=user,
         db_session=db_session,
     )
-    # Store the persona ID in the KG config
     kg_config_settings.KG_BETA_PERSONA_ID = persona_snapshot.id
     set_kg_config_settings(kg_config_settings)
-
-
-# entity-types
 
 
 @admin_router.get("/entity-types")

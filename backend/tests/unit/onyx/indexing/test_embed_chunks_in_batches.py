@@ -11,19 +11,18 @@ Tests cover:
 """
 
 from collections.abc import Callable
-from unittest.mock import MagicMock
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
-from onyx.connectors.models import ConnectorFailure
-from onyx.connectors.models import Document
-from onyx.connectors.models import DocumentFailure
-from onyx.connectors.models import DocumentSource
-from onyx.connectors.models import TextSection
+from onyx.connectors.models import (
+    ConnectorFailure,
+    Document,
+    DocumentFailure,
+    DocumentSource,
+    TextSection,
+)
 from onyx.indexing.chunk_batch_store import ChunkBatchStore
 from onyx.indexing.indexing_pipeline import _embed_chunks_to_store
-from onyx.indexing.models import ChunkEmbedding
-from onyx.indexing.models import DocAwareChunk
-from onyx.indexing.models import IndexChunk
+from onyx.indexing.models import ChunkEmbedding, DocAwareChunk, IndexChunk
 
 
 def _make_doc(doc_id: str) -> Document:
@@ -78,7 +77,6 @@ def _make_index_chunk(doc_id: str, chunk_id: int) -> IndexChunk:
             full_embedding=[0.1] * 10,
             mini_chunk_embeddings=[],
         ),
-        title_embedding=None,
     )
 
 
@@ -145,7 +143,6 @@ class TestEmbedChunksInBatches:
             assert len(result.successful_chunk_ids) == 3
             assert len(result.connector_failures) == 0
 
-            # Verify stored contents
             assert len(store._batch_files()) == 1
             stored = list(store.stream())
             assert len(stored) == 3
@@ -239,13 +236,11 @@ class TestEmbedChunksInBatches:
                 store=store,
             )
 
-            # docA should be fully excluded from results
             successful_doc_ids = {doc_id for _, doc_id in result.successful_chunk_ids}
             assert "docA" not in successful_doc_ids
             assert "docB" in successful_doc_ids
             assert len(result.connector_failures) == 1
 
-            # Verify batch 0 was scrubbed of docA chunks
             all_stored = list(store.stream())
             stored_doc_ids = {c.source_document.id for c in all_stored}
             assert "docA" not in stored_doc_ids
@@ -263,8 +258,7 @@ class TestEmbedChunksInBatches:
         def _embed(
             chunks: list[DocAwareChunk], **_kwargs: object
         ) -> tuple[list[IndexChunk], list[ConnectorFailure]]:
-            for c in chunks:
-                embedded_doc_ids.append(c.source_document.id)
+            embedded_doc_ids.extend(c.source_document.id for c in chunks)
             return _mock_embed_fail_doc("docA")(chunks)
 
         mock_embed.side_effect = _embed
@@ -327,7 +321,6 @@ class TestEmbedChunksInBatches:
                 store=store,
             )
 
-            # doc1 should be fully excluded, doc2 fully included
             successful_doc_ids = {doc_id for _, doc_id in result.successful_chunk_ids}
             assert "doc1" not in successful_doc_ids
             assert "doc2" in successful_doc_ids
@@ -338,7 +331,6 @@ class TestEmbedChunksInBatches:
             assert "doc1" not in embedded_chunks[1]
             assert embedded_chunks[1] == ["doc2", "doc2"]
 
-            # Verify on-disk state has no doc1 chunks
             all_stored = list(store.stream())
             assert all(c.source_document.id == "doc2" for c in all_stored)
 

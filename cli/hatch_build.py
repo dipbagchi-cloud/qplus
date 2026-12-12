@@ -15,7 +15,6 @@ class CustomBuildHook(BuildHookInterface):
         """Build the Go binary before packaging."""
         build_data["pure_python"] = False
 
-        # Set platform tag for cross-compilation
         goos = os.getenv("GOOS")
         goarch = os.getenv("GOARCH")
         wheel_platform_tag = os.getenv("ONYX_CLI_WHEEL_PLATFORM_TAG")
@@ -30,18 +29,12 @@ class CustomBuildHook(BuildHookInterface):
                 goarch=goarch,
             )
 
-        # Get config and environment
         binary_name = self.config["binary_name"]
         tag_prefix = self.config.get("tag_prefix", binary_name)
         tag = os.getenv("GITHUB_REF_NAME", "dev").removeprefix(f"{tag_prefix}/")
         commit = os.getenv("GITHUB_SHA", "none")
 
-        if os.getenv("ONYX_CLI_REUSE_BINARY") == "1":
-            if not os.path.exists(binary_name):
-                msg = f"ONYX_CLI_REUSE_BINARY=1 set, but {binary_name!r} does not exist"
-                raise FileNotFoundError(msg)
-            print(f"Reusing Go binary '{binary_name}'...")
-        else:
+        if not os.path.exists(binary_name):
             print(f"Building Go binary '{binary_name}'...")
             ldflags = f"-X main.version={tag} -X main.commit={commit} -s -w"
             env = os.environ.copy()

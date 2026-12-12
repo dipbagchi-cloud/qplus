@@ -2,10 +2,11 @@
 
 import { useCallback } from "react";
 import { useChatSessionStore } from "@/app/app/stores/useChatSessionStore";
-import { FeedbackType } from "@/app/app/interfaces";
+import { FeedbackType } from "@/app/app/types";
 import { handleChatFeedback, removeChatFeedback } from "@/app/app/services/lib";
 import { getMessageByMessageId } from "@/app/app/services/messageTree";
-import { toast } from "@/hooks/useToast";
+import { toast } from "@opal/layouts";
+import type { ErrorResponseBody } from "@/lib/fetcher";
 
 /**
  * Hook for managing chat message feedback (like/dislike)
@@ -39,7 +40,6 @@ export default function useFeedbackController() {
       feedbackText?: string,
       predefinedFeedback?: string
     ): Promise<boolean> => {
-      // Get current feedback state for rollback on error
       const { currentSessionId, sessions } = useChatSessionStore.getState();
       const messageTree = currentSessionId
         ? sessions.get(currentSessionId)?.messageTree
@@ -49,17 +49,14 @@ export default function useFeedbackController() {
           null)
         : null;
 
-      // Optimistically update the UI
       updateCurrentMessageFeedback(messageId, newFeedback);
 
       try {
         if (newFeedback === null) {
-          // Remove feedback
           const response = await removeChatFeedback(messageId);
           if (!response.ok) {
-            // Rollback on error
             updateCurrentMessageFeedback(messageId, previousFeedback);
-            const errorData = await response.json();
+            const errorData: ErrorResponseBody = await response.json();
             toast.error(
               `Failed to remove feedback - ${
                 errorData.detail || errorData.message
@@ -68,7 +65,6 @@ export default function useFeedbackController() {
             return false;
           }
         } else {
-          // Add/update feedback
           const response = await handleChatFeedback(
             messageId,
             newFeedback,
@@ -76,9 +72,8 @@ export default function useFeedbackController() {
             predefinedFeedback
           );
           if (!response.ok) {
-            // Rollback on error
             updateCurrentMessageFeedback(messageId, previousFeedback);
-            const errorData = await response.json();
+            const errorData: ErrorResponseBody = await response.json();
             toast.error(
               `Failed to submit feedback - ${
                 errorData.detail || errorData.message
@@ -89,7 +84,6 @@ export default function useFeedbackController() {
         }
         return true;
       } catch (error) {
-        // Rollback on network error
         updateCurrentMessageFeedback(messageId, previousFeedback);
         toast.error("Failed to submit feedback - network error");
         return false;

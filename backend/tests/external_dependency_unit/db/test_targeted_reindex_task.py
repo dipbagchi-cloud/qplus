@@ -25,21 +25,26 @@ from onyx.background.celery.tasks.docprocessing.targeted_reindex_task import (
 )
 from onyx.background.indexing.run_targeted_reindex import CCPairReindexResult
 from onyx.db.enums import IndexingStatus
-from onyx.db.models import ConnectorCredentialPair
-from onyx.db.models import IndexAttempt
-from onyx.db.models import IndexAttemptError
-from onyx.db.models import TargetedReindexJob
-from onyx.db.models import TargetedReindexJobTarget
+from onyx.db.models import (
+    ConnectorCredentialPair,
+    IndexAttempt,
+    IndexAttemptError,
+    TargetedReindexJob,
+    TargetedReindexJobTarget,
+)
 from onyx.db.search_settings import get_current_search_settings
-from onyx.db.targeted_reindex import create_targeted_reindex_job
-from onyx.db.targeted_reindex import resolve_error_ids_to_targets
-from onyx.db.targeted_reindex import TargetSpec
-from tests.external_dependency_unit.indexing_helpers import cleanup_cc_pair
-from tests.external_dependency_unit.indexing_helpers import make_cc_pair
+from onyx.db.targeted_reindex import (
+    TargetSpec,
+    create_targeted_reindex_job,
+    resolve_error_ids_to_targets,
+)
+from tests.external_dependency_unit.indexing_helpers import (
+    cleanup_cc_pair,
+    make_cc_pair,
+)
 
 _PROCESSOR_PATH = (
-    "onyx.background.celery.tasks.docprocessing."
-    "targeted_reindex_task.process_targets_for_cc_pair"
+    "onyx.background.indexing.run_targeted_reindex.process_targets_for_cc_pair"
 )
 
 
@@ -47,7 +52,7 @@ def _patch_processor(
     landed_doc_ids: set[str] | None = None,
     failed_doc_ids: set[str] | None = None,
     unsupported: bool = False,
-):  # type: ignore[no-untyped-def]
+):
     """Patch the per-cc-pair processor with a fixed result.
 
     Defaults to landing nothing / failing nothing (no-op) so the
@@ -130,6 +135,7 @@ def test_task_transitions_synthetic_attempts_to_success(
     # run with PRESENT+FUTURE active. Assert all of them transitioned.
     assert len(attempts) >= 1
     assert all(a.status == IndexingStatus.SUCCESS for a in attempts)
+    assert all(a.time_finished is not None for a in attempts)
 
 
 def test_task_marks_failure_derived_errors_resolved(
@@ -236,7 +242,6 @@ def test_task_does_not_resolve_errors_when_doc_failed_to_land(
         db_session=db_session, requested_by_user_id=None, targets=derived
     )
 
-    # Doc didn't land — connector or pipeline failed.
     with _patch_processor(failed_doc_ids={"still-broken"}):
         _run_task(result.targeted_reindex_job_id)
 
@@ -294,8 +299,7 @@ def test_task_does_not_resolve_error_when_doc_landed_for_other_cc_pair(
             targets=[*derived_b, *arbitrary_a],
         )
 
-        # Processor lands shared-doc for cc_pair A, fails it for cc_pair B.
-        def _by_cc_pair(*_args, **kwargs):  # type: ignore[no-untyped-def]
+        def _by_cc_pair(*_args, **kwargs):
             from onyx.background.indexing.run_targeted_reindex import (
                 CCPairReindexResult,
             )
@@ -321,7 +325,6 @@ def test_task_does_not_resolve_error_when_doc_landed_for_other_cc_pair(
         assert err_after is not None
         assert err_after.is_resolved is False  # NOT resolved — failed for B
     finally:
-        # Per-test cleanup of the second cc_pair's rows.
         db_session.query(TargetedReindexJobTarget).delete(synchronize_session="fetch")
         db_session.query(IndexAttemptError).delete(synchronize_session="fetch")
         db_session.query(IndexAttempt).filter(
@@ -441,3 +444,4 @@ def test_task_marks_job_failed_on_mid_task_exception(
         .all()
     )
     assert all(a.status == IndexingStatus.FAILED for a in attempts)
+    assert all(a.time_finished is not None for a in attempts)

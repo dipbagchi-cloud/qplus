@@ -1,13 +1,12 @@
 import React from "react";
+import { useTranslations } from "next-intl";
 import { Button } from "@opal/components";
 import type { IconProps } from "@opal/types";
-import Modal from "@/refresh-components/Modal";
+import { Modal } from "@opal/components";
 import { SvgLoader } from "@opal/icons";
 export interface ProviderModalProps {
-  // Modal configurations
   clickOutsideToClose?: boolean;
 
-  // Base modal props
   open: boolean;
   onOpenChange: (open: boolean) => void;
   icon: React.FunctionComponent<IconProps>;
@@ -16,7 +15,6 @@ export interface ProviderModalProps {
   className?: string;
   children?: React.ReactNode;
 
-  // Footer props
   onSubmit?: () => void;
   submitDisabled?: boolean;
   isSubmitting?: boolean;
@@ -34,9 +32,11 @@ export default function ProviderModal({
   onSubmit,
   submitDisabled = false,
   isSubmitting = false,
-  submitLabel = "Connect",
-  cancelLabel = "Cancel",
+  submitLabel,
+  cancelLabel,
 }: ProviderModalProps) {
+  const t = useTranslations("admin.modals.provider");
+
   const SpinningLoader: React.FunctionComponent<IconProps> = (props) => (
     <SvgLoader
       {...props}
@@ -54,7 +54,6 @@ export default function ProviderModal({
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && onSubmit && !submitDisabled && !isSubmitting) {
-      // Check if the target is not a textarea (allow Enter in textareas)
       if ((e.target as HTMLElement).tagName !== "TEXTAREA") {
         e.preventDefault();
         onSubmit();
@@ -81,7 +80,7 @@ export default function ProviderModal({
               type="button"
               onClick={() => onOpenChange(false)}
             >
-              {cancelLabel}
+              {cancelLabel ?? t("cancelButton.label")}
             </Button>
             <Button
               disabled={submitDisabled || isSubmitting}
@@ -89,7 +88,7 @@ export default function ProviderModal({
               onClick={onSubmit}
               icon={isSubmitting ? SpinningLoader : undefined}
             >
-              {submitLabel}
+              {submitLabel ?? t("submitButton.label")}
             </Button>
           </Modal.Footer>
         )}

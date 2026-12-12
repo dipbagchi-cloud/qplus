@@ -1,19 +1,18 @@
 """Tests for Slack thread context fetching with rate limit handling."""
 
 from datetime import datetime
-from unittest.mock import MagicMock
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from slack_sdk.errors import SlackApiError
 
 from onyx.context.search.federated.models import SlackMessage
-from onyx.context.search.federated.slack_search import _fetch_thread_context
 from onyx.context.search.federated.slack_search import (
+    SlackRateLimitError,
+    ThreadContextResult,
+    _fetch_thread_context,
     fetch_thread_contexts_with_rate_limit_handling,
 )
-from onyx.context.search.federated.slack_search import SlackRateLimitError
-from onyx.context.search.federated.slack_search import ThreadContextResult
 
 
 def _create_mock_message(
@@ -93,7 +92,6 @@ class TestFetchThreadContext:
         """Test that 429 rate limit returns rate_limited result."""
         message = _create_mock_message(text="original text")
 
-        # Create mock response with 429 status
         mock_response = MagicMock()
         mock_response.status_code = 429
 
@@ -117,7 +115,6 @@ class TestFetchThreadContext:
         """Test that non-rate-limit API errors return error result."""
         message = _create_mock_message(text="original text")
 
-        # Create mock response with non-429 error
         mock_response = MagicMock()
         mock_response.status_code = 500
 
@@ -162,14 +159,12 @@ class TestFetchThreadContext:
             text="original text",
         )
 
-        # Mock user profile lookup
         mock_batch_profiles.return_value = {
             "U111": "User One",
             "U222": "User Two",
             "U333": "User Three",
         }
 
-        # Create mock response with thread messages
         mock_response = MagicMock()
         mock_response.get.return_value = [
             {
@@ -188,7 +183,6 @@ class TestFetchThreadContext:
 
         result = _fetch_thread_context(message, "xoxp-token", "T12345")
 
-        # Should contain thread starter and replies with resolved usernames
         assert "Thread starter message" in result.text
         assert "Reply" in result.text
         assert "User One" in result.text
@@ -223,7 +217,6 @@ class TestFetchThreadContextsWithRateLimitHandling:
             _create_mock_message(message_id=f"123456789{i}.000000") for i in range(7)
         ]
 
-        # Mock parallel execution to return ThreadContextResult objects
         mock_parallel.return_value = [
             ThreadContextResult.success("enriched") for _ in range(3)
         ]
@@ -236,7 +229,6 @@ class TestFetchThreadContextsWithRateLimitHandling:
             max_messages=None,
         )
 
-        # Should have called parallel execution 3 times (7 messages / 3 batch = 3 batches)
         assert mock_parallel.call_count == 3
 
     @patch("onyx.context.search.federated.slack_search._fetch_thread_context")
@@ -274,7 +266,6 @@ class TestFetchThreadContextsWithRateLimitHandling:
             max_messages=None,
         )
 
-        # Should have 6 results total
         assert len(result) == 6
         # First 2 should be enriched
         assert result[0] == "enriched0"
@@ -324,7 +315,6 @@ class TestFetchThreadContextsWithRateLimitHandling:
             max_messages=None,
         )
 
-        # Should have 4 results total
         assert len(result) == 4
         assert result[0] == "enriched0"
         assert result[1] == "msg1"  # Error returns original text
@@ -353,7 +343,6 @@ class TestMaxMessagesLimit:
             for i in range(10)
         ]
 
-        # Mock parallel to return ThreadContextResult for messages that are fetched
         mock_parallel.return_value = [
             ThreadContextResult.success("enriched0"),
             ThreadContextResult.success("enriched1"),
@@ -368,13 +357,11 @@ class TestMaxMessagesLimit:
             max_messages=3,  # Only fetch context for top 3
         )
 
-        # Should have 10 results total
         assert len(result) == 10
         # First 3 should be enriched
         assert result[0] == "enriched0"
         assert result[1] == "enriched1"
         assert result[2] == "enriched2"
-        # Remaining 7 should be original text
         for i in range(3, 10):
             assert result[i] == f"msg{i}"
 
@@ -408,7 +395,6 @@ class TestMaxMessagesLimit:
             max_messages=None,  # No limit
         )
 
-        # All 5 should be enriched
         assert len(result) == 5
         for i in range(5):
             assert result[i] == f"enriched{i}"
@@ -442,7 +428,6 @@ class TestMaxMessagesLimit:
             max_messages=100,  # More than we have
         )
 
-        # All 3 should be enriched
         assert len(result) == 3
         for i in range(3):
             assert result[i] == f"enriched{i}"

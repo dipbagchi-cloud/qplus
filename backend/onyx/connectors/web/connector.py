@@ -2,62 +2,110 @@ import ipaddress
 import random
 import socket
 import time
-from enum import Enum
-from typing import Any
-from typing import cast
-from urllib.parse import urljoin
-from urllib.parse import urlparse
+from typing import Any, cast
+from urllib.parse import urljoin, urlparse
 
 import requests
 from bs4 import BeautifulSoup
-from playwright.sync_api import BrowserContext
-from playwright.sync_api import Playwright
-from playwright.sync_api import TimeoutError
+from playwright.sync_api import BrowserContext, Playwright, TimeoutError
+from playwright.sync_api import Error as PlaywrightError
+from pydantic import TypeAdapter
 from typing_extensions import override
 from urllib3.exceptions import MaxRetryError
 
-from onyx.configs.app_configs import INDEX_BATCH_SIZE
-from onyx.configs.app_configs import REQUEST_TIMEOUT_SECONDS
+from onyx.configs.app_configs import INDEX_BATCH_SIZE, REQUEST_TIMEOUT_SECONDS
 from onyx.configs.constants import DocumentSource
-from onyx.connectors.exceptions import ConnectorValidationError
-from onyx.connectors.exceptions import CredentialExpiredError
-from onyx.connectors.exceptions import InsufficientPermissionsError
-from onyx.connectors.exceptions import UnexpectedValidationError
-from onyx.connectors.interfaces import GenerateDocumentsOutput
-from onyx.connectors.interfaces import GenerateSlimDocumentOutput
-from onyx.connectors.interfaces import LoadConnector
-from onyx.connectors.interfaces import SecondsSinceUnixEpoch
-from onyx.connectors.interfaces import SlimConnector
-from onyx.connectors.models import Document
-from onyx.connectors.models import HierarchyNode
-from onyx.connectors.models import SlimDocument
-from onyx.connectors.models import TextSection
+from onyx.connectors.exceptions import (
+    ConnectorValidationError,
+    CredentialExpiredError,
+    PlaygroundLimitValidationError,
+    UnexpectedValidationError,
+)
+from onyx.connectors.interfaces import (
+    GenerateDocumentsOutput,
+    GenerateSlimDocumentOutput,
+    LoadConnector,
+    SecondsSinceUnixEpoch,
+    SlimConnector,
+)
+from onyx.connectors.models import Document, HierarchyNode, SlimDocument, TextSection
+from onyx.connectors.web.config import (
+    RECURSIVE_MODE_PLAYGROUND_MESSAGE,
+    SITEMAP_PAGE_LIMIT,
+    UPLOAD_MODE_REMOVED_MESSAGE,
+    WEB_CONNECTOR_VALID_SETTINGS,
+    UrlRewriteRule,
+    is_recursive_crawl_refused,
+    sitemap_too_large_message,
+)
 from onyx.file_processing.html_utils import web_html_cleanup
 from onyx.indexing.indexing_heartbeat import IndexingHeartbeatInterface
-from onyx.server.security.models import web_connector_ssrf_enforced
+from onyx.server.security.models import SSRFProtectionLevel, connector_ssrf_enforced
 from onyx.server.security.store import get_security_settings
 from onyx.utils.logger import setup_logger
+from onyx.utils.os_reaper import reap_zombie_children
 
 # Re-exported for backwards compatibility with existing tests/callers that
 # patch these names on `onyx.connectors.web.connector`.
-from onyx.utils.playwright_fetch import DEFAULT_HEADERS
-from onyx.utils.playwright_fetch import DEFAULT_USER_AGENT  # noqa: F401
-from onyx.utils.playwright_fetch import start_playwright
+from onyx.utils.playwright_fetch import (
+    DEFAULT_HEADERS,
+    DEFAULT_USER_AGENT,  # noqa: F401
+    get_connector_oauth_header,
+    install_ssrf_guard,
+    read_bounded_page_html,
+    start_playwright,
+)
 from onyx.utils.sitemap import list_pages_for_site
-from onyx.utils.web_content import extract_pdf_text
-from onyx.utils.web_content import is_pdf_resource
-from shared_configs.configs import MULTI_TENANT
+from onyx.utils.url import ssrf_safe_get
+from onyx.utils.web_content import extract_pdf_text, is_pdf_resource
 
 logger = setup_logger()
+
+
+_URL_REWRITES_ADAPTER = TypeAdapter(list[UrlRewriteRule])
+
+
+def _parse_url_rewrites(
+    raw_rewrites: list[UrlRewriteRule],
+) -> dict[str, str]:
+    """Collapse rewrite rules into a {source_prefix: target_prefix} dict.
+
+    Rules with an empty source or target (e.g. blank rows from the admin form)
+    are dropped; an empty source would otherwise match every URL.
+    """
+    rewrites: dict[str, str] = {}
+    for rule in raw_rewrites:
+        source, target = rule.source.strip(), rule.target.strip()
+        if source and target:
+            rewrites[source] = target
+    return rewrites
+
+
+def _rewrite_url(url: str, rewrites: dict[str, str]) -> str:
+    """Apply URL prefix rewrites. First matching prefix wins."""
+    for src_prefix, dst_prefix in rewrites.items():
+        if url.startswith(src_prefix):
+            return url.replace(src_prefix, dst_prefix, 1)
+    return url
 
 
 class ScrapeSessionContext:
     """Session level context for scraping"""
 
-    def __init__(self, base_url: str, to_visit: list[str]):
+    def __init__(
+        self,
+        base_url: str,
+        to_visit: list[str],
+        url_rewrites: dict[str, str] | None = None,
+    ):
         self.base_url = base_url
         self.to_visit = to_visit
+        self.url_rewrites = url_rewrites or {}
         self.visited_links: set[str] = set()
+        # Ids already emitted this run. Rewrite rules can map two fetched URLs
+        # onto the same storage id; only the first one wins (a duplicate id
+        # would overwrite the earlier document in the index).
+        self.emitted_doc_ids: set[str] = set()
         self.content_hashes: set[int] = set()
 
         self.at_least_one_doc: bool = False
@@ -66,9 +114,11 @@ class ScrapeSessionContext:
 
         self.playwright: Playwright | None = None
         self.playwright_context: BrowserContext | None = None
+        self.authorization_header: str | None = None
 
     def initialize(self) -> None:
         self.stop()
+        self.authorization_header = get_connector_oauth_header()
         self.playwright, self.playwright_context = start_playwright()
 
     def stop(self) -> None:
@@ -80,6 +130,15 @@ class ScrapeSessionContext:
             self.playwright.stop()
             self.playwright = None
 
+        # Teardown orphans Chromium helpers onto the docfetching subreaper;
+        # drain them now instead of letting zombies pile up until the run ends
+        reap_zombie_children()
+
+
+def _is_download_error(e: Exception) -> bool:
+    """page.goto() on a file link (ZIP, DOCX, ...) fails this way, every time."""
+    return isinstance(e, PlaywrightError) and "Download is starting" in str(e)
+
 
 class ScrapeResult:
     doc: Document | None = None
@@ -87,24 +146,11 @@ class ScrapeResult:
 
 
 WEB_CONNECTOR_MAX_SCROLL_ATTEMPTS = 20
-# Threshold for determining when to replace vs append iframe content
 IFRAME_TEXT_LENGTH_THRESHOLD = 700
-# Message indicating JavaScript is disabled, which often appears when scraping fails
 JAVASCRIPT_DISABLED_MESSAGE = "You have JavaScript disabled in your browser"
 # Grace period after page navigation to allow bot-detection challenges
 # and SPA content rendering to complete
 PAGE_RENDER_TIMEOUT_MS = 5000
-
-
-class WEB_CONNECTOR_VALID_SETTINGS(str, Enum):
-    # Given a base site, index everything under that path
-    RECURSIVE = "recursive"
-    # Given a URL, index only the given page
-    SINGLE = "single"
-    # Given a sitemap.xml URL, parse all the pages in it
-    SITEMAP = "sitemap"
-    # Given a file upload where every line is a URL, parse all the URLs provided
-    UPLOAD = "upload"
 
 
 def protected_url_check(url: str) -> None:
@@ -117,7 +163,7 @@ def protected_url_check(url: str) -> None:
     """
     # The web connector is only guarded at the most restrictive SSRF level; at
     # VALIDATE_LLM / DISABLED admin-configured connectors may reach private IPs.
-    if not web_connector_ssrf_enforced(get_security_settings().ssrf_protection_level):
+    if not connector_ssrf_enforced(get_security_settings().ssrf_protection_level):
         return
 
     parse = urlparse(url)
@@ -143,6 +189,14 @@ def protected_url_check(url: str) -> None:
             )
 
 
+class WebPageHTTPError(Exception):
+    """An HTTP error status from the connectivity probe."""
+
+    def __init__(self, message: str, status_code: int) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
 def check_internet_connection(url: str) -> None:
     # SSRF guard on the fetch primitive itself, so no call site can reach an
     # internal target. No-op unless SSRF protection is at its strictest level.
@@ -157,7 +211,6 @@ def check_internet_connection(url: str) -> None:
 
         response.raise_for_status()
     except requests.exceptions.HTTPError as e:
-        # Extract status code from the response, defaulting to -1 if response is None
         status_code = e.response.status_code if e.response is not None else -1
 
         # For 403 errors, we do have internet connection, but the request is blocked by the server
@@ -179,7 +232,9 @@ def check_internet_connection(url: str) -> None:
             503: "Service Unavailable",
             504: "Gateway Timeout",
         }.get(status_code, "HTTP Error")
-        raise Exception(f"{error_msg} ({status_code}) for {url} - {e}")
+        raise WebPageHTTPError(
+            f"{error_msg} ({status_code}) for {url} - {e}", status_code
+        ) from e
     except requests.exceptions.SSLError as e:
         cause = (
             e.args[0].reason
@@ -227,15 +282,12 @@ def get_internal_links(
         if not href:
             continue
 
-        # Account for malformed backslashes in URLs
         href = href.replace("\\", "/")
 
-        # "#!" indicates the page is using a hashbang URL, which is a client-side routing technique
         if should_ignore_pound and "#" in href and "#!" not in href:
             href = href.split("#")[0]
 
         if not is_valid_url(href):
-            # Relative path handling
             href = urljoin(url, href)
 
         if _same_site(base_url, href):
@@ -248,12 +300,18 @@ def extract_urls_from_sitemap(sitemap_url: str) -> list[str]:
     # must live here. Placed before the try so it surfaces as the SSRF error
     # rather than a wrapped sitemap-parse failure.
     protected_url_check(sitemap_url)
+    level = get_security_settings().ssrf_protection_level
+    allow_private_network = not connector_ssrf_enforced(level)
+    allow_loopback = level == SSRFProtectionLevel.DISABLED
 
-    # Note: brotli compression is handled automatically by the requests library
-    # as long as the brotli package is installed in the venv.
     try:
-        response = requests.get(
-            sitemap_url, headers=DEFAULT_HEADERS, timeout=REQUEST_TIMEOUT_SECONDS
+        response = ssrf_safe_get(
+            sitemap_url,
+            headers=DEFAULT_HEADERS,
+            timeout=REQUEST_TIMEOUT_SECONDS,
+            allow_private_network=allow_private_network,
+            block_loopback_and_link_local=not allow_loopback,
+            block_link_local_only=True,
         )
         response.raise_for_status()
         soup = BeautifulSoup(response.content, "html.parser")
@@ -263,8 +321,9 @@ def extract_urls_from_sitemap(sitemap_url: str) -> list[str]:
         ]
 
         if len(urls) == 0 and len(soup.find_all("urlset")) == 0:
-            # the given url doesn't look like a sitemap, let's try to find one
-            urls = list_pages_for_site(sitemap_url)
+            urls = list_pages_for_site(
+                sitemap_url, allow_private_network, allow_loopback
+            )
 
         if len(urls) == 0:
             raise ValueError(
@@ -294,20 +353,12 @@ def _ensure_valid_url(url: str) -> str:
     return url
 
 
-def _read_urls_file(location: str) -> list[str]:
-    with open(location, "r") as f:
-        urls = [_ensure_valid_url(line.strip()) for line in f if line.strip()]
-    return urls
-
-
 def _handle_cookies(context: BrowserContext, url: str) -> None:
     """Handle cookies for the given URL to help with bot detection"""
     try:
-        # Parse the URL to get the domain
         parsed_url = urlparse(url)
         domain = parsed_url.netloc
 
-        # Add some common cookies that might help with bot detection
         cookies: list[dict[str, str]] = [
             {
                 "name": "cookieconsent",
@@ -329,7 +380,6 @@ def _handle_cookies(context: BrowserContext, url: str) -> None:
             },
         ]
 
-        # Add cookies to the context
         for cookie in cookies:
             try:
                 context.add_cookies([cookie])  # ty: ignore[invalid-argument-type]
@@ -353,6 +403,7 @@ class WebConnector(LoadConnector, SlimConnector):
         mintlify_cleanup: bool = True,  # Mostly ok to apply to other websites as well
         batch_size: int = INDEX_BATCH_SIZE,
         scroll_before_scraping: bool = False,
+        url_rewrites: list[UrlRewriteRule] | None = None,
         **kwargs: Any,  # noqa: ARG002
     ) -> None:
         self.mintlify_cleanup = mintlify_cleanup
@@ -360,6 +411,14 @@ class WebConnector(LoadConnector, SlimConnector):
         self.recursive = False
         self.scroll_before_scraping = scroll_before_scraping
         self.web_connector_type = web_connector_type
+        if web_connector_type == WEB_CONNECTOR_VALID_SETTINGS.UPLOAD:
+            raise ConnectorValidationError(UPLOAD_MODE_REMOVED_MESSAGE)
+        if is_recursive_crawl_refused(web_connector_type):
+            raise ConnectorValidationError(RECURSIVE_MODE_PLAYGROUND_MESSAGE)
+        self.authorization_url: str = _ensure_valid_url(base_url)
+        # Config arrives as raw JSON (list[dict]); validate into rule models.
+        rules = _URL_REWRITES_ADAPTER.validate_python(url_rewrites or [])
+        self.url_rewrites = _parse_url_rewrites(rules)
         if web_connector_type == WEB_CONNECTOR_VALID_SETTINGS.RECURSIVE.value:
             self.recursive = True
             self.to_visit_list = [_ensure_valid_url(base_url)]
@@ -370,18 +429,11 @@ class WebConnector(LoadConnector, SlimConnector):
 
         elif web_connector_type == WEB_CONNECTOR_VALID_SETTINGS.SITEMAP:
             self.to_visit_list = extract_urls_from_sitemap(_ensure_valid_url(base_url))
-
-        elif web_connector_type == WEB_CONNECTOR_VALID_SETTINGS.UPLOAD:
-            # Explicitly check if running in multi-tenant mode to prevent potential security risks
-            if MULTI_TENANT:
-                raise ValueError(
-                    "Upload input for web connector is not supported in cloud environments"
+            pages = len(set(self.to_visit_list))
+            if SITEMAP_PAGE_LIMIT is not None and pages > SITEMAP_PAGE_LIMIT:
+                raise PlaygroundLimitValidationError(
+                    sitemap_too_large_message(pages, SITEMAP_PAGE_LIMIT)
                 )
-
-            logger.warning(
-                "This is not a UI supported Web Connector flow, are you sure you want to do this?"
-            )
-            self.to_visit_list = _read_urls_file(base_url)
 
         else:
             raise ValueError(
@@ -415,54 +467,56 @@ class WebConnector(LoadConnector, SlimConnector):
 
         result = ScrapeResult()
 
-        # Handle cookies for the URL
+        # The URL used for the stored document (id, link, semantic id). Fetching
+        # still uses initial_url; only what gets persisted is rewritten. Slim
+        # docs must use the same rewritten id or pruning would delete the docs.
+        # Recomputed after redirect resolution below so redirected pages persist
+        # under their canonical (final) URL.
+        storage_url = _rewrite_url(initial_url, session_ctx.url_rewrites)
+
         _handle_cookies(session_ctx.playwright_context, initial_url)
 
-        # First do a HEAD request to check content type without downloading the entire content
-        head_response = requests.head(
+        level = get_security_settings().ssrf_protection_level
+        with ssrf_safe_get(
             initial_url,
             headers=DEFAULT_HEADERS,
-            allow_redirects=True,
             timeout=REQUEST_TIMEOUT_SECONDS,
-        )
-        content_type = head_response.headers.get("content-type")
-        is_pdf = is_pdf_resource(initial_url, content_type)
-
-        if is_pdf:
-            if slim:
+            allow_private_network=not connector_ssrf_enforced(level),
+            block_loopback_and_link_local=level != SSRFProtectionLevel.DISABLED,
+            block_link_local_only=True,
+            stream=True,
+        ) as response:
+            is_pdf = is_pdf_resource(initial_url, response.headers.get("content-type"))
+            if is_pdf:
+                if slim:
+                    result.doc = Document(
+                        id=storage_url,
+                        sections=[],
+                        source=DocumentSource.WEB,
+                        semantic_identifier=storage_url,
+                        metadata={},
+                    )
+                    return result
+                page_text, metadata = extract_pdf_text(response.content)
+                # Last-Modified may change without content changes; leave doc_updated_at unset.
                 result.doc = Document(
-                    id=initial_url,
-                    sections=[],
+                    id=storage_url,
+                    sections=[TextSection(link=storage_url, text=page_text)],
                     source=DocumentSource.WEB,
-                    semantic_identifier=initial_url,
-                    metadata={},
+                    semantic_identifier=storage_url.rstrip("/").split("/")[-1]
+                    or storage_url,
+                    metadata=metadata,
                 )
                 return result
 
-            response = requests.get(
-                initial_url, headers=DEFAULT_HEADERS, timeout=REQUEST_TIMEOUT_SECONDS
-            )
-            page_text, metadata = extract_pdf_text(response.content)
-
-            # doc_updated_at is intentionally left unset for web documents. The HTTP
-            # Last-Modified header is an unreliable change signal: CDN/SSR origins
-            # (e.g. Vercel ISR) regenerate it on every fetch, so it advances on each
-            # crawl even when content is identical. A spurious advance bypasses the
-            # content-hash dedup gate in the indexing pipeline, forcing pointless
-            # re-indexing. The content hash is the authoritative change signal for
-            # web docs (see DocumentBase.content_hash).
-            result.doc = Document(
-                id=initial_url,
-                sections=[TextSection(link=initial_url, text=page_text)],
-                source=DocumentSource.WEB,
-                semantic_identifier=initial_url.rstrip("/").split("/")[-1]
-                or initial_url,
-                metadata=metadata,
-            )
-
-            return result
-
         page = session_ctx.playwright_context.new_page()
+        install_ssrf_guard(
+            page,
+            allow_private_network=not connector_ssrf_enforced(level),
+            allow_loopback=level == SSRFProtectionLevel.DISABLED,
+            authorization_header=session_ctx.authorization_header,
+            authorization_url=self.authorization_url,
+        )
         try:
             # Use "commit" instead of "domcontentloaded" to avoid hanging on bot-detection pages
             # that may never fire domcontentloaded. "commit" waits only for navigation to be
@@ -484,7 +538,6 @@ class WebConnector(LoadConnector, SlimConnector):
             if is_bot_challenge:
                 page.wait_for_timeout(PAGE_RENDER_TIMEOUT_MS)
 
-            # Wait for network activity to settle (handles SPAs, CF challenges, etc.)
             try:
                 page.wait_for_load_state("networkidle", timeout=PAGE_RENDER_TIMEOUT_MS)
             except TimeoutError:
@@ -494,6 +547,7 @@ class WebConnector(LoadConnector, SlimConnector):
             if final_url != initial_url:
                 protected_url_check(final_url)
                 initial_url = final_url
+                storage_url = _rewrite_url(initial_url, session_ctx.url_rewrites)
                 if initial_url in session_ctx.visited_links:
                     logger.info(
                         "%s: %s redirected to %s - already indexed",
@@ -507,7 +561,6 @@ class WebConnector(LoadConnector, SlimConnector):
                 logger.info("%s: %s redirected to %s", index, initial_url, final_url)
                 session_ctx.visited_links.add(initial_url)
 
-            # If we got here, the request was successful
             if not slim and self.scroll_before_scraping:
                 try:
                     # document.body can be null for non-HTML responses,
@@ -528,7 +581,6 @@ class WebConnector(LoadConnector, SlimConnector):
                                 "networkidle", timeout=PAGE_RENDER_TIMEOUT_MS
                             )
                         except TimeoutError:
-                            # If networkidle times out, just give it a moment for content to render
                             time.sleep(1)
                         time.sleep(0.5)  # let javascript run
 
@@ -545,7 +597,9 @@ class WebConnector(LoadConnector, SlimConnector):
                         scroll_err,
                     )
 
-            content = page.content()
+            content = read_bounded_page_html(page)
+            if content is None:
+                raise ValueError("Rendered document exceeds the size limit")
             soup = BeautifulSoup(content, "html.parser")
 
             if self.recursive:
@@ -564,10 +618,10 @@ class WebConnector(LoadConnector, SlimConnector):
 
             if slim:
                 result.doc = Document(
-                    id=initial_url,
+                    id=storage_url,
                     sections=[],
                     source=DocumentSource.WEB,
-                    semantic_identifier=initial_url,
+                    semantic_identifier=storage_url,
                     metadata={},
                 )
                 return result
@@ -610,10 +664,10 @@ class WebConnector(LoadConnector, SlimConnector):
             # branch above. The HTTP Last-Modified header is an unreliable change
             # signal for web content, so we rely on the content hash for dedup.
             result.doc = Document(
-                id=initial_url,
-                sections=[TextSection(link=initial_url, text=parsed_html.cleaned_text)],
+                id=storage_url,
+                sections=[TextSection(link=storage_url, text=parsed_html.cleaned_text)],
                 source=DocumentSource.WEB,
-                semantic_identifier=parsed_html.title or initial_url,
+                semantic_identifier=parsed_html.title or storage_url,
                 metadata={},
             )
         finally:
@@ -635,7 +689,9 @@ class WebConnector(LoadConnector, SlimConnector):
         base_url = self.to_visit_list[0]  # For the recursive case
         check_internet_connection(base_url)  # make sure we can connect to the base url
 
-        session_ctx = ScrapeSessionContext(base_url, self.to_visit_list)
+        session_ctx = ScrapeSessionContext(
+            base_url, self.to_visit_list, self.url_rewrites
+        )
         session_ctx.initialize()
 
         batch: list[Document | SlimDocument | HierarchyNode] = []
@@ -680,10 +736,29 @@ class WebConnector(LoadConnector, SlimConnector):
                         continue
 
                     if result.doc:
+                        if result.doc.id in session_ctx.emitted_doc_ids:
+                            logger.warning(
+                                "Skipping %s: rewritten document id %s was "
+                                "already emitted by another URL this run",
+                                initial_url,
+                                result.doc.id,
+                            )
+                            # Skip-and-move-on, not a transient failure: don't
+                            # burn the remaining retries re-scraping this URL.
+                            break
+                        session_ctx.emitted_doc_ids.add(result.doc.id)
                         batch.append(
                             SlimDocument(id=result.doc.id) if slim else result.doc
                         )
                 except Exception as e:
+                    if _is_download_error(e):
+                        # A download link, not a page: deterministic, so neither
+                        # retry nor relaunch the browser (the context is fine)
+                        session_ctx.last_error = (
+                            f"Skipped '{initial_url}': not a renderable page"
+                        )
+                        logger.warning(session_ctx.last_error)
+                        break
                     session_ctx.last_error = f"Failed to fetch '{initial_url}': {e}"
                     logger.exception(session_ctx.last_error)
                     session_ctx.initialize()
@@ -728,7 +803,6 @@ class WebConnector(LoadConnector, SlimConnector):
         yield from self.load_from_state(slim=True)  # ty: ignore[invalid-yield]
 
     def validate_connector_settings(self) -> None:
-        # Make sure we have at least one valid URL to check
         if not self.to_visit_list:
             raise ConnectorValidationError(
                 "No URL configured. Please provide at least one valid URL."
@@ -746,7 +820,6 @@ class WebConnector(LoadConnector, SlimConnector):
                 f"Protected URL check failed for '{test_url}': {e}"
             )
         except ConnectionError as e:
-            # Typically DNS or other network issues
             raise ConnectorValidationError(str(e))
 
         # Recursive/sitemap defer page fetches to index time; skip the connectivity
@@ -758,30 +831,33 @@ class WebConnector(LoadConnector, SlimConnector):
             return None
 
         # Make a quick request to see if we get a valid response. This re-runs the
-        # SSRF check internally (intentional, cheap defense-in-depth).
+        # SSRF check internally (intentional, cheap defense-in-depth). Classify by
+        # status code, not message text: the message holds the URL, whose digits
+        # can look like a status code (e.g. port 33403).
         try:
             check_internet_connection(test_url)
-        except Exception as e:
-            err_str = str(e)
-            if "401" in err_str:
+        except WebPageHTTPError as e:
+            if e.status_code == 401:
                 raise CredentialExpiredError(
                     f"Unauthorized access to '{test_url}': {e}"
-                )
-            elif "403" in err_str:
-                raise InsufficientPermissionsError(
-                    f"Forbidden access to '{test_url}': {e}"
-                )
-            elif "404" in err_str:
-                raise ConnectorValidationError(f"Page not found for '{test_url}': {e}")
-            elif "Max retries exceeded" in err_str and "NameResolutionError" in err_str:
+                ) from e
+            if e.status_code == 404:
+                raise ConnectorValidationError(
+                    f"Page not found for '{test_url}': {e}"
+                ) from e
+            # Could be a 5xx or another error, treat as unexpected
+            raise UnexpectedValidationError(
+                f"Unexpected error validating '{test_url}': {e}"
+            ) from e
+        except Exception as e:
+            err_str = str(e)
+            if "Max retries exceeded" in err_str and "NameResolutionError" in err_str:
                 raise ConnectorValidationError(
                     f"Unable to resolve hostname for '{test_url}'. Please check the URL and your internet connection."
-                )
-            else:
-                # Could be a 5xx or another error, treat as unexpected
-                raise UnexpectedValidationError(
-                    f"Unexpected error validating '{test_url}': {e}"
-                )
+                ) from e
+            raise UnexpectedValidationError(
+                f"Unexpected error validating '{test_url}': {e}"
+            ) from e
 
 
 if __name__ == "__main__":

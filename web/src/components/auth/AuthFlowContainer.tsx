@@ -1,6 +1,10 @@
-import Link from "next/link";
+"use client";
+
+import { NavLink } from "@opal/navigation";
+import { useTranslations } from "next-intl";
 import { SvgOnyxLogo, SvgOnyxLogoTyped } from "@opal/logos";
 import { SvgArrowLeft, SvgCheckCircle } from "@opal/icons";
+import { useSettings } from "@/lib/settings/hooks";
 
 const AUTH_HIGHLIGHTS = [
   "Hybrid Enterprise Search",
@@ -18,6 +22,8 @@ export default function AuthFlowContainer({
   authState?: "signup" | "login" | "join";
   footerContent?: React.ReactNode;
 }) {
+  const t = useTranslations("auth.flowContainer");
+  const { appName, logoUrl } = useSettings();
   return (
     <div className="relative h-full w-full overflow-y-auto bg-[#F6F3EB] text-[#0A0A0A] flex flex-col">
       {/* Subtle Glean Electric Blue & Volt Lime ambient glow */}
@@ -32,16 +38,16 @@ export default function AuthFlowContainer({
 
       {/* Top minimal bar linking back to Home / Subpages */}
       <div className="relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-8 pt-5 flex items-center justify-between">
-        <Link href="/" className="focus:outline-none">
+        <NavLink href="/" className="focus:outline-none">
           <SvgOnyxLogoTyped size={30} variant="light" />
-        </Link>
-        <Link
+        </NavLink>
+        <NavLink
           href="/"
           className="inline-flex items-center gap-1.5 rounded-full border border-[#CFC9B8] bg-white hover:bg-[#EFEBE0] px-4 py-1.5 text-xs font-semibold text-[#0A0A0A] transition-colors"
         >
           <SvgArrowLeft size={13} className="stroke-current" />
           <span>Back to Home</span>
-        </Link>
+        </NavLink>
       </div>
 
       <div className="relative z-10 flex-1 flex items-center justify-center p-4 sm:p-8">
@@ -83,7 +89,20 @@ export default function AuthFlowContainer({
           <div className="lg:col-span-6 flex flex-col items-center w-full">
             <div className="w-full max-w-md flex items-start flex-col bg-white border border-[#E4E0D5] rounded-20 shadow-[0_24px_55px_-18px_rgba(10,10,10,0.12)] p-7 sm:p-8">
               <div className="flex items-center justify-between w-full">
-                <SvgOnyxLogo size={44} variant="light" />
+                {logoUrl ? (
+                  <div
+                    className="aspect-square rounded-full overflow-hidden relative"
+                    style={{ height: 44 }}
+                  >
+                    <img
+                      alt={t("logo.alt")}
+                      src={logoUrl}
+                      className="object-cover object-center w-full h-full"
+                    />
+                  </div>
+                ) : (
+                  <SvgOnyxLogo size={44} variant="light" />
+                )}
                 <span className="text-xs font-bold uppercase tracking-wider text-[#343CED] bg-[#ECEEFF] px-3 py-1 rounded-full">
                   {authState === "signup" ? "Create Account" : "Workspace Login"}
                 </span>
@@ -95,26 +114,26 @@ export default function AuthFlowContainer({
               <div className="text-sm mt-5 text-center w-full text-[#5C5A54] mx-auto">
                 {footerContent ?? (
                   <>
-                    New to the platform?{" "}
-                    <Link
+                    {t("signupPrompt.text", { appName })}{" "}
+                    <NavLink
                       href="/auth/signup"
                       className="text-[#343CED] font-semibold hover:underline transition-colors duration-200"
                     >
-                      Create an Account
-                    </Link>
+                      {t("createAccountLink.label")}
+                    </NavLink>
                   </>
                 )}
               </div>
             )}
             {authState === "signup" && (
               <div className="text-sm mt-5 text-center w-full text-[#5C5A54] mx-auto">
-                Already have an account?{" "}
-                <Link
+                {t("signinPrompt.text")}{" "}
+                <NavLink
                   href="/auth/login?autoRedirectToSignup=false"
                   className="text-[#343CED] font-semibold hover:underline transition-colors duration-200"
                 >
-                  Sign In
-                </Link>
+                  {t("signInLink.label")}
+                </NavLink>
               </div>
             )}
           </div>

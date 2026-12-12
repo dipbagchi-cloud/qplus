@@ -1,25 +1,27 @@
 """Manager for Discord bot API integration tests."""
 
-from onyx.db.discord_bot import create_channel_config
-from onyx.db.discord_bot import create_guild_config
-from onyx.db.discord_bot import register_guild
+from onyx.db.discord_bot import (
+    create_channel_config,
+    create_guild_config,
+    register_guild,
+)
 from onyx.db.engine.sql_engine import get_session_with_current_tenant
 from onyx.db.utils import DiscordChannelView
 from onyx.server.manage.discord_bot.utils import generate_discord_registration_key
 from shared_configs.contextvars import get_current_tenant_id
 from tests.integration.common_utils.constants import API_SERVER_URL
 from tests.integration.common_utils.http_client import client
-from tests.integration.common_utils.test_models import DATestDiscordChannelConfig
-from tests.integration.common_utils.test_models import DATestDiscordGuildConfig
-from tests.integration.common_utils.test_models import DATestUser
+from tests.integration.common_utils.test_models import (
+    DATestDiscordChannelConfig,
+    DATestDiscordGuildConfig,
+    DATestUser,
+)
 
 DISCORD_BOT_API_URL = f"{API_SERVER_URL}/manage/admin/discord-bot"
 
 
 class DiscordBotManager:
     """Manager for Discord bot API operations."""
-
-    # === Bot Config ===
 
     @staticmethod
     def get_bot_config(
@@ -61,8 +63,6 @@ class DiscordBotManager:
         )
         response.raise_for_status()
         return response.json()
-
-    # === Guild Config ===
 
     @staticmethod
     def list_guilds(
@@ -116,10 +116,8 @@ class DiscordBotManager:
         default_persona_id: int | None = None,
     ) -> dict:
         """Update a guild config."""
-        # Fetch current guild config to get existing values
         current_guild = DiscordBotManager.get_guild(config_id, user_performing_action)
 
-        # Build request body with required fields
         body: dict = {
             "enabled": enabled if enabled is not None else current_guild["enabled"],
             "default_persona_id": (
@@ -151,8 +149,6 @@ class DiscordBotManager:
         )
         response.raise_for_status()
         return response.json()
-
-    # === Channel Config ===
 
     @staticmethod
     def list_channels(
@@ -198,8 +194,6 @@ class DiscordBotManager:
         )
         response.raise_for_status()
         return DATestDiscordChannelConfig(**response.json())
-
-    # === Utility methods for testing ===
 
     @staticmethod
     def create_registered_guild_in_db(

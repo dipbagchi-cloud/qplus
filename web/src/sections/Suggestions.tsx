@@ -1,58 +1,128 @@
 "use client";
 
-import { OnSubmitProps } from "@/hooks/useChatController";
-import { useCurrentAgent } from "@/lib/agents/hooks";
-import { CornerDownRight } from "lucide-react";
-import { cn } from "@opal/utils";
+import { useActiveAgent } from "@/lib/agents/hooks";
+import { AnalyticsEvent, track } from "@/lib/analytics/utils";
+import type { ComposedMessage } from "@/lib/chat/types";
+import { DEFAULT_AGENT_ID } from "@/lib/constants";
+import { useSuggestedQuestions } from "@/lib/suggestedQuestions/hooks";
+import { markSuggestedQuestionUsed } from "@/lib/suggestedQuestions/svc";
+import type { ShownQuestion } from "@/lib/suggestedQuestions/types";
+import { Interactive } from "@opal/core";
+import { Content } from "@opal/layouts";
 
 export interface SuggestionsProps {
-  onSubmit: (props: OnSubmitProps) => void;
+  /** The input bar's send, so a click keeps the chosen models and options. */
+  onChat: (composed: ComposedMessage) => void;
+  /** Sending is blocked, as for the input bar: an answer is in progress or a
+   * file is still uploading. A click then does nothing. */
+  disabled?: boolean;
 }
 
-export default function Suggestions({ onSubmit }: SuggestionsProps) {
-  const currentAgent = useCurrentAgent();
+/**
+ * The buttons under the chat input. An agent's own starter messages always
+ * win. On the Playground's default agent, the person gets questions written
+ * from their own documents. With no questions yet, nothing shows: we cannot
+ * promise when they will arrive. They appear by themselves once ready.
+ */
+export default function Suggestions({
+  onChat,
+  disabled = false,
+}: SuggestionsProps) {
+  const activeAgent = useActiveAgent();
+  const { suggestions, mutate } = useSuggestedQuestions(
+    activeAgent?.id ?? null
+  );
 
-  if (!currentAgent?.starter_messages?.length) {
+  // A blocked send would still clear the draft and mark the question used.
+  function send(message: string): boolean {
+    if (disabled) return false;
+    onChat({ message, mentions: [] });
+    return true;
+  }
+
+  function handleQuestionClick(question: ShownQuestion, position: number) {
+    if (!send(question.message)) return;
+    track(AnalyticsEvent.CLICKED_SUGGESTED_QUESTION, {
+      position,
+      private: question.private,
+    });
+    // The click must not wait for, or fail because of, the bookkeeping. A
+    // failure only means the question can come back on a later visit.
+    void markSuggestedQuestionUsed(question.id).catch((error: unknown) =>
+      console.error("Could not mark the suggested question used:", error)
+    );
+    void mutate(
+      (current) =>
+        current && {
+          ...current,
+          questions: current.questions.filter((q) => q.id !== question.id),
+        },
+      { revalidate: false }
+    );
+  }
+
+  const starterMessages = activeAgent?.starter_messages ?? [];
+  if (starterMessages.length > 0) {
+    return (
+      <SuggestionList
+        items={starterMessages.map(({ message }, index) => ({
+          key: String(index),
+          message,
+          onClick: () => send(message),
+        }))}
+      />
+    );
+  }
+
+  if (
+    activeAgent?.id !== DEFAULT_AGENT_ID ||
+    !suggestions ||
+    suggestions.questions.length === 0
+  ) {
     return null;
   }
 
-  const handleSuggestionClick = (message: string) => {
-    onSubmit({
-      message,
-      currentMessageFiles: [],
-      deepResearch: false,
-    });
-  };
-
   return (
-    <div className="max-w-(--app-page-main-content-width) w-full pt-2 pb-4">
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 w-full">
-        {currentAgent.starter_messages.map(({ name, message }, index) => (
-          <button
-            key={index}
-            type="button"
-            onClick={() => handleSuggestionClick(message)}
-            className={cn(
-              "group text-left rounded-16 bg-background-neutral-00/85 hover:bg-background-neutral-00",
-              "border border-border-01 hover:border-[#343CED]",
-              "p-4 flex flex-col justify-between gap-3 min-h-[96px]",
-              "hover:shadow-[0_10px_28px_-12px_rgba(52,60,237,0.2)] transition-all duration-150 cursor-pointer"
-            )}
-          >
-            <div className="flex flex-col gap-1 min-w-0">
-              {name && (
-                <span className="text-[11px] font-bold uppercase tracking-wider text-theme-primary-05 truncate">
-                  {name}
-                </span>
-              )}
-              <span className="text-sm font-medium text-text-05 line-clamp-2 leading-snug group-hover:text-theme-primary-05 transition-colors">
-                {message}
-              </span>
-            </div>
-            <CornerDownRight className="h-4 w-4 text-text-03 group-hover:text-theme-primary-05 group-hover:translate-x-0.5 transition-all" />
-          </button>
-        ))}
-      </div>
+    <SuggestionList
+      items={suggestions.questions.map((question, position) => ({
+        key: question.id,
+        message: question.message,
+        onClick: () => handleQuestionClick(question, position),
+      }))}
+    />
+  );
+}
+
+interface SuggestionItem {
+  key: string;
+  message: string;
+  onClick: () => void;
+}
+
+interface SuggestionListProps {
+  items: SuggestionItem[];
+}
+
+function SuggestionList({ items }: SuggestionListProps) {
+  return (
+    <div className="max-w-(--app-page-main-content-width) flex flex-col w-full p-1">
+      {items.map(({ key, message, onClick }) => (
+        <Interactive.Stateless
+          key={key}
+          variant="default"
+          prominence="tertiary"
+          onClick={onClick}
+        >
+          <Interactive.Container width="full" rounding={2} size="lg">
+            <Content
+              font="main-ui-body"
+              title={message}
+              width="full"
+              titleColor="text-03"
+            />
+          </Interactive.Container>
+        </Interactive.Stateless>
+      ))}
     </div>
   );
 }

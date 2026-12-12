@@ -1,14 +1,11 @@
 import pytest
 from pydantic import ValidationError
 
-from onyx.db.enums import HookFailStrategy
-from onyx.db.enums import HookPoint
-from onyx.hooks.models import HookCreateRequest
-from onyx.hooks.models import HookUpdateRequest
+from onyx.db.enums import HookFailStrategy, HookPoint
+from onyx.hooks.models import HookCreateRequest, HookUpdateRequest
 
 
 def test_hook_update_request_rejects_empty() -> None:
-    # No fields supplied at all
     with pytest.raises(ValidationError, match="At least one field must be provided"):
         HookUpdateRequest()
 
@@ -52,7 +49,6 @@ def test_hook_update_request_rejects_empty_endpoint_url() -> None:
 
 
 def test_hook_update_request_allows_null_api_key() -> None:
-    # api_key=null is valid — means "clear the api key"
     req = HookUpdateRequest(api_key=None)
     assert req.api_key is None
     assert "api_key" in req.model_fields_set

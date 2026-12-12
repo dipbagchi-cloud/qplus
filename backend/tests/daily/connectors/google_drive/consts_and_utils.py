@@ -1,31 +1,26 @@
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass
-from dataclasses import field
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from urllib.parse import urlparse
 
 from onyx.connectors.google_drive.connector import GoogleDriveConnector
-from onyx.connectors.models import Document
-from onyx.connectors.models import HierarchyNode
-from onyx.connectors.models import TextSection
+from onyx.connectors.models import Document, HierarchyNode, TextSection
 from onyx.db.enums import HierarchyNodeType
-from tests.daily.connectors.utils import ConnectorOutput
-from tests.daily.connectors.utils import load_all_from_connector
+from tests.daily.connectors.utils import ConnectorOutput, load_all_from_connector
 
-ALL_FILES = list(range(0, 60))
+ALL_FILES = list(range(60))
 SHARED_DRIVE_FILES = list(range(20, 25))
 
 
-ADMIN_FILE_IDS = list(range(0, 5))
-ADMIN_FOLDER_3_FILE_IDS = list(range(65, 70))  # This folder is shared with test_user_1
+ADMIN_FILE_IDS = list(range(5))
+ADMIN_FOLDER_3_FILE_IDS = list(range(65, 70))
 TEST_USER_1_FILE_IDS = list(range(5, 10))
 TEST_USER_2_FILE_IDS = list(range(10, 15))
 TEST_USER_3_FILE_IDS = list(range(15, 20))
 SHARED_DRIVE_1_FILE_IDS = list(range(20, 25))
 FOLDER_1_FILE_IDS = list(range(25, 30))
 FOLDER_1_1_FILE_IDS = list(range(30, 35))
-FOLDER_1_2_FILE_IDS = list(range(35, 40))  # This folder is public
+FOLDER_1_2_FILE_IDS = list(range(35, 40))
 SHARED_DRIVE_2_FILE_IDS = list(range(40, 45))
 FOLDER_2_FILE_IDS = list(range(45, 50))
 FOLDER_2_1_FILE_IDS = list(range(50, 55))
@@ -34,13 +29,14 @@ SECTIONS_FILE_IDS = [61]
 FOLDER_3_FILE_IDS = list(range(62, 65))
 
 DONWLOAD_REVOKED_FILE_ID = 21
+RESOURCE_KEY_SHORTCUT_TARGET_DOC_ID = "0Bw48MNL4gSBwWEt2V3BURXVnRnM"
+RESOURCE_KEY_SHORTCUT_TARGET_NAME = "config.yml"
 
 PUBLIC_FOLDER_RANGE = FOLDER_1_2_FILE_IDS
 PUBLIC_FILE_IDS = list(range(55, 57))
 PUBLIC_RANGE = PUBLIC_FOLDER_RANGE + PUBLIC_FILE_IDS
 
 SHARED_DRIVE_1_URL = "https://drive.google.com/drive/folders/0AC_OJ4BkMd4kUk9PVA"
-# Group 1 is given access to this folder
 FOLDER_1_URL = (
     "https://drive.google.com/drive/folders/1d3I7U3vUZMDziF1OQqYRkB8Jp2s_GWUn"
 )
@@ -71,16 +67,13 @@ SECTIONS_FOLDER_URL = (
 def extract_folder_id_from_url(url: str) -> str:
     """Extract the folder ID from a Google Drive URL."""
     parsed = urlparse(url)
-    # URL format: /drive/folders/{id} or /drive/u/{num}/folders/{id}
     parts = parsed.path.split("/")
-    # Find 'folders' and take the next segment
     for i, part in enumerate(parts):
         if part == "folders" and i + 1 < len(parts):
             return parts[i + 1]
     raise ValueError(f"Could not extract folder ID from URL: {url}")
 
 
-# Folder IDs extracted from URLs
 SHARED_DRIVE_1_ID = extract_folder_id_from_url(SHARED_DRIVE_1_URL)
 SHARED_DRIVE_2_ID = extract_folder_id_from_url(SHARED_DRIVE_2_URL)
 FOLDER_1_ID = extract_folder_id_from_url(FOLDER_1_URL)
@@ -94,26 +87,6 @@ SECTIONS_FOLDER_ID = extract_folder_id_from_url(SECTIONS_FOLDER_URL)
 RESTRICTED_ACCESS_FOLDER_ID = "1HK4wZ16ucz8QGywlcS87Y629W7i7KdeN"
 
 
-# ============================================================================
-# FOLDER HIERARCHY DEFINITION
-# ============================================================================
-# This defines the expected folder hierarchy for our test Google Drive setup.
-#
-# Folder Hierarchy:
-# shared_drive_1 (0AC_OJ4BkMd4kUk9PVA)
-#   ├── restricted_access_folder (1HK4wZ16ucz8QGywlcS87Y629W7i7KdeN)
-#   └── folder_1 (1d3I7U3vUZMDziF1OQqYRkB8Jp2s_GWUn)
-#       ├── folder_1_1 (1aR33-zwzl_mnRAwH55GgtWTE-4A4yWWI)
-#       └── folder_1_2 (1IO0X55VhvLXf4mdxzHxuKf4wxrDBB6jq)
-#
-# shared_drive_2 (0ABKspIh7P4f4Uk9PVA)
-#   ├── sections_folder (1loe6XJ-pJxu9YYPv7cF3Hmz296VNzA33)
-#   └── folder_2 (1lNpCJ1teu8Se0louwL0oOHK9nEalskof)
-#       ├── folder_2_1 (1XeDOMWwxTDiVr9Ig2gKum3Zq_Wivv6zY)
-#       └── folder_2_2 (1RKlsexA8h7NHvBAWRbU27MJotic7KXe3)
-# ============================================================================
-
-
 @dataclass
 class ExpectedHierarchyNode:
     """Expected hierarchy node for test verification."""
@@ -121,12 +94,10 @@ class ExpectedHierarchyNode:
     raw_node_id: str
     display_name: str
     node_type: HierarchyNodeType
-    # None means parent is the source root (shared drive or my drive)
     raw_parent_id: str | None = None
     children: list["ExpectedHierarchyNode"] = field(default_factory=list)
 
 
-# Expected hierarchy for shared_drive_1
 EXPECTED_SHARED_DRIVE_1_HIERARCHY = ExpectedHierarchyNode(
     raw_node_id=SHARED_DRIVE_1_ID,
     display_name="Shared Drive 1",
@@ -162,7 +133,6 @@ EXPECTED_SHARED_DRIVE_1_HIERARCHY = ExpectedHierarchyNode(
     ],
 )
 
-# Expected hierarchy for shared_drive_2
 EXPECTED_SHARED_DRIVE_2_HIERARCHY = ExpectedHierarchyNode(
     raw_node_id=SHARED_DRIVE_2_ID,
     display_name="Shared Drive 2",
@@ -223,7 +193,6 @@ def _node(
     )
 
 
-# Flattened maps for easy lookup
 EXPECTED_SHARED_DRIVE_1_NODES = flatten_hierarchy(EXPECTED_SHARED_DRIVE_1_HIERARCHY)
 EXPECTED_SHARED_DRIVE_2_NODES = flatten_hierarchy(EXPECTED_SHARED_DRIVE_2_HIERARCHY)
 
@@ -244,16 +213,6 @@ RESTRICTED_ACCESS_FOLDER_URL = (
     "https://drive.google.com/drive/folders/1HK4wZ16ucz8QGywlcS87Y629W7i7KdeN"
 )
 
-# ============================================================================
-# PERMISSION SYNC TEST DRIVES
-# ============================================================================
-# These are separate shared drives used specifically for testing permission sync.
-# Each drive has different access levels:
-#
-# PERM_SYNC_DRIVE_ADMIN_ONLY: Only shared with admin
-# PERM_SYNC_DRIVE_ADMIN_AND_USER_1_A: Shared with admin and test_user_1
-# PERM_SYNC_DRIVE_ADMIN_AND_USER_1_B: Shared with admin and test_user_1
-# ============================================================================
 
 PERM_SYNC_DRIVE_ADMIN_ONLY_URL = (
     "https://drive.google.com/drive/folders/0ACOrCU1EMD1hUk9PVA"
@@ -269,38 +228,21 @@ PERM_SYNC_DRIVE_ADMIN_ONLY_ID = "0ACOrCU1EMD1hUk9PVA"
 PERM_SYNC_DRIVE_ADMIN_AND_USER_1_A_ID = "0ABec4pV29sMuUk9PVA"
 PERM_SYNC_DRIVE_ADMIN_AND_USER_1_B_ID = "0ANpbToRgjHD4Uk9PVA"
 
-# ============================================================================
-# ADDITIONAL DRIVES/FOLDERS ACCESSIBLE TO TEST_USER_1
-# ============================================================================
-# These are additional shared drives and folders that test_user_1 has access to.
-# They are returned as hierarchy nodes when running the connector as test_user_1.
-# ============================================================================
 
-# Additional shared drives accessible to test_user_1
-TEST_USER_1_MY_DRIVE_ID = "0AFpeuWG1VyABUk9PVA"  # My Drive indicator for test_user_1
-TEST_USER_1_MY_DRIVE_FOLDER_ID = (
-    "1tF10nDFND-GE_IT0f6PjEn2Du6m2k-DE"  # Child folder (partial sharing)
-)
+TEST_USER_1_MY_DRIVE_ID = "0AFpeuWG1VyABUk9PVA"
+TEST_USER_1_MY_DRIVE_FOLDER_ID = "1tF10nDFND-GE_IT0f6PjEn2Du6m2k-DE"
 
-TEST_USER_1_DRIVE_B_ID = (
-    "0AFskk4zfZm86Uk9PVA"  # My_super_special_shared_drive_suuuper_private
-)
-TEST_USER_1_DRIVE_B_FOLDER_ID = (
-    "1oIj7nigzvP5xI2F8BmibUA8R_J3AbBA-"  # Child folder (silliness)
-)
+TEST_USER_1_DRIVE_B_ID = "0AFskk4zfZm86Uk9PVA"
+TEST_USER_1_DRIVE_B_FOLDER_ID = "1oIj7nigzvP5xI2F8BmibUA8R_J3AbBA-"
 
-# Other drives test_user_1 has access to
-TEST_USER_1_EXTRA_DRIVE_1_ID = "0AL67XRMq9reYUk9PVA"  # Okay_fine_admin_I_will_share
-TEST_USER_1_EXTRA_DRIVE_2_ID = "0ACeKoHrGKxCbUk9PVA"  # reee test
-TEST_USER_1_EXTRA_FOLDER_ID = (
-    "1i2Q1TNvUfZkH-A7RGyAqRuEI-3mHANku"  # read only no download test
-)
+TEST_USER_1_EXTRA_DRIVE_1_ID = "0AL67XRMq9reYUk9PVA"
+TEST_USER_1_EXTRA_DRIVE_2_ID = "0ACeKoHrGKxCbUk9PVA"
+TEST_USER_1_EXTRA_FOLDER_ID = "1i2Q1TNvUfZkH-A7RGyAqRuEI-3mHANku"
 
-# Additional shared drives in the organization that appear when running include_all tests
-ADMIN_MY_DRIVE_ID = "0ABTZwt798K7MUk9PVA"  # Admin's My Drive
-TEST_USER_2_MY_DRIVE = "0ADjBZv2nEvJNUk9PVA"  # Test user 2's My Drive
-TEST_USER_3_MY_DRIVE_ID = "0AKl0e4Wr5NW7Uk9PVA"  # Test user 3's My Drive
-PILL_FOLDER_ID = "1FWzfA369tx9VT8scJ3LCOPBBuTBgt0OH"  # contains file with date pills
+ADMIN_MY_DRIVE_ID = "0ABTZwt798K7MUk9PVA"
+TEST_USER_2_MY_DRIVE = "0ADjBZv2nEvJNUk9PVA"
+TEST_USER_3_MY_DRIVE_ID = "0AKl0e4Wr5NW7Uk9PVA"
+PILL_FOLDER_ID = "1FWzfA369tx9VT8scJ3LCOPBBuTBgt0OH"
 SHORTCUTS_GALORE_FOLDER_ID = "1oBDLgN21c3PX9pPGPWvdp7S1gVqt5-iQ"
 SHORTCUTTED_FOLDER_ID = "1_SzLQFnmMcS6BoB5VqgRYQz_Xg89j0t9"
 SHORTCUTTED_2_FOLDER_ID = "12L8p_dJnaHlPwULuMvWgn9s-zaAmubRw"
@@ -309,6 +251,9 @@ ADMIN_SHORTCUT_FIXTURE_FOLDER_IDS = (
     SHORTCUTTED_FOLDER_ID,
     SHORTCUTTED_2_FOLDER_ID,
 )
+# Holds only a shortcut to a file in shortcutted2, so no indexed file has it as
+# a parent. Only the shard engine's folder listing yields it as a node.
+SHORTCUTTED_3_FOLDER_ID = "1L2sMWfaJfO7sJZf3fLLPbL3SlxQV8ebA"
 
 PADDING_DRIVE_URLS = [
     "0AOorXE6AfJRAUk9PVA",
@@ -317,13 +262,55 @@ PADDING_DRIVE_URLS = [
     "0ABu8fYjvA21dUk9PVA",
 ]
 
+# ============================================================================
+# PARTIAL-VISIBILITY FIXTURES
+# ============================================================================
+# Pre-provisioned in the shared test tenant; the test run does not create them.
+# Each one makes a target where no single principal sees everything, so the
+# connector must pick the owner/organizer or fall back to a union of users.
+#
+# - The two external folders sit under EXTERNAL_SHARED_FOLDER_ID and have
+#   inherited permissions disabled, so admin and test_user_1 each see exactly
+#   one of them.
+# - The two My Drive folders belong to test_user_1; only the owner sees the child.
+# - NO_ORGANIZER_DRIVE has a content manager but no organizer, so it is skipped
+#   unless the connector impersonates that member.
+# - GROUP_ORGANIZER_DRIVE's only organizer is a group, which cannot be impersonated.
+# ============================================================================
+
+EXTERNAL_ONLY_USER_1_FOLDER_ID = "1MbFJyywFS9gD1b9MXUz45kuBjRprtz-L"
+EXTERNAL_ONLY_ADMIN_FOLDER_ID = "1Gb12omc1RVfUy13So5wdEc2Au3XxBxuq"
+LIMITED_ACCESS_MY_DRIVE_FOLDER_ID = "1j9CV0VXHFUNRKrc4sS5L8H4DRwdjLHq-"
+LIMITED_ACCESS_MY_DRIVE_CHILD_ID = "1P_IbhYk8gruNqYospGJq134KMqDFGoOZ"
+NO_ORGANIZER_DRIVE_ID = "0AFkuw4r_dVs9Uk9PVA"
+GROUP_ORGANIZER_DRIVE_ID = "0ADgUQ3lo072RUk9PVA"
+
+FIXTURE_SENTINEL_DOC_NAME = "sentinel"
+
+# The sentinel in each external branch. Only one principal can read each, so
+# retrieving both is what proves the connector unioned over users.
+EXTERNAL_ONLY_USER_1_SENTINEL_DOC_ID = "1RsdYIpQhj9fZKCZPqw1kaskhCtkMPdT9MSsPADV18LU"
+EXTERNAL_ONLY_ADMIN_SENTINEL_DOC_ID = "1HZeUsWImC-Ao4Qx2qr5GWk8zQV5Xi6Sgrt9Ub0RBbHA"
+
+# Resolving the My Drive shortcut surfaces its shared drive ancestors even when a
+# run excludes shared drives. Tolerated rather than asserted: this looks like a
+# scoping leak, so fixing it must not break these tests.
+SHORTCUT_ANCESTOR_NODE_IDS = (SHARED_DRIVE_1_ID, FOLDER_1_ID)
+
+PARTIAL_VISIBILITY_FIXTURE_NODE_IDS = (
+    EXTERNAL_ONLY_USER_1_FOLDER_ID,
+    EXTERNAL_ONLY_ADMIN_FOLDER_ID,
+    LIMITED_ACCESS_MY_DRIVE_FOLDER_ID,
+    LIMITED_ACCESS_MY_DRIVE_CHILD_ID,
+    NO_ORGANIZER_DRIVE_ID,
+    GROUP_ORGANIZER_DRIVE_ID,
+)
+
 ADMIN_EMAIL = "admin@onyx-test.com"
 TEST_USER_1_EMAIL = "test_user_1@onyx-test.com"
 TEST_USER_2_EMAIL = "test_user_2@onyx-test.com"
 TEST_USER_3_EMAIL = "test_user_3@onyx-test.com"
 
-# Expected permissions for perm sync drives
-# Maps drive ID -> set of user emails with access
 PERM_SYNC_DRIVE_ACCESS_MAPPING: dict[str, set[str]] = {
     PERM_SYNC_DRIVE_ADMIN_ONLY_ID: {ADMIN_EMAIL},
     PERM_SYNC_DRIVE_ADMIN_AND_USER_1_A_ID: {ADMIN_EMAIL, TEST_USER_1_EMAIL},
@@ -421,12 +408,48 @@ EXPECTED_SHORTCUTTED_2_FOLDER = _node(
     HierarchyNodeType.FOLDER,
     SHORTCUTS_GALORE_FOLDER_ID,
 )
+EXPECTED_SHORTCUTTED_3_FOLDER = _node(
+    SHORTCUTTED_3_FOLDER_ID,
+    "shortcutted3",
+    HierarchyNodeType.FOLDER,
+    SHORTCUTS_GALORE_FOLDER_ID,
+)
 EXPECTED_EXTERNAL_SHARED_FOLDER = _node(
     EXTERNAL_SHARED_FOLDER_ID, "Onyx-test", HierarchyNodeType.FOLDER
 )
+EXPECTED_EXTERNAL_ONLY_USER_1_FOLDER = _node(
+    EXTERNAL_ONLY_USER_1_FOLDER_ID,
+    "Only user 1",
+    HierarchyNodeType.FOLDER,
+    EXTERNAL_SHARED_FOLDER_ID,
+)
+EXPECTED_EXTERNAL_ONLY_ADMIN_FOLDER = _node(
+    EXTERNAL_ONLY_ADMIN_FOLDER_ID,
+    "onyx_fixture_only_admin",
+    HierarchyNodeType.FOLDER,
+    EXTERNAL_SHARED_FOLDER_ID,
+)
+EXPECTED_LIMITED_ACCESS_MY_DRIVE_FOLDER = _node(
+    LIMITED_ACCESS_MY_DRIVE_FOLDER_ID,
+    "onyx_fixture_limited_access",
+    HierarchyNodeType.FOLDER,
+    TEST_USER_1_MY_DRIVE_ID,
+)
+EXPECTED_LIMITED_ACCESS_MY_DRIVE_CHILD = _node(
+    LIMITED_ACCESS_MY_DRIVE_CHILD_ID,
+    "limited_to_owner",
+    HierarchyNodeType.FOLDER,
+    LIMITED_ACCESS_MY_DRIVE_FOLDER_ID,
+)
+EXPECTED_NO_ORGANIZER_DRIVE = _node(
+    NO_ORGANIZER_DRIVE_ID, "onyx_fixture_no_organizer", HierarchyNodeType.SHARED_DRIVE
+)
+EXPECTED_GROUP_ORGANIZER_DRIVE = _node(
+    GROUP_ORGANIZER_DRIVE_ID,
+    "onyx_fixture_group_organizer",
+    HierarchyNodeType.SHARED_DRIVE,
+)
 
-# Comprehensive mapping of ALL known hierarchy nodes.
-# Every retrieved node is checked against this for display_name and node_type.
 ALL_EXPECTED_HIERARCHY_NODES: dict[str, ExpectedHierarchyNode] = {
     **EXPECTED_SHARED_DRIVE_1_NODES,
     **EXPECTED_SHARED_DRIVE_2_NODES,
@@ -448,13 +471,17 @@ ALL_EXPECTED_HIERARCHY_NODES: dict[str, ExpectedHierarchyNode] = {
     SHORTCUTS_GALORE_FOLDER_ID: EXPECTED_SHORTCUTS_GALORE_FOLDER,
     SHORTCUTTED_FOLDER_ID: EXPECTED_SHORTCUTTED_FOLDER,
     SHORTCUTTED_2_FOLDER_ID: EXPECTED_SHORTCUTTED_2_FOLDER,
+    SHORTCUTTED_3_FOLDER_ID: EXPECTED_SHORTCUTTED_3_FOLDER,
     EXTERNAL_SHARED_FOLDER_ID: EXPECTED_EXTERNAL_SHARED_FOLDER,
+    EXTERNAL_ONLY_USER_1_FOLDER_ID: EXPECTED_EXTERNAL_ONLY_USER_1_FOLDER,
+    EXTERNAL_ONLY_ADMIN_FOLDER_ID: EXPECTED_EXTERNAL_ONLY_ADMIN_FOLDER,
+    LIMITED_ACCESS_MY_DRIVE_FOLDER_ID: EXPECTED_LIMITED_ACCESS_MY_DRIVE_FOLDER,
+    LIMITED_ACCESS_MY_DRIVE_CHILD_ID: EXPECTED_LIMITED_ACCESS_MY_DRIVE_CHILD,
+    NO_ORGANIZER_DRIVE_ID: EXPECTED_NO_ORGANIZER_DRIVE,
+    GROUP_ORGANIZER_DRIVE_ID: EXPECTED_GROUP_ORGANIZER_DRIVE,
 }
 
-# Dictionary for access permissions
-# All users have access to their own My Drive as well as public files
 ACCESS_MAPPING: dict[str, list[int]] = {
-    # Admin has access to everything in shared
     ADMIN_EMAIL: (
         ADMIN_FILE_IDS
         + ADMIN_FOLDER_3_FILE_IDS
@@ -470,27 +497,20 @@ ACCESS_MAPPING: dict[str, list[int]] = {
     ),
     TEST_USER_1_EMAIL: (
         TEST_USER_1_FILE_IDS
-        # This user has access to drive 1
         + SHARED_DRIVE_1_FILE_IDS
         # This user has redundant access to folder 1 because of group access
         + FOLDER_1_FILE_IDS
         + FOLDER_1_1_FILE_IDS
         + FOLDER_1_2_FILE_IDS
-        # This user has been given shared access to folder 3 in Admin's My Drive
         + ADMIN_FOLDER_3_FILE_IDS
-        # This user has been given shared access to files 0 and 1 in Admin's My Drive
-        + list(range(0, 2))
+        + list(range(2))
     ),
     TEST_USER_2_EMAIL: (
         TEST_USER_2_FILE_IDS
-        # Group 1 includes this user, giving access to folder 1
         + FOLDER_1_FILE_IDS
         + FOLDER_1_1_FILE_IDS
-        # This folder is public
         + FOLDER_1_2_FILE_IDS
-        # Folder 2-1 is shared with this user
         + FOLDER_2_1_FILE_IDS
-        # This user has been given shared access to files 45 and 46 in folder 2
         + list(range(45, 47))
     ),
     # This user can only see his own files and public files
@@ -532,6 +552,11 @@ file_text_template = "This is file {}"
 # This is done to prevent different tests from interfering with each other
 # So each test type should have its own valid prefix
 _VALID_PREFIX = "file_"
+
+# The Drive permission sync integration test creates and deletes shared drives
+# and docs with this name prefix in the same Workspace. A run, or a drive left
+# by a killed run, must not change what these tests expect.
+E2E_NAME_PREFIX = "onyx_e2e_"
 
 
 def filter_invalid_prefixes(names: set[str]) -> set[str]:
@@ -588,35 +613,42 @@ def assert_expected_docs_in_retrieved_docs(
         for doc in retrieved_docs
         if doc.semantic_identifier.startswith(_VALID_PREFIX)
     ]
-    valid_retrieved_file_names = set(
-        [doc.semantic_identifier for doc in valid_retrieved_docs]
-    )
-    valid_retrieved_texts = set(
-        [
-            " - ".join(
-                [
-                    section.text
-                    for section in doc.sections
-                    if isinstance(section, TextSection) and section.text is not None
-                ]
-            )
-            for doc in valid_retrieved_docs
-        ]
-    )
+    valid_retrieved_file_names = {
+        doc.semantic_identifier for doc in valid_retrieved_docs
+    }
+    valid_retrieved_texts = {
+        " - ".join(
+            [
+                section.text
+                for section in doc.sections
+                if isinstance(section, TextSection) and section.text is not None
+            ]
+        )
+        for doc in valid_retrieved_docs
+    }
 
-    # Check file names
     print_discrepancies(
         expected=expected_file_names,
         retrieved=valid_retrieved_file_names,
     )
     assert expected_file_names == valid_retrieved_file_names
 
-    # Check file texts
     print_discrepancies(
         expected=expected_file_texts,
         retrieved=valid_retrieved_texts,
     )
     assert expected_file_texts == valid_retrieved_texts
+
+
+def assert_resource_key_shortcut_target_in_retrieved_docs(
+    retrieved_docs: list[Document],
+) -> None:
+    docs_by_name = {doc.semantic_identifier: doc for doc in retrieved_docs}
+    assert RESOURCE_KEY_SHORTCUT_TARGET_NAME in docs_by_name
+    assert (
+        RESOURCE_KEY_SHORTCUT_TARGET_DOC_ID
+        in docs_by_name[RESOURCE_KEY_SHORTCUT_TARGET_NAME].id
+    )
 
 
 def load_connector_outputs(
@@ -630,6 +662,25 @@ def load_connector_outputs(
         time.time(),
         include_permissions=include_permissions,
     )
+
+
+def _without_e2e_nodes(nodes: list[HierarchyNode]) -> list[HierarchyNode]:
+    skipped = {
+        node.raw_node_id
+        for node in nodes
+        if node.display_name.startswith(E2E_NAME_PREFIX)
+    }
+    # Parents can come after their children, so repeat until no node is added.
+    while True:
+        children = {
+            node.raw_node_id
+            for node in nodes
+            if node.raw_parent_id in skipped and node.raw_node_id not in skipped
+        }
+        if not children:
+            break
+        skipped |= children
+    return [node for node in nodes if node.raw_node_id not in skipped]
 
 
 def assert_hierarchy_nodes_match_expected(
@@ -649,7 +700,10 @@ def assert_hierarchy_nodes_match_expected(
             expected display_name, node_type, and raw_parent_id
         ignorable_node_ids: Optional set of node IDs that can be missing or extra
             without failing. Useful for non-deterministically returned nodes.
+
+    Nodes named with E2E_NAME_PREFIX, and the nodes under them, are skipped.
     """
+    retrieved_nodes = _without_e2e_nodes(retrieved_nodes)
     expected_node_ids = set(expected_nodes.keys())
     retrieved_node_ids = {node.raw_node_id for node in retrieved_nodes}
     ignorable = ignorable_node_ids or set()
@@ -776,6 +830,11 @@ def get_expected_hierarchy_for_test_user_1() -> dict[str, ExpectedHierarchyNode]
             TEST_USER_1_EXTRA_DRIVE_1_ID,
             TEST_USER_1_EXTRA_DRIVE_2_ID,
             TEST_USER_1_EXTRA_FOLDER_ID,
+            GROUP_ORGANIZER_DRIVE_ID,
+            EXTERNAL_SHARED_FOLDER_ID,
+            EXTERNAL_ONLY_USER_1_FOLDER_ID,
+            LIMITED_ACCESS_MY_DRIVE_FOLDER_ID,
+            LIMITED_ACCESS_MY_DRIVE_CHILD_ID,
         )
     )
     return _clear_parents(result, FOLDER_3_ID)
@@ -791,6 +850,10 @@ def get_expected_hierarchy_for_test_user_1_shared_drives_only() -> dict[
         TEST_USER_1_MY_DRIVE_FOLDER_ID,
         FOLDER_3_ID,
         TEST_USER_1_EXTRA_FOLDER_ID,
+        EXTERNAL_SHARED_FOLDER_ID,
+        EXTERNAL_ONLY_USER_1_FOLDER_ID,
+        LIMITED_ACCESS_MY_DRIVE_FOLDER_ID,
+        LIMITED_ACCESS_MY_DRIVE_CHILD_ID,
     ):
         result.pop(nid, None)
     return result
@@ -799,9 +862,19 @@ def get_expected_hierarchy_for_test_user_1_shared_drives_only() -> dict[
 def get_expected_hierarchy_for_test_user_1_shared_with_me_only() -> dict[
     str, ExpectedHierarchyNode
 ]:
-    """Expected hierarchy nodes when test_user_1 runs with include_files_shared_with_me=True only."""
+    """Expected hierarchy nodes when test_user_1 runs with include_files_shared_with_me=True only.
+
+    The folder listing of this run returns every folder that test_user_1 sees
+    and does not own. That includes the branch inside the external root that
+    test_user_1 holds a direct grant on, though no listed file is in it.
+    """
     return _clear_parents(
-        _pick(FOLDER_3_ID, TEST_USER_1_EXTRA_FOLDER_ID),
+        _pick(
+            FOLDER_3_ID,
+            TEST_USER_1_EXTRA_FOLDER_ID,
+            EXTERNAL_SHARED_FOLDER_ID,
+            EXTERNAL_ONLY_USER_1_FOLDER_ID,
+        ),
         FOLDER_3_ID,
     )
 
@@ -810,4 +883,11 @@ def get_expected_hierarchy_for_test_user_1_my_drive_only() -> dict[
     str, ExpectedHierarchyNode
 ]:
     """Expected hierarchy nodes when test_user_1 runs with include_my_drives=True only."""
-    return _pick(TEST_USER_1_MY_DRIVE_ID, TEST_USER_1_MY_DRIVE_FOLDER_ID)
+    return _pick(
+        TEST_USER_1_MY_DRIVE_ID,
+        TEST_USER_1_MY_DRIVE_FOLDER_ID,
+        LIMITED_ACCESS_MY_DRIVE_FOLDER_ID,
+        LIMITED_ACCESS_MY_DRIVE_CHILD_ID,
+        EXTERNAL_SHARED_FOLDER_ID,
+        EXTERNAL_ONLY_USER_1_FOLDER_ID,
+    )

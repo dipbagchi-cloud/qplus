@@ -1,15 +1,10 @@
 import asyncio
-from collections.abc import AsyncGenerator
-from collections.abc import AsyncIterable
-from collections.abc import Iterable
-from datetime import datetime
-from datetime import timezone
-from typing import Any
-from typing import cast
+from collections.abc import AsyncGenerator, AsyncIterable, Iterable
+from datetime import datetime, timezone
+from typing import Any, cast
 
 from discord import Client
-from discord.channel import TextChannel
-from discord.channel import Thread
+from discord.channel import TextChannel, Thread
 from discord.enums import MessageType
 from discord.errors import LoginFailure
 from discord.flags import Intents
@@ -18,15 +13,19 @@ from discord.message import Message as DiscordMessage
 from onyx.configs.app_configs import INDEX_BATCH_SIZE
 from onyx.configs.constants import DocumentSource
 from onyx.connectors.exceptions import CredentialInvalidError
-from onyx.connectors.interfaces import GenerateDocumentsOutput
-from onyx.connectors.interfaces import LoadConnector
-from onyx.connectors.interfaces import PollConnector
-from onyx.connectors.interfaces import SecondsSinceUnixEpoch
-from onyx.connectors.models import ConnectorMissingCredentialError
-from onyx.connectors.models import Document
-from onyx.connectors.models import HierarchyNode
-from onyx.connectors.models import ImageSection
-from onyx.connectors.models import TextSection
+from onyx.connectors.interfaces import (
+    GenerateDocumentsOutput,
+    LoadConnector,
+    PollConnector,
+    SecondsSinceUnixEpoch,
+)
+from onyx.connectors.models import (
+    ConnectorMissingCredentialError,
+    Document,
+    HierarchyNode,
+    ImageSection,
+    TextSection,
+)
 from onyx.utils.logger import setup_logger
 
 logger = setup_logger()
@@ -53,21 +52,16 @@ def _convert_message_to_document(
     if isinstance(message.channel, TextChannel) and (
         channel_name := message.channel.name
     ):
-        metadata["Channel"] = channel_name  # ty: ignore[possibly-unresolved-reference]
-        semantic_substring += f" in Channel: #{channel_name}"  # ty: ignore[possibly-unresolved-reference]
+        metadata["Channel"] = channel_name
+        semantic_substring += f" in Channel: #{channel_name}"
 
-    # Single messages dont have a title
     title = ""
 
-    # If there is a thread, add more detail to the metadata, title, and semantic identifier
     if isinstance(message.channel, Thread):
-        # Threads do have a title
         title = message.channel.name
 
-        # If its a thread, update the metadata, title, and semantic_substring
         metadata["Thread"] = title
 
-        # Add more detail to the semantic identifier if available
         semantic_substring += f" in Thread: {title}"
 
     snippet: str = (
@@ -83,6 +77,7 @@ def _convert_message_to_document(
         source=DocumentSource.DISCORD,
         semantic_identifier=semantic_identifier,
         doc_updated_at=message.edited_at,
+        doc_created_at=message.created_at,
         title=title,
         sections=(cast(list[TextSection | ImageSection], sections)),
         metadata=metadata,
@@ -116,7 +111,6 @@ async def _fetch_documents_from_channel(
     start_time: datetime | None,
     end_time: datetime | None,
 ) -> AsyncIterable[Document]:
-    # Discord's epoch starts at 2015-01-01
     discord_epoch = datetime(2015, 1, 1, tzinfo=timezone.utc)
     if start_time and start_time < discord_epoch:
         start_time = discord_epoch
@@ -131,7 +125,6 @@ async def _fetch_documents_from_channel(
         after=start_time,
         before=end_time,
     ):
-        # Skip messages that are not the default type
         if channel_message.type != MessageType.default:
             continue
 
@@ -150,7 +143,6 @@ async def _fetch_documents_from_channel(
             after=start_time,
             before=end_time,
         ):
-            # Skip messages that are not the default type
             if thread_message.type != MessageType.default:
                 continue
 
@@ -171,7 +163,6 @@ async def _fetch_documents_from_channel(
             after=start_time,
             before=end_time,
         ):
-            # Skip messages that are not the default type
             if thread_message.type != MessageType.default:
                 continue
 
@@ -193,7 +184,6 @@ def _manage_async_retrieval(
     start: datetime | None = None,
     end: datetime | None = None,
 ) -> Iterable[Document]:
-    # parse requested_start_date_string to datetime
     pull_date: datetime | None = (
         datetime.strptime(requested_start_date_string, "%Y-%m-%d").replace(
             tzinfo=timezone.utc
@@ -202,7 +192,6 @@ def _manage_async_retrieval(
         else None
     )
 
-    # Set start_time to the later of start and pull_date, or whichever is provided
     start_time = max(filter(None, [start, pull_date])) if start or pull_date else None
 
     end_time: datetime | None = end
@@ -265,14 +254,17 @@ def _manage_async_retrieval(
 class DiscordConnector(PollConnector, LoadConnector):
     def __init__(
         self,
-        server_ids: list[str] = [],
-        channel_names: list[str] = [],
-        # YYYY-MM-DD
+        server_ids: list[str] | None = None,
+        channel_names: list[str] | None = None,
         start_date: str | None = None,
         batch_size: int = INDEX_BATCH_SIZE,
     ):
+        if channel_names is None:
+            channel_names = []
+        if server_ids is None:
+            server_ids = []
         self.batch_size = batch_size
-        self.channel_names: list[str] = channel_names if channel_names else []
+        self.channel_names: list[str] = channel_names or []
         self.server_ids: list[int] = (
             [int(server_id) for server_id in server_ids] if server_ids else []
         )
@@ -341,11 +333,8 @@ if __name__ == "__main__":
     import time
 
     end = time.time()
-    # 1 day
     start = end - 24 * 60 * 60 * 1
-    # "1,2,3"
     server_ids: str | None = os.environ.get("server_ids", None)
-    # "channel1,channel2"
     channel_names: str | None = os.environ.get("channel_names", None)
 
     connector = DiscordConnector(

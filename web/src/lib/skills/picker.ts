@@ -1,127 +1,77 @@
-import type {
-  ExternalAppType,
-  ExternalAppUserResponse,
-} from "@/app/craft/v1/apps/registry";
-import type { SkillsList } from "@/refresh-pages/admin/SkillsPage/interfaces";
+import type { MemberIntegration } from "@/lib/integrations/types";
+import type { CaretText } from "@/lib/contentEditable";
 
 export interface PickerSkill {
   kind: "skill";
-  slug: string;
   name: string;
   description: string;
+  /** The source's display name, when the name starts with a source prefix. */
+  source?: string | null;
+  /** The skill's folder in its plugin or built-in bundle. */
+  path: string;
+  /** The plugin of a custom skill. */
+  pluginId?: string | null;
+  /** The id of a built-in skill. */
+  builtInSkillId?: string | null;
 }
 
-export interface PickerApp {
-  kind: "app";
-  slug: string;
-  name: string;
-  description: string;
-  appType: ExternalAppType;
-  authenticated: boolean;
+/** A connected integration of the agent. */
+export interface PickerIntegration {
+  kind: "integration";
+  integration: MemberIntegration;
 }
 
-export type PickerEntry = PickerSkill | PickerApp;
+export type PickerEntry = PickerSkill | PickerIntegration;
 
 export interface PickerSections {
   skills: PickerSkill[];
-  apps: PickerApp[];
+  integrations: PickerIntegration[];
 }
 
-const EMPTY_SECTIONS: PickerSections = { skills: [], apps: [] };
-
-// `/api/skills` omits external-app-backed skills; the Apps section is built
-// from `/api/build/apps` instead.
-export function toPickerSections(
-  skillsData: SkillsList | undefined,
-  externalApps: ExternalAppUserResponse[] | undefined
-): PickerSections {
-  if (!skillsData && !externalApps) return EMPTY_SECTIONS;
-
-  const skills: PickerSkill[] = [];
-  const apps: PickerApp[] = [];
-
-  for (const b of skillsData?.builtins ?? []) {
-    if (!b.is_available) continue;
-    skills.push({
-      kind: "skill",
-      slug: b.slug,
-      name: b.name,
-      description: b.description,
-    });
-  }
-
-  for (const c of skillsData?.customs ?? []) {
-    if (!c.enabled) continue;
-    skills.push({
-      kind: "skill",
-      slug: c.slug,
-      name: c.name,
-      description: c.description,
-    });
-  }
-
-  for (const app of externalApps ?? []) {
-    apps.push({
-      kind: "app",
-      slug: app.slug,
-      name: app.name,
-      description: app.description,
-      appType: app.app_type,
-      authenticated: app.authenticated,
-    });
-  }
-
-  skills.sort((a, b) => a.slug.localeCompare(b.slug));
-  apps.sort((a, b) => a.slug.localeCompare(b.slug));
-
-  return { skills, apps };
-}
-
-export interface SlashTrigger {
-  slashIndex: number;
+export interface PickerTrigger {
+  triggerIndex: number;
+  /** The whole word after the trigger, through the caret to the next
+   * whitespace. */
   query: string;
+  /** The trigger and query split at the caret: the text a pick replaces. */
+  token: CaretText;
 }
 
-// Trigger rules: "/" must be at start-of-text or after whitespace; the query
-// (chars between "/" and the cursor) must not contain whitespace.
-export function detectSlashTrigger(
-  textBeforeCursor: string
-): SlashTrigger | null {
-  const slashIndex = textBeforeCursor.lastIndexOf("/");
-  if (slashIndex === -1) return null;
+// The trigger must start the caret's word, before the caret. The query runs
+// from the trigger to the next whitespace, so the caret can sit inside it.
+export function detectPickerTrigger(
+  text: CaretText,
+  trigger: string
+): PickerTrigger | null {
+  const triggerIndex = text.before.lastIndexOf(trigger);
+  if (
+    triggerIndex === -1 ||
+    (triggerIndex > 0 && !/\s/.test(text.before.charAt(triggerIndex - 1)))
+  )
+    return null;
 
-  if (slashIndex > 0) {
-    const prev = textBeforeCursor[slashIndex - 1] ?? "";
-    if (!/\s/.test(prev)) return null;
-  }
+  const before = text.before.slice(triggerIndex);
+  if (/\s/.test(before)) return null;
+  const after = text.after.slice(0, text.after.search(/\s|$/));
 
-  const query = textBeforeCursor.slice(slashIndex + 1);
-  if (/\s/.test(query)) return null;
-
-  return { slashIndex, query };
-}
-
-function matchesQuery(entry: PickerEntry, query: string): boolean {
-  if (!query) return true;
-  return [entry.slug, entry.name, entry.description].some((field) =>
-    field.toLowerCase().includes(query)
-  );
-}
-
-export function filterPickerSections(
-  sections: PickerSections,
-  query: string
-): PickerSections {
-  const q = query.trim().toLowerCase();
-  if (!q) return sections;
   return {
-    skills: sections.skills.filter((s) => matchesQuery(s, q)),
-    apps: sections.apps.filter((a) => matchesQuery(a, q)),
+    triggerIndex,
+    query: before.slice(trigger.length) + after,
+    token: { before, after },
   };
 }
 
-// Skills first, then apps — must match the popover's visual render order so
+export function pickerEntryKey(entry: PickerEntry): string {
+  switch (entry.kind) {
+    case "skill":
+      return `skill:${entry.name}`;
+    case "integration":
+      return `integration:${entry.integration.id}`;
+  }
+}
+
+// Skills, then integrations; must match the popover's visual render order so
 // keyboard nav indices line up.
 export function flattenSections(sections: PickerSections): PickerEntry[] {
-  return [...sections.skills, ...sections.apps];
+  return [...sections.skills, ...sections.integrations];
 }

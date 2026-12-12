@@ -17,15 +17,15 @@ import (
 // writing to stdout after Limit bytes. When Limit == 0, it writes directly
 // to stdout. In Quiet mode, it buffers in memory and prints once at the end.
 type Writer struct {
+	buf        strings.Builder // used only in quiet mode
+	Out        io.Writer       // defaults to os.Stdout
+	ErrOut     io.Writer       // defaults to os.Stderr
+	tmpFile    *os.File        // used only in truncation mode (Limit > 0)
 	Limit      int
-	Quiet      bool
-	Out        io.Writer // defaults to os.Stdout
-	ErrOut     io.Writer // defaults to os.Stderr
 	written    int
 	totalBytes int
+	Quiet      bool
 	truncated  bool
-	buf        strings.Builder // used only in quiet mode
-	tmpFile    *os.File        // used only in truncation mode (Limit > 0)
 }
 
 func (w *Writer) out() io.Writer {
@@ -46,7 +46,6 @@ func (w *Writer) errOut() io.Writer {
 func (w *Writer) Write(s string) {
 	w.totalBytes += len(s)
 
-	// Quiet mode: buffer in memory, print nothing
 	if w.Quiet {
 		w.buf.WriteString(s)
 		return
@@ -57,7 +56,6 @@ func (w *Writer) Write(s string) {
 		return
 	}
 
-	// Truncation mode: stream all content to temp file on disk
 	if w.tmpFile == nil {
 		f, err := os.CreateTemp("", "onyx-ask-*.txt")
 		if err != nil {
@@ -70,7 +68,6 @@ func (w *Writer) Write(s string) {
 		w.tmpFile = f
 	}
 	if _, err := w.tmpFile.WriteString(s); err != nil {
-		// Disk write failed — abandon truncation, stream directly to stdout
 		fmt.Fprintf(w.errOut(), "warning: temp file write failed: %v\n", err)
 		w.closeTmpFile(true)
 		w.Limit = 0
@@ -98,7 +95,6 @@ func (w *Writer) Write(s string) {
 
 // Finish flushes remaining output. Call once after all Write calls are done.
 func (w *Writer) Finish() {
-	// Quiet mode: print buffered content at once
 	if w.Quiet {
 		fmt.Fprintln(w.out(), w.buf.String())
 		return
@@ -121,7 +117,23 @@ func (w *Writer) Finish() {
 	fmt.Fprintf(w.out(), "  cat %s | tail -50\n", tmpPath)
 }
 
-// closeTmpFile closes and optionally removes the temp file.
+// SaveFull writes content to a new temp file and returns its path.
+func SaveFull(pattern string, content string) (string, error) {
+	f, err := os.CreateTemp("", pattern)
+	if err != nil {
+		return "", err
+	}
+	if _, err := f.WriteString(content); err != nil {
+		_ = f.Close()
+		_ = os.Remove(f.Name())
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	return f.Name(), nil
+}
+
 func (w *Writer) closeTmpFile(remove bool) {
 	if w.tmpFile == nil {
 		return

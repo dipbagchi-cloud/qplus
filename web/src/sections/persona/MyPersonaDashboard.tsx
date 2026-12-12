@@ -11,13 +11,13 @@ import {
 } from "lucide-react";
 import { useUser } from "@/providers/UserProvider";
 import useChatSessions from "@/hooks/useChatSessions";
-import { useProjectsContext } from "@/providers/ProjectsContext";
+import { useProjectsContext } from "@/lib/projects/providers";
 import { useAgents } from "@/lib/agents/hooks";
 import useShareableGroups from "@/hooks/useShareableGroups";
 import { useSettings } from "@/lib/settings/hooks";
-import { useLLMProviders } from "@/lib/languageModels/hooks";
-import { USER_ROLE_LABELS, UserPersonalization } from "@/lib/types";
-import { toast } from "@/hooks/useToast";
+import { useLanguageModels } from "@/lib/languageModels/hooks";
+import { UserPersonalization } from "@/lib/types";
+import { toast } from "@opal/layouts";
 import { cn } from "@opal/utils";
 import PersonaMindMap from "./PersonaMindMap";
 import KnowledgeBrainGraph from "./KnowledgeBrainGraph";
@@ -32,14 +32,14 @@ type UsageMetricTab = "requests" | "tokens" | "sessions";
 type KnowledgeViewTab = "persona" | "brain";
 
 export default function MyPersonaDashboard() {
-  const { user, refreshUser, updateUserPersonalization } = useUser();
+  const { user, isAdmin, refreshUser, updateUserPersonalization } = useUser();
   const settings = useSettings();
   const { chatSessions, refreshChatSessions } = useChatSessions();
   const { projects, allRecentFiles, fetchProjects } = useProjectsContext();
   const { agents } = useAgents();
   const { data: shareableGroups, refreshShareableGroups } =
     useShareableGroups();
-  const { llmProviders, defaultText } = useLLMProviders();
+  const { llmProviders, defaultText } = useLanguageModels();
 
   const [usageTab, setUsageTab] = useState<UsageMetricTab>("requests");
   const [knowledgeView, setKnowledgeView] =
@@ -63,7 +63,7 @@ export default function MyPersonaDashboard() {
     const providers = Array.isArray(llmProviders) ? llmProviders : [];
     const first = providers[0];
     return (
-      first?.model_configurations?.find((m) => m.is_visible)?.name ??
+      first?.model_configurations?.find((m) => m.is_enabled)?.name ??
       first?.model_configurations?.[0]?.name ??
       null
     );
@@ -103,7 +103,7 @@ export default function MyPersonaDashboard() {
   const orgName = deriveDomainOrg(user, settings.appName);
   const roleLabel =
     user?.personalization?.role?.trim() ||
-    (user?.role ? USER_ROLE_LABELS[user.role] : "Workspace Member");
+    (isAdmin ? "Admin" : "Workspace Member");
   const initials = displayName
     .split(/\s+/)
     .slice(0, 2)
@@ -131,6 +131,8 @@ export default function MyPersonaDashboard() {
   const currentPersonalization = useCallback((): UserPersonalization => {
     return {
       name: user?.personalization?.name ?? "",
+      preferred_name: user?.personalization?.preferred_name ?? "",
+      search_past_chats: user?.personalization?.search_past_chats ?? true,
       role: user?.personalization?.role ?? "",
       memories: [...(user?.personalization?.memories ?? [])],
       use_memories: user?.personalization?.use_memories ?? true,
@@ -183,14 +185,17 @@ export default function MyPersonaDashboard() {
     setSavingProfile(true);
     try {
       const base = currentPersonalization();
-      const updatedMemories = newMemoryText.trim()
-        ? [...base.memories, { id: null, content: newMemoryText.trim() }]
-        : base.memories;
+      // Memories are files that the assistant keeps; a fact the user types
+      // goes into the free-text preferences instead.
+      const newFact = newMemoryText.trim();
+      const updatedPreferences = newFact
+        ? [base.user_preferences.trim(), newFact].filter(Boolean).join("\n")
+        : base.user_preferences;
       await updateUserPersonalization({
         ...base,
         name: editName.trim(),
         role: editRole.trim(),
-        memories: updatedMemories,
+        user_preferences: updatedPreferences,
       });
       setEditingProfile(false);
       setNewMemoryText("");
@@ -319,7 +324,7 @@ export default function MyPersonaDashboard() {
             </div>
 
             <label className="flex flex-col gap-1 text-xs font-medium text-text-04">
-              <span>Add a Knowledge Memory Fact (optional)</span>
+              <span>Add a Preference for the Assistant (optional)</span>
               <div className="flex items-center gap-2">
                 <input
                   type="text"
@@ -371,8 +376,8 @@ export default function MyPersonaDashboard() {
             <span className="font-medium text-text-05 truncate">
               {user?.team_name && user.team_name !== "public"
                 ? user.team_name
-                : user?.role
-                  ? USER_ROLE_LABELS[user.role]
+                : isAdmin
+                  ? "Admin"
                   : "Standard"}
             </span>
           </div>

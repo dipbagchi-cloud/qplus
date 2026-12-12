@@ -1,20 +1,25 @@
 from unittest.mock import MagicMock
-from uuid import UUID
-from uuid import uuid4
+from uuid import UUID, uuid4
 
-from ee.onyx.server.scim.models import SCIM_ENTERPRISE_USER_SCHEMA
-from ee.onyx.server.scim.models import SCIM_USER_SCHEMA
-from ee.onyx.server.scim.models import ScimEmail
-from ee.onyx.server.scim.models import ScimGroupMember
-from ee.onyx.server.scim.models import ScimGroupResource
-from ee.onyx.server.scim.models import ScimMeta
-from ee.onyx.server.scim.models import ScimName
-from ee.onyx.server.scim.models import ScimUserGroupRef
-from ee.onyx.server.scim.models import ScimUserResource
-from ee.onyx.server.scim.providers.base import COMMON_IGNORED_PATCH_PATHS
-from ee.onyx.server.scim.providers.base import get_default_provider
-from ee.onyx.server.scim.providers.entra import _ENTRA_IGNORED_PATCH_PATHS
-from ee.onyx.server.scim.providers.entra import EntraProvider
+from ee.onyx.server.scim.models import (
+    SCIM_ENTERPRISE_USER_SCHEMA,
+    SCIM_USER_SCHEMA,
+    ScimEmail,
+    ScimGroupMember,
+    ScimGroupResource,
+    ScimMeta,
+    ScimName,
+    ScimUserGroupRef,
+    ScimUserResource,
+)
+from ee.onyx.server.scim.providers.base import (
+    COMMON_IGNORED_PATCH_PATHS,
+    get_default_provider,
+)
+from ee.onyx.server.scim.providers.entra import (
+    _ENTRA_IGNORED_PATCH_PATHS,
+    EntraProvider,
+)
 from ee.onyx.server.scim.providers.okta import OktaProvider
 
 
@@ -117,14 +122,13 @@ class TestOktaProvider:
         user = _make_mock_user(personal_name=None)
         result = provider.build_user_resource(user, None)
 
-        # Falls back to deriving name from email local part
         assert result.name == ScimName(
             givenName="test", familyName="", formatted="test"
         )
         assert result.displayName is None
 
     def test_build_user_resource_scim_username_preserves_case(self) -> None:
-        """When scim_username is set, userName and emails use original case."""
+        """userName keeps the IdP's case, emails reports the login email."""
         provider = OktaProvider()
         user = _make_mock_user(email="alice@example.com")
         result = provider.build_user_resource(
@@ -132,7 +136,7 @@ class TestOktaProvider:
         )
 
         assert result.userName == "Alice@Example.com"
-        assert result.emails[0].value == "Alice@Example.com"
+        assert result.emails[0].value == "alice@example.com"
 
     def test_build_user_resource_scim_username_none_falls_back(self) -> None:
         """When scim_username is None, userName falls back to user.email."""
@@ -180,7 +184,6 @@ class TestEntraProvider:
     def test_ignored_patch_paths(self) -> None:
         paths = EntraProvider().ignored_patch_paths
         assert paths == _ENTRA_IGNORED_PATCH_PATHS
-        # Enterprise extension URN is now handled (not ignored)
         assert paths >= COMMON_IGNORED_PATCH_PATHS
 
     def test_build_user_resource_includes_enterprise_schema(self) -> None:

@@ -1,8 +1,9 @@
 import "./globals.css";
 
+import type { Metadata } from "next";
 import { GTM_ENABLED, MODAL_ROOT_ID } from "@/lib/constants";
+import { generateFaviconMetadata } from "@/lib/app/svcSS";
 import AppProvider from "@/providers/AppProvider";
-import DynamicMetadata from "@/providers/DynamicMetadata";
 import { PHProvider } from "./providers";
 import {
   PostHogPageTracker,
@@ -11,75 +12,201 @@ import {
   WebVitals,
 } from "@/lib/analytics/shared";
 import Script from "next/script";
-import { Host_Grotesk, JetBrains_Mono, Newsreader } from "next/font/google";
-import { ThemeProvider } from "next-themes";
+import {
+  Atkinson_Hyperlegible_Next,
+  DM_Mono,
+  Hanken_Grotesk,
+  Host_Grotesk,
+  IBM_Plex_Serif,
+  JetBrains_Mono,
+  Newsreader,
+} from "next/font/google";
 import { WorkspaceThemeProvider } from "@/providers/WorkspaceThemeProvider";
+import { QCorePreloaderOverlay } from "@/components/QCorePreloader";
+import localFont from "next/font/local";
+import { ThemeProvider } from "next-themes";
 import { TooltipProvider } from "@radix-ui/react-tooltip";
 import StatsOverlayLoader from "@/components/dev/StatsOverlayLoader";
-import { cn } from "@opal/utils";
-import AppHealthBanner from "@/sections/AppHealthBanner";
-import LicenseExpiryBanner from "@/sections/LicenseExpiryBanner";
+import AppHealthBanner from "@/sections/banners/HealthBanner";
+import BannerQueue from "@/sections/banners/BannerQueue";
+import { AuthenticationShell } from "@/lib/auth/components";
 import ProductGatingWrapper from "@/providers/ProductGatingWrapper";
 import SWRConfigProvider from "@/providers/SWRConfigProvider";
-import { QCorePreloaderOverlay } from "@/components/QCorePreloader";
+import { NextIntlClientProvider } from "next-intl";
+import OpalStringsBridge from "@/i18n/OpalStringsBridge";
+import BrowserTimeZoneProvider from "@/i18n/BrowserTimeZoneProvider";
+import { getLocale, getMessages } from "next-intl/server";
+import { DirectionProvider } from "@radix-ui/react-direction";
+import { cookies } from "next/headers";
+import { htmlDirForLocale, messageLocale, type HtmlDir } from "@/i18n/config";
+import {
+  APPEARANCE_COOKIE_NAME,
+  appearanceAttributes,
+  parseAppearanceCookie,
+} from "@/lib/appearance/preferences";
 
+// The fallbacks after each loaded font in the --font-* variables on <html>
+// below. The per-locale CJK tail (--font-cjk-sans, globals.css) must come
+// before the generic, or the generic swallows every CJK codepoint. next/font
+// takes only literal options, so the fallbacks live here, not in its
+// `fallback` option.
+const SANS_FALLBACK =
+  "-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, var(--font-cjk-sans), sans-serif";
+const MONO_FALLBACK =
+  "SF Mono, Monaco, Cascadia Code, Roboto Mono, Consolas, Courier New, var(--font-cjk-sans), monospace";
+
+// Q.core brand fonts: Host Grotesk for the interface, Newsreader for
+// editorial headings and JetBrains Mono for code.
 const hostGrotesk = Host_Grotesk({
-  subsets: ["latin"],
   weight: ["400", "500", "600", "700"],
-  variable: "--font-host-grotesk",
+  subsets: ["latin"],
   display: "swap",
-  fallback: [
-    "-apple-system",
-    "BlinkMacSystemFont",
-    "Segoe UI",
-    "Roboto",
-    "sans-serif",
-  ],
 });
 
 const newsreader = Newsreader({
-  subsets: ["latin"],
   weight: ["400", "500", "600"],
   style: ["normal", "italic"],
-  variable: "--font-newsreader",
+  subsets: ["latin"],
   display: "swap",
-  fallback: ["Georgia", "serif"],
 });
 
 const jetbrainsMono = JetBrains_Mono({
   weight: ["400", "500", "600"],
   subsets: ["latin"],
-  variable: "--font-jetbrains-mono",
   display: "swap",
-  fallback: [
-    "SF Mono",
-    "Monaco",
-    "Cascadia Code",
-    "Roboto Mono",
-    "Consolas",
-    "monospace",
+});
+
+const hankenGrotesk = Hanken_Grotesk({
+  style: ["normal", "italic"],
+  subsets: ["latin"],
+  display: "swap",
+});
+
+const ibmPlexSerif = IBM_Plex_Serif({
+  weight: ["400", "600"],
+  style: ["normal", "italic"],
+  display: "swap",
+  preload: false,
+});
+
+// Interface font options (src/lib/appearance/preferences.ts). Not preloaded: a browser
+// downloads a font file only when rendered text uses its family, so users
+// who keep the default font never fetch these.
+const atkinsonHyperlegibleNext = Atkinson_Hyperlegible_Next({
+  style: ["normal", "italic"],
+  display: "swap",
+  preload: false,
+  // next/font has no fallback metrics for this family.
+  adjustFontFallback: false,
+});
+
+// Unmodified upstream files, SIL Open Font License 1.1 (fonts/opendyslexic/OFL.txt).
+const openDyslexic = localFont({
+  src: [
+    {
+      path: "./fonts/opendyslexic/OpenDyslexic-Regular.woff2",
+      weight: "400",
+      style: "normal",
+    },
+    {
+      path: "./fonts/opendyslexic/OpenDyslexic-Italic.woff2",
+      weight: "400",
+      style: "italic",
+    },
+    {
+      path: "./fonts/opendyslexic/OpenDyslexic-Bold.woff2",
+      weight: "700",
+      style: "normal",
+    },
+    {
+      path: "./fonts/opendyslexic/OpenDyslexic-BoldItalic.woff2",
+      weight: "700",
+      style: "italic",
+    },
   ],
+  // Scales the glyphs so the cap height and text width come close to Hanken
+  // Grotesk at the same font size; line heights and the presets stay as they
+  // are. globals.css tightens the spacing.
+  declarations: [{ prop: "size-adjust", value: "78%" }],
+  display: "swap",
+  preload: false,
+  // The generated fallback matches the unscaled font, so it would render
+  // larger than OpenDyslexic while the font loads.
+  adjustFontFallback: false,
+});
+
+const dmMono = DM_Mono({
+  weight: "400",
+  subsets: ["latin"],
+  display: "swap",
 });
 
 // force-dynamic prevents Next.js from statically prerendering pages at build
 // time — many child routes use cookies() which requires dynamic rendering.
-// This is safe because the layout itself has no server-side data fetching;
-// all data is fetched client-side via SWR in the provider tree.
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata(): Promise<Metadata> {
+  return { icons: await generateFaviconMetadata() };
+}
 
 interface LayoutProps {
   children: React.ReactNode;
 }
 
-export default function Layout({ children }: LayoutProps) {
+export default async function Layout({ children }: LayoutProps) {
+  // The runtime tag comes from the NEXT_LOCALE cookie, or the workspace
+  // default when there is none (see src/i18n/request.ts).
+  const locale = await getLocale();
+  const messages = await getMessages();
+  // <html lang> and the direction drop the numbering extension, which belongs
+  // to Intl, not the document. UserProvider refreshes when <html lang> differs
+  // from the effective language.
+  const language = messageLocale(locale);
+
+  const cookieStore = await cookies();
+  // The backend keeps this cookie in step with the saved preferences (see
+  // src/lib/appearance/preferences.ts), so the first paint already has the user's fonts.
+  const appearance = parseAppearanceCookie(
+    cookieStore.get(APPEARANCE_COOKIE_NAME)?.value
+  );
+
+  let dir: HtmlDir = htmlDirForLocale(language);
+  // Dev-only escape hatch so QA can preview either direction without
+  // switching account language: set an "onyx-dir" cookie to "rtl" or
+  // "ltr" (with path=/) and reload.
+  if (process.env.NODE_ENV === "development") {
+    const dirOverride = cookieStore.get("onyx-dir")?.value;
+    if (dirOverride === "rtl" || dirOverride === "ltr") {
+      dir = dirOverride;
+    }
+  }
+
   return (
     <html
-      lang="en"
-      className={cn(
-        hostGrotesk.variable,
-        newsreader.variable,
-        jetbrainsMono.variable
-      )}
+      lang={language}
+      dir={dir}
+      {...appearanceAttributes(appearance)}
+      // The app-wide font variables are composed here instead of with
+      // next/font's `variable` option: the CJK tail (--font-cjk-sans,
+      // globals.css) must vary with the locale, so the loaded-webfont chain
+      // and the tail have to be joined in one declaration. The interface and
+      // content font variables (tokens.css, globals.css) resolve through
+      // these, and Opal text presets, the font-interface/font-sans
+      // utilities and app CSS resolve through those.
+      style={
+        {
+          "--font-hanken-grotesk": `${hankenGrotesk.style.fontFamily}, ${SANS_FALLBACK}`,
+          "--font-ibm-plex-serif": `${ibmPlexSerif.style.fontFamily}, Georgia, serif`,
+          "--font-atkinson-hyperlegible-next": `${atkinsonHyperlegibleNext.style.fontFamily}, ${SANS_FALLBACK}`,
+          "--font-opendyslexic": `${openDyslexic.style.fontFamily}, ${SANS_FALLBACK}`,
+          // The "system" interface font (globals.css).
+          "--font-system": `system-ui, ${SANS_FALLBACK}`,
+          "--font-dm-mono": `${dmMono.style.fontFamily}, ${MONO_FALLBACK}`,
+          "--font-host-grotesk": `${hostGrotesk.style.fontFamily}, ${SANS_FALLBACK}`,
+          "--font-newsreader": `${newsreader.style.fontFamily}, Georgia, serif`,
+          "--font-jetbrains-mono": `${jetbrainsMono.style.fontFamily}, ${MONO_FALLBACK}`,
+        } as React.CSSProperties
+      }
       suppressHydrationWarning
     >
       <head>
@@ -87,9 +214,30 @@ export default function Layout({ children }: LayoutProps) {
           name="viewport"
           content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=0, interactive-widget=resizes-content"
         />
-        <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2" />
-        <link rel="alternate icon" href="/favicon.ico?v=2" />
-        <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" />
+
+        {/* When running inside the Tauri desktop wrapper on macOS, tag <html>
+            as desktop so the native title-bar reservation in
+            css/desktop-titlebar.css engages before paint. macOS is the only
+            platform with an overlay title bar (traffic lights float over the
+            content); Linux and Windows keep native window decorations, so
+            reserving the strip there would only push content down. Tauri
+            injects its IPC globals via an init script that runs before page
+            scripts, so this synchronous check sees them; the class then
+            persists across client-side navigations. No-op in a browser. */}
+        <Script
+          id="onyx-desktop-detector"
+          strategy="beforeInteractive"
+          dangerouslySetInnerHTML={{
+            __html: `
+              if (
+                ('__TAURI_INTERNALS__' in window || '__TAURI__' in window) &&
+                navigator.platform.startsWith('Mac')
+              ) {
+                document.documentElement.classList.add('onyx-desktop');
+              }
+            `,
+          }}
+        />
 
         {GTM_ENABLED && (
           <Script
@@ -108,40 +256,55 @@ export default function Layout({ children }: LayoutProps) {
         )}
       </head>
 
-      <body className="relative font-hanken antialiased selection:bg-[#343CED]/15 selection:text-[#343CED]">
-        <ThemeProvider
-          attribute="class"
-          defaultTheme="light"
-          enableSystem
-          disableTransitionOnChange
-        >
-          <WorkspaceThemeProvider>
-          <div className="text-text min-h-screen bg-background">
-            <TooltipProvider>
-              <PHProvider>
-                <SWRConfigProvider>
-                  <AppHealthBanner />
-                  <LicenseExpiryBanner />
-                  <AppProvider>
-                    <DynamicMetadata />
-                    <PostHogRuntimeInitializer />
-                    <CustomAnalyticsScript />
-                    <PostHogPageTracker />
-                    <QCorePreloaderOverlay />
-                    <div id={MODAL_ROOT_ID} className="h-screen w-screen">
-                      <ProductGatingWrapper>{children}</ProductGatingWrapper>
-                    </div>
-                    <WebVitals />
-                    {process.env.NEXT_PUBLIC_ENABLE_STATS === "true" && (
-                      <StatsOverlayLoader />
-                    )}
-                  </AppProvider>
-                </SWRConfigProvider>
-              </PHProvider>
-            </TooltipProvider>
-          </div>
-          </WorkspaceThemeProvider>
-        </ThemeProvider>
+      <body className="relative font-interface antialiased selection:bg-[#343CED]/15 selection:text-[#343CED]">
+        <NextIntlClientProvider locale={locale} messages={messages}>
+          <BrowserTimeZoneProvider>
+            <OpalStringsBridge>
+              {/* Radix reads direction from context, not the DOM, so popovers,
+              menus and roving focus need this alongside <html dir>. */}
+              <DirectionProvider dir={dir}>
+                <ThemeProvider
+                  attribute="class"
+                  defaultTheme="light"
+                  enableSystem
+                  disableTransitionOnChange
+                >
+                  <WorkspaceThemeProvider>
+                  <div className="text-text min-h-screen bg-background">
+                    <TooltipProvider>
+                      <PHProvider>
+                        <SWRConfigProvider>
+                          <AppHealthBanner />
+                          <BannerQueue />
+                          <AuthenticationShell>
+                            <AppProvider>
+                              <PostHogRuntimeInitializer />
+                              <CustomAnalyticsScript />
+                              <PostHogPageTracker />
+                              <QCorePreloaderOverlay />
+                              <div
+                                id={MODAL_ROOT_ID}
+                                className="h-screen w-screen"
+                              >
+                                <ProductGatingWrapper>
+                                  {children}
+                                </ProductGatingWrapper>
+                              </div>
+                              <WebVitals />
+                              {process.env.NEXT_PUBLIC_ENABLE_STATS ===
+                                "true" && <StatsOverlayLoader />}
+                            </AppProvider>
+                          </AuthenticationShell>
+                        </SWRConfigProvider>
+                      </PHProvider>
+                    </TooltipProvider>
+                  </div>
+                  </WorkspaceThemeProvider>
+                </ThemeProvider>
+              </DirectionProvider>
+            </OpalStringsBridge>
+          </BrowserTimeZoneProvider>
+        </NextIntlClientProvider>
       </body>
     </html>
   );

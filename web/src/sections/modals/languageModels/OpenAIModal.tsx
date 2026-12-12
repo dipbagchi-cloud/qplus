@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { useSWRConfig } from "swr";
 import {
   LLMProviderFormProps,
@@ -18,31 +19,62 @@ import {
   ModelAccessField,
   ModalWrapper,
 } from "@/sections/modals/languageModels/shared";
+import {
+  DefaultVoiceField,
+  toVoiceRequestValues,
+  voiceInitialValues,
+  voiceValidationShape,
+} from "@/sections/modals/languageModels/voice";
 import { InputDivider } from "@opal/layouts";
 import { refreshLlmProviderCaches } from "@/lib/languageModels/cache";
-import { toast } from "@/hooks/useToast";
+import { getProvider } from "@/lib/languageModels/utils";
 
+/**
+ * OpenAI's one provider: its chat, decision and voice (Whisper & TTS) models
+ * in one list, with the voice settings. Older OpenAI decision and voice rows
+ * keep their own modals.
+ */
 export default function OpenAIModal({
   variant = "llm-configuration",
   existingLlmProvider,
   shouldMarkAsDefault,
   onOpenChange,
   onSuccess,
+  analyticsSource,
 }: LLMProviderFormProps) {
+  const t = useTranslations("admin.languageModels.modals");
+  const tVoice = useTranslations("admin.voice");
   const isOnboarding = variant === "onboarding";
+  const voiceEntry = getProvider(LLMProviderName.OPENAI).voice;
   const { mutate } = useSWRConfig();
 
   const onClose = () => onOpenChange?.(false);
 
-  const initialValues = useInitialValues(
-    isOnboarding,
-    LLMProviderName.OPENAI,
-    existingLlmProvider
-  );
+  const initialValues = {
+    ...useInitialValues(
+      isOnboarding,
+      LLMProviderName.OPENAI,
+      existingLlmProvider
+    ),
+    ...voiceInitialValues(LLMProviderName.OPENAI, existingLlmProvider),
+  };
 
-  const validationSchema = buildValidationSchema(isOnboarding, {
+  const validationSchema = buildValidationSchema(t, isOnboarding, {
     apiKey: true,
+    extra: voiceValidationShape(
+      tVoice,
+      t,
+      LLMProviderName.OPENAI,
+      !!existingLlmProvider
+    ),
   });
+  // The voice settings fold into `voice_config`, as the voice modal saves them.
+  const toRequest = (formValues: typeof initialValues) =>
+    toVoiceRequestValues(
+      formValues,
+      LLMProviderName.OPENAI,
+      existingLlmProvider
+    );
 
   return (
     <ModalWrapper
@@ -53,12 +85,15 @@ export default function OpenAIModal({
       validationSchema={validationSchema}
       onSubmit={async (values, { setSubmitting, setStatus }) => {
         await submitProvider({
-          analyticsSource: isOnboarding
-            ? LLMProviderConfiguredSource.CHAT_ONBOARDING
-            : LLMProviderConfiguredSource.ADMIN_PAGE,
+          t,
+          analyticsSource:
+            analyticsSource ??
+            (isOnboarding
+              ? LLMProviderConfiguredSource.CHAT_ONBOARDING
+              : LLMProviderConfiguredSource.ADMIN_PAGE),
           providerName: LLMProviderName.OPENAI,
-          values,
-          initialValues,
+          values: toRequest(values),
+          initialValues: toRequest(initialValues),
           existingLlmProvider,
           shouldMarkAsDefault,
           setStatus,
@@ -69,11 +104,6 @@ export default function OpenAIModal({
               await onSuccess();
             } else {
               await refreshLlmProviderCaches(mutate);
-              toast.success(
-                existingLlmProvider
-                  ? "Provider updated successfully!"
-                  : "Provider enabled successfully!"
-              );
             }
           },
         });
@@ -89,7 +119,15 @@ export default function OpenAIModal({
       )}
 
       <InputDivider />
-      <ModelSelectionField shouldShowAutoUpdateToggle={true} />
+      <ModelSelectionField shouldShowAutoUpdateToggle />
+
+      {voiceEntry && (
+        <DefaultVoiceField
+          providerName={LLMProviderName.OPENAI}
+          entry={voiceEntry}
+          companyName="OpenAI"
+        />
+      )}
 
       {!isOnboarding && (
         <>

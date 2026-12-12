@@ -12,22 +12,24 @@ import io
 import json
 from collections.abc import AsyncIterator
 from enum import StrEnum
-from typing import Any
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import aiohttp
 
 from onyx.tracing.flows import LLMFlow
+from onyx.tracing.framework.create import ensure_trace
 from onyx.tracing.llm_utils import traced_llm_call
-from onyx.voice.interface import StreamingSynthesizerProtocol
-from onyx.voice.interface import StreamingTranscriberProtocol
-from onyx.voice.interface import TranscriptResult
-from onyx.voice.interface import VoiceProviderInterface
+from onyx.voice.interface import (
+    STREAM_FAILED_ERROR,
+    StreamingSynthesizerProtocol,
+    StreamingTranscriberProtocol,
+    TranscriptResult,
+    VoiceProviderInterface,
+)
 
 if TYPE_CHECKING:
     from openai import AsyncOpenAI
 
-# Default OpenAI API base URL
 DEFAULT_OPENAI_API_BASE = "https://api.openai.com"
 
 
@@ -91,6 +93,9 @@ class OpenAIStreamingTranscriber(StreamingTranscriberProtocol):
         # OpenAI keeps the WS open on protocol errors, so we cache the last
         # error event for callers to fail fast on a poisoned session.
         self._last_error: dict[str, Any] | None = None
+        self._stream_failed = False
+        self._cleanup_done = False
+        self._socket_closing = False
 
     async def connect(self) -> None:
         """Establish WebSocket connection to OpenAI Realtime API (GA shape)."""
@@ -133,7 +138,6 @@ class OpenAIStreamingTranscriber(StreamingTranscriberProtocol):
         await self._ws.send_str(json.dumps(config_message))
         self._logger.info("Sent config for model: %s", self.model)
 
-        # Start receiving transcripts
         self._receive_task = asyncio.create_task(self._receive_loop())
 
     async def _receive_loop(self) -> None:
@@ -148,12 +152,14 @@ class OpenAIStreamingTranscriber(StreamingTranscriberProtocol):
                     msg_type = data.get("type", "")
                     self._logger.debug("Received message type: %s", msg_type)
 
-                    # WS stays open on protocol errors — cache for callers.
+                    # The socket stays open on protocol errors, so the stream
+                    # ends here to report the failure without further delay.
                     if msg_type == OpenAIRealtimeMessageType.ERROR:
                         error = data.get("error", {})
                         self._last_error = error
                         self._logger.error("OpenAI error: %s", error)
-                        continue
+                        self._stream_failed = True
+                        break
 
                     # speech_started/stopped are no-ops on gpt-realtime-whisper
                     # (no server VAD) but kept defensively. buffer_committed
@@ -169,13 +175,11 @@ class OpenAIStreamingTranscriber(StreamingTranscriberProtocol):
                         self._logger.info("OpenAI: Audio buffer committed")
                         continue
 
-                    # Handle transcription events
                     if msg_type == OpenAIRealtimeMessageType.TRANSCRIPTION_DELTA:
                         delta = data.get("delta", "")
                         if delta:
                             self._logger.info("OpenAI: Transcription delta: %s", delta)
                             self._current_turn_transcript += delta
-                            # Show accumulated + current turn transcript
                             full_transcript = self._accumulated_transcript
                             if full_transcript and self._current_turn_transcript:
                                 full_transcript += " "
@@ -190,14 +194,11 @@ class OpenAIStreamingTranscriber(StreamingTranscriberProtocol):
                                 "OpenAI: Transcription completed (VAD turn end): %s...",
                                 transcript[:50],
                             )
-                            # This is the final transcript for this VAD turn
                             self._current_turn_transcript = transcript
-                            # Accumulate this turn's transcript
                             if self._accumulated_transcript:
                                 self._accumulated_transcript += " " + transcript
                             else:
                                 self._accumulated_transcript = transcript
-                            # Send with is_vad_end=True to trigger auto-send
                             await self._transcript_queue.put(
                                 TranscriptResult(
                                     text=self._accumulated_transcript,
@@ -209,20 +210,30 @@ class OpenAIStreamingTranscriber(StreamingTranscriberProtocol):
                         OpenAIRealtimeMessageType.SESSION_UPDATED,
                         OpenAIRealtimeMessageType.ITEM_CREATED,
                     ):
-                        # Log any other message types we might be missing
                         self._logger.info(
                             "OpenAI: Unhandled message type '%s': %s", msg_type, data
                         )
 
                 elif msg.type == aiohttp.WSMsgType.ERROR:
                     self._logger.error("WebSocket error: %s", self._ws.exception())
+                    self._stream_failed = True
                     break
                 elif msg.type == aiohttp.WSMsgType.CLOSED:
                     self._logger.info("WebSocket closed by server")
                     break
         except Exception as e:
+            self._stream_failed = True
             self._logger.error("Error in receive loop: %s", e)
         finally:
+            # The socket ends the message iterator on close, so a server close
+            # before the client closes the socket is an unexpected end. This
+            # includes the window where `close()` awaits the final transcript.
+            if not self._socket_closing:
+                self._stream_failed = True
+            if self._stream_failed or self._last_error:
+                await self._transcript_queue.put(
+                    TranscriptResult(error=STREAM_FAILED_ERROR)
+                )
             await self._transcript_queue.put(None)
 
     async def send_audio(self, chunk: bytes) -> None:
@@ -258,31 +269,40 @@ class OpenAIStreamingTranscriber(StreamingTranscriberProtocol):
             return TranscriptResult(text="", is_vad_end=False)
 
     async def close(self) -> str:
-        """Close session and return final transcript."""
-        self._closed = True
-        if self._ws:
-            # Sole trigger for the final TRANSCRIPTION_COMPLETED event
-            # (gpt-realtime-whisper has no server VAD).
-            try:
-                await self._ws.send_str(
-                    json.dumps({"type": "input_audio_buffer.commit"})
-                )
-            except Exception as e:
-                self._logger.debug("Error sending commit (may be expected): %s", e)
-
-            # Wait for *new* transcription to arrive (up to 5 seconds)
-            self._logger.info("Waiting for transcription to complete...")
-            transcript_before_commit = self._accumulated_transcript
-            for _ in range(50):  # 50 * 100ms = 5 seconds max
-                await asyncio.sleep(0.1)
-                if self._accumulated_transcript != transcript_before_commit:
-                    self._logger.info(
-                        "Got final transcript: %s...", self._accumulated_transcript[:50]
+        """Close session and return final transcript. Safe to call more than once."""
+        if self._cleanup_done:
+            return self._accumulated_transcript
+        if not self._closed:
+            self._closed = True
+            # A failed stream produces no further transcription, so the commit
+            # and its wait are skipped.
+            if self._ws and not self._failed():
+                try:
+                    await self._ws.send_str(
+                        json.dumps({"type": "input_audio_buffer.commit"})
                     )
-                    break
-            else:
-                self._logger.warning("Timed out waiting for transcription")
+                except Exception as e:
+                    self._logger.debug("Error sending commit (may be expected): %s", e)
 
+                self._logger.info("Waiting for transcription to complete...")
+                transcript_before_commit = self._accumulated_transcript
+                for _ in range(50):  # 50 * 100ms = 5 seconds max
+                    await asyncio.sleep(0.1)
+                    if self._failed():
+                        self._logger.warning("Stream failed while awaiting transcript")
+                        break
+                    if self._accumulated_transcript != transcript_before_commit:
+                        self._logger.info(
+                            "Got final transcript: %s...",
+                            self._accumulated_transcript[:50],
+                        )
+                        break
+                else:
+                    self._logger.warning("Timed out waiting for transcription")
+
+        # Cleanup repeats until it finishes, in case a call was cancelled midway.
+        self._socket_closing = True
+        if self._ws:
             await self._ws.close()
         if self._receive_task:
             self._receive_task.cancel()
@@ -292,10 +312,13 @@ class OpenAIStreamingTranscriber(StreamingTranscriberProtocol):
                 pass
         if self._session:
             await self._session.close()
+        self._cleanup_done = True
         return self._accumulated_transcript
 
+    def _failed(self) -> bool:
+        return self._stream_failed or self._last_error is not None
 
-# OpenAI available voices for TTS
+
 OPENAI_VOICES = [
     {"id": "alloy", "name": "Alloy"},
     {"id": "echo", "name": "Echo"},
@@ -309,11 +332,9 @@ OPENAI_VOICES = [
 # OPENAI_REALTIME_STT_MODEL regardless of selection.
 OPENAI_STT_MODELS = [
     {"id": "whisper-1", "name": "Whisper v1"},
-    {"id": "gpt-4o-transcribe", "name": "GPT-4o Transcribe"},
-    {"id": "gpt-4o-mini-transcribe", "name": "GPT-4o Mini Transcribe"},
+    {"id": "gpt-transcribe", "name": "GPT Transcribe"},
 ]
 
-# OpenAI available TTS models
 OPENAI_TTS_MODELS = [
     {"id": "tts-1", "name": "TTS-1 (Standard)"},
     {"id": "tts-1-hd", "name": "TTS-1 HD (High Quality)"},
@@ -332,7 +353,6 @@ def _create_wav_header(
     byte_rate = sample_rate * channels * bits_per_sample // 8
     block_align = channels * bits_per_sample // 8
 
-    # WAV header is 44 bytes
     header = struct.pack(
         "<4sI4s4sIHHIIHH4sI",
         b"RIFF",  # ChunkID
@@ -382,7 +402,6 @@ class OpenAIStreamingSynthesizer(StreamingSynthesizerProtocol):
         """Initialize HTTP session for TTS requests."""
         self._logger.info("OpenAIStreamingSynthesizer: connecting")
         self._session = aiohttp.ClientSession()
-        # Start background task to process text queue
         self._synthesis_task = asyncio.create_task(self._process_text_queue())
         self._logger.info("OpenAIStreamingSynthesizer: connected")
 
@@ -420,21 +439,37 @@ class OpenAIStreamingSynthesizer(StreamingSynthesizerProtocol):
         }
 
         try:
-            async with self._session.post(
-                url, headers=headers, json=payload
-            ) as response:
-                if response.status != 200:
-                    error_text = await response.text()
-                    self._logger.error("OpenAI TTS error: %s", error_text)
-                    return
+            with (
+                ensure_trace("voice_tts"),
+                traced_llm_call(
+                    flow=LLMFlow.TTS,
+                    model=self.model,
+                    provider="openai",
+                ) as span,
+            ):
+                try:
+                    async with self._session.post(
+                        url, headers=headers, json=payload
+                    ) as response:
+                        if response.status != 200:
+                            span.set_error(
+                                {
+                                    "message": f"Speech request returned HTTP {response.status}",
+                                    "data": None,
+                                }
+                            )
+                            error_text = await response.text()
+                            self._logger.error("OpenAI TTS error: %s", error_text)
+                            return
 
-                # Use 8192 byte chunks for smoother streaming
-                # (larger chunks = more complete MP3 frames, better playback)
-                async for chunk in response.content.iter_chunked(8192):
-                    if self._closed:
-                        break
-                    if chunk:
-                        await self._audio_queue.put(chunk)
+                        async for chunk in response.content.iter_chunked(8192):
+                            if self._closed:
+                                break
+                            if chunk:
+                                await self._audio_queue.put(chunk)
+                except Exception:
+                    span.set_error({"message": "Speech request failed", "data": None})
+                    raise
         except Exception as e:
             self._logger.error("OpenAIStreamingSynthesizer synthesis error: %s", e)
 
@@ -460,7 +495,6 @@ class OpenAIStreamingSynthesizer(StreamingSynthesizerProtocol):
         # Signal end of text input
         await self._text_queue.put(None)
 
-        # Wait for synthesis task to complete processing all text
         if self._synthesis_task and not self._synthesis_task.done():
             try:
                 await asyncio.wait_for(self._synthesis_task, timeout=60.0)
@@ -538,7 +572,6 @@ class OpenAIVoiceProvider(VoiceProviderInterface):
             audio_data = _create_wav_header(len(audio_data)) + audio_data
             audio_format = "wav"
 
-        # Create a file-like object from the audio bytes
         audio_file = io.BytesIO(audio_data)
         audio_file.name = f"audio.{audio_format}"
 
@@ -570,12 +603,8 @@ class OpenAIVoiceProvider(VoiceProviderInterface):
         """
         client = self._get_client()
 
-        # Clamp speed to valid range
         speed = max(0.25, min(4.0, speed))
 
-        # Use with_streaming_response for proper async streaming
-        # Using 8192 byte chunks for better streaming performance
-        # (larger chunks = fewer round-trips, more complete MP3 frames)
         with traced_llm_call(
             flow=LLMFlow.TTS,
             model=self.tts_model,
@@ -594,8 +623,7 @@ class OpenAIVoiceProvider(VoiceProviderInterface):
 
     async def validate_credentials(self) -> None:
         """Validate OpenAI API key by listing models."""
-        from openai import AuthenticationError
-        from openai import PermissionDeniedError
+        from openai import AuthenticationError, PermissionDeniedError
 
         client = self._get_client()
         try:
@@ -629,8 +657,6 @@ class OpenAIVoiceProvider(VoiceProviderInterface):
     async def create_streaming_transcriber(  # ty: ignore[invalid-method-override]
         self, _audio_format: str = "webm"
     ) -> OpenAIStreamingTranscriber:
-        # Streaming always uses OPENAI_REALTIME_STT_MODEL — other STT models
-        # are not Realtime-streamable.
         if not self.api_key:
             raise ValueError("API key required for streaming transcription")
         transcriber = OpenAIStreamingTranscriber(

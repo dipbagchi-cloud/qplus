@@ -1,30 +1,35 @@
 import json
-from typing import Any
-from typing import cast
-from typing import Literal
-from typing import TypedDict
+from typing import Any, Literal, TypedDict, cast
 from uuid import UUID
 
-import httpx
+import httpx2
+from pydantic import TypeAdapter
 
-from onyx.context.search.models import SavedSearchDoc
-from onyx.context.search.models import SearchDoc
+from onyx.chat.mention_models import Mention, RecordedMention
+from onyx.context.search.models import SavedSearchDoc, SearchDoc
 from onyx.file_store.models import FileDescriptor
 from onyx.llm.override_models import LLMOverride
-from onyx.server.query_and_chat.models import AUTO_PLACE_AFTER_LATEST_MESSAGE
-from onyx.server.query_and_chat.models import ChatSessionCreationRequest
-from onyx.server.query_and_chat.models import SendMessageRequest
+from onyx.server.query_and_chat.models import (
+    AUTO_PLACE_AFTER_LATEST_MESSAGE,
+    ChatSessionCreationRequest,
+    MessageOrigin,
+    SendMessageRequest,
+)
 from onyx.server.query_and_chat.streaming_models import StreamingType
+from onyx.tools.models import ToolOptions
+from onyx.tools.tool_implementations.sandbox.models import BrowserTarget
 from tests.integration.common_utils.constants import API_SERVER_URL
 from tests.integration.common_utils.http_client import client
-from tests.integration.common_utils.test_models import DATestChatMessage
-from tests.integration.common_utils.test_models import DATestChatSession
-from tests.integration.common_utils.test_models import DATestUser
-from tests.integration.common_utils.test_models import ErrorResponse
-from tests.integration.common_utils.test_models import StreamedResponse
-from tests.integration.common_utils.test_models import ToolCallDebug
-from tests.integration.common_utils.test_models import ToolName
-from tests.integration.common_utils.test_models import ToolResult
+from tests.integration.common_utils.test_models import (
+    DATestChatMessage,
+    DATestChatSession,
+    DATestUser,
+    ErrorResponse,
+    StreamedResponse,
+    ToolCallDebug,
+    ToolName,
+    ToolResult,
+)
 
 
 class StreamPacketObj(TypedDict, total=False):
@@ -40,6 +45,7 @@ class StreamPacketObj(TypedDict, total=False):
         "image_generation_heartbeat",
         "image_generation_final",
         "tool_call_debug",
+        "error",
     ]
     content: str
     final_documents: list[dict[str, Any]]
@@ -50,6 +56,10 @@ class StreamPacketObj(TypedDict, total=False):
     tool_call_id: str
     tool_name: str
     tool_args: dict[str, Any]
+    error: str
+    stack_trace: str
+    error_code: str | None
+    details: dict[str, Any] | None
 
 
 class PlacementData(TypedDict, total=False):
@@ -64,8 +74,11 @@ class StreamPacketData(TypedDict, total=False):
     """Structure for streaming response packets."""
 
     reserved_assistant_message_id: int
+    mentions: list[dict[str, str]]
     error: str
     stack_trace: str
+    error_code: str | None
+    details: dict[str, Any] | None
     obj: StreamPacketObj
     placement: PlacementData
 
@@ -101,12 +114,14 @@ class ChatSessionManager:
         user_performing_action: DATestUser,
         parent_message_id: int | None = None,
         file_descriptors: list[FileDescriptor] | None = None,
-        allowed_tool_ids: list[int] | None = None,
-        forced_tool_ids: list[int] | None = None,
+        tool_options: ToolOptions | None = None,
         chat_session: DATestChatSession | None = None,
-        mock_llm_response: str | None = None,
         deep_research: bool = False,
+        accepts_follow_ups: bool = False,
         llm_override: LLMOverride | None = None,
+        mentions: list[Mention] | None = None,
+        browser: BrowserTarget | None = None,
+        origin: MessageOrigin = MessageOrigin.UNSET,
     ) -> StreamedResponse:
         chat_message_req = SendMessageRequest(
             message=message,
@@ -117,11 +132,13 @@ class ChatSessionManager:
                 else AUTO_PLACE_AFTER_LATEST_MESSAGE
             ),
             file_descriptors=file_descriptors or [],
-            allowed_tool_ids=allowed_tool_ids,
-            forced_tool_id=forced_tool_ids[0] if forced_tool_ids else None,
-            mock_llm_response=mock_llm_response,
+            tool_options=tool_options,
             deep_research=deep_research,
+            accepts_follow_ups=accepts_follow_ups,
             llm_override=llm_override,
+            mentions=mentions or [],
+            browser=browser,
+            origin=origin,
         )
 
         with client.stream(
@@ -161,9 +178,7 @@ class ChatSessionManager:
         disconnect_after_packets: int = 0,
         parent_message_id: int | None = None,
         file_descriptors: list[FileDescriptor] | None = None,
-        allowed_tool_ids: list[int] | None = None,
-        forced_tool_ids: list[int] | None = None,
-        mock_llm_response: str | None = None,
+        tool_options: ToolOptions | None = None,
         deep_research: bool = False,
         llm_override: LLMOverride | None = None,
     ) -> None:
@@ -191,9 +206,7 @@ class ChatSessionManager:
                 else AUTO_PLACE_AFTER_LATEST_MESSAGE
             ),
             file_descriptors=file_descriptors or [],
-            allowed_tool_ids=allowed_tool_ids,
-            forced_tool_id=forced_tool_ids[0] if forced_tool_ids else None,
-            mock_llm_response=mock_llm_response,
+            tool_options=tool_options,
             deep_research=deep_research,
             llm_override=llm_override,
         )
@@ -218,7 +231,7 @@ class ChatSessionManager:
         return None
 
     @staticmethod
-    def analyze_response(response: httpx.Response) -> StreamedResponse:
+    def analyze_response(response: httpx2.Response) -> StreamedResponse:
         response_data = cast(
             list[StreamPacketData],
             [json.loads(line) for line in response.iter_lines() if line],
@@ -229,25 +242,32 @@ class ChatSessionManager:
         heartbeat_packets: list[StreamPacketData] = []
         full_message = ""
         assistant_message_id: int | None = None
+        mentions: list[RecordedMention] = []
         error = None
         ind: int
         for data in response_data:
             if reserved_id := data.get("reserved_assistant_message_id"):
                 assistant_message_id = reserved_id
+                mentions = TypeAdapter(list[RecordedMention]).validate_python(
+                    data["mentions"]
+                )
             elif data.get("error"):
                 error = ErrorResponse(
                     error=str(data["error"]),
                     stack_trace=str(data.get("stack_trace") or ""),
+                    error_code=data.get("error_code"),
+                    details=data.get("details") or {},
                 )
-            elif (error_obj := cast(dict[str, Any], data.get("obj") or {})) and (
-                error_obj.get("error")
-                or error_obj.get("type") == StreamingType.ERROR.value
-            ):
+            elif (error_obj := data.get("obj")) and error_obj.get(
+                "type"
+            ) == StreamingType.ERROR.value:
                 error = ErrorResponse(
                     error=str(error_obj.get("error") or "Streaming error"),
                     stack_trace=str(
                         error_obj.get("stack_trace") or data.get("stack_trace") or ""
                     ),
+                    error_code=error_obj.get("error_code"),
+                    details=error_obj.get("details") or {},
                 )
             elif (
                 (data_obj := data.get("obj"))
@@ -264,9 +284,7 @@ class ChatSessionManager:
                 )
                 is not None
             ):
-                packet_type_str = str(
-                    packet_type  # ty: ignore[possibly-unresolved-reference]
-                )
+                packet_type_str = str(packet_type)
                 if packet_type_str == StreamingType.MESSAGE_START.value:
                     final_docs = data_obj.get("final_documents")
                     if isinstance(final_docs, list):
@@ -280,19 +298,14 @@ class ChatSessionManager:
                         if data_obj.get("is_internet_search", False)
                         else ToolName.INTERNAL_SEARCH
                     )
-                    ind_to_tool_use[ind] = (  # type: ignore
-                        ToolResult(
-                            tool_name=tool_name,
-                        )
+                    ind_to_tool_use[ind] = ToolResult(
+                        tool_name=tool_name,
                     )
                 elif packet_type_str == StreamingType.IMAGE_GENERATION_START.value:
-                    ind_to_tool_use[ind] = (  # type: ignore
-                        ToolResult(
-                            tool_name=ToolName.IMAGE_GENERATION,
-                        )
+                    ind_to_tool_use[ind] = ToolResult(
+                        tool_name=ToolName.IMAGE_GENERATION,
                     )
-                elif packet_type_str == StreamingType.IMAGE_GENERATION_HEARTBEAT.value:
-                    # Track heartbeat packets for debugging/testing
+                elif packet_type_str == StreamingType.CHAT_HEARTBEAT.value:
                     heartbeat_packets.append(data)
                 elif packet_type_str == StreamingType.IMAGE_GENERATION_FINAL.value:
                     from tests.integration.common_utils.test_models import (
@@ -300,28 +313,22 @@ class ChatSessionManager:
                     )
 
                     images = data_obj.get("images", [])
-                    ind_to_tool_use[
-                        ind  # ty: ignore[possibly-unresolved-reference]
-                    ].images.extend([GeneratedImage(**img) for img in images])
+                    ind_to_tool_use[ind].images.extend(
+                        [GeneratedImage(**img) for img in images]
+                    )
                 elif packet_type_str == StreamingType.SEARCH_TOOL_QUERIES_DELTA.value:
-                    ind_to_tool_use[
-                        ind  # ty: ignore[possibly-unresolved-reference]
-                    ].queries.extend(data_obj.get("queries", []))
+                    ind_to_tool_use[ind].queries.extend(data_obj.get("queries", []))
                 elif packet_type_str == StreamingType.SEARCH_TOOL_DOCUMENTS_DELTA.value:
                     docs = []
                     for doc in data_obj.get("documents", []):
                         if "db_doc_id" in doc:
-                            # Already a SavedSearchDoc format
                             docs.append(SavedSearchDoc(**doc))
                         else:
-                            # SearchDoc format - Convert to SavedSearchDoc
                             search_doc = SearchDoc(**doc)
                             docs.append(
                                 SavedSearchDoc.from_search_doc(search_doc, db_doc_id=0)
                             )
-                    ind_to_tool_use[
-                        ind  # ty: ignore[possibly-unresolved-reference]
-                    ].documents.extend(docs)
+                    ind_to_tool_use[ind].documents.extend(docs)
                 elif packet_type_str == StreamingType.TOOL_CALL_DEBUG.value:
                     tool_call_debug.append(
                         ToolCallDebug(
@@ -332,18 +339,20 @@ class ChatSessionManager:
                             ),
                         )
                     )
-        # If there's an error, assistant_message_id might not be present
         if not assistant_message_id and not error:
             raise ValueError("Assistant message id not found")
         return StreamedResponse(
             full_message=full_message,
             assistant_message_id=assistant_message_id or -1,  # Use -1 for error cases
+            mentions=mentions,
             top_documents=top_documents,
             used_tools=list(ind_to_tool_use.values()),
             tool_call_debug=tool_call_debug,
-            heartbeat_packets=[
-                dict(packet)  # ty: ignore[no-matching-overload]
-                for packet in heartbeat_packets
+            heartbeat_packets=[dict(packet) for packet in heartbeat_packets],
+            packets=[
+                {"placement": dict(data["placement"]), "obj": dict(data["obj"])}
+                for data in response_data
+                if "obj" in data and "placement" in data
             ],
             error=error,
         )
@@ -367,6 +376,8 @@ class ChatSessionManager:
                 message=msg["message"],
                 message_type=msg.get("message_type"),
                 files=msg.get("files"),
+                mentions=msg.get("mentions", []),
+                reasoning_tokens=msg.get("reasoning_tokens"),
             )
             for msg in response.json()["messages"]
         ]
@@ -456,7 +467,6 @@ class ChatSessionManager:
             f"{API_SERVER_URL}/chat/get-chat-session/{chat_session.id}",
             headers=user_performing_action.headers,
         )
-        # Chat session should return 404 if it doesn't exist or is deleted
         return response.status_code == 404
 
     @staticmethod
@@ -469,14 +479,12 @@ class ChatSessionManager:
 
         Returns True if the chat session is soft deleted, False otherwise.
         """
-        # Try to get the chat session with include_deleted=true
         response = client.get(
             f"{API_SERVER_URL}/chat/get-chat-session/{chat_session.id}?include_deleted=true",
             headers=user_performing_action.headers,
         )
 
         if response.status_code == 200:
-            # Chat exists, check if it's marked as deleted
             chat_data = response.json()
             return chat_data.get("deleted", False) is True
         return False
@@ -491,7 +499,6 @@ class ChatSessionManager:
 
         Returns True if the chat session is hard deleted, False otherwise.
         """
-        # Try to get the chat session with include_deleted=true
         response = client.get(
             f"{API_SERVER_URL}/chat/get-chat-session/{chat_session.id}?include_deleted=true",
             headers=user_performing_action.headers,

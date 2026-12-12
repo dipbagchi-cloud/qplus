@@ -1,23 +1,28 @@
 import re
+from itertools import chain
 
 from sqlalchemy import text
+from sqlalchemy.engine import Engine
 
-from onyx.db.engine.sql_engine import get_session_with_shared_schema
-from onyx.db.engine.sql_engine import SqlEngine
-from shared_configs.configs import MULTI_TENANT
-from shared_configs.configs import POSTGRES_DEFAULT_SCHEMA
-from shared_configs.configs import TENANT_ID_PREFIX
+from onyx.db.engine.shard_registry import (
+    get_default_shard_name,
+    get_engine_for_shard,
+    get_shard_specs,
+)
+from onyx.db.engine.shard_routing import get_engine_for_tenant
+from shared_configs.configs import (
+    MULTI_TENANT,
+    POSTGRES_DEFAULT_SCHEMA,
+    TENANT_ID_PREFIX,
+    TENANT_TEMPLATE_SCHEMA,
+)
 
-# Regex pattern for valid tenant IDs:
-# - UUID format: tenant_xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-# - AWS instance ID format: tenant_i-xxxxxxxxxxxxxxxxx
-# - Staff dev tenant: tenant_dev
-# Also useful for not accidentally dropping `public` schema.
 TENANT_ID_PATTERN = re.compile(
     rf"^{re.escape(TENANT_ID_PREFIX)}("
     r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}"  # UUID
     r"|i-[a-f0-9]+"  # AWS instance ID
     r"|dev"  # staff dev tenant
+    r"|template(_[a-f0-9]{32})?"  # rollout template, and its parity scratch copies
     r")$"
 )
 
@@ -32,7 +37,7 @@ def validate_tenant_id(tenant_id: str) -> bool:
 
 
 def get_schemas_needing_migration(
-    tenant_schemas: list[str], head_rev: str
+    tenant_schemas: list[str], head_rev: str, shard_name: str
 ) -> list[str]:
     """Return only schemas whose current alembic version is not at head.
 
@@ -44,7 +49,9 @@ def get_schemas_needing_migration(
     if not tenant_schemas:
         return []
 
-    engine = SqlEngine.get_engine()
+    # Named rather than defaulted: alembic_version lives in the schema, so this has to
+    # read the database that actually holds these schemas.
+    engine = get_engine_for_shard(shard_name)
 
     with engine.connect() as conn:
         # Populate a temp input table with exactly the schemas we care about.
@@ -117,16 +124,10 @@ def get_schemas_needing_migration(
     return [s for s in tenant_schemas if version_by_schema.get(s) != head_rev]
 
 
-def get_all_tenant_ids() -> list[str]:
-    """Returning [None] means the only tenant is the 'public' or self hosted tenant."""
-
-    tenant_ids: list[str]
-
-    if not MULTI_TENANT:
-        return [POSTGRES_DEFAULT_SCHEMA]
-
-    with get_session_with_shared_schema() as session:
-        result = session.execute(
+def _tenant_schemas_on(engine: Engine) -> list[str]:
+    """Tenant schemas physically present in one database."""
+    with engine.connect() as connection:
+        result = connection.execute(
             text(
                 """
                 SELECT schema_name
@@ -135,9 +136,107 @@ def get_all_tenant_ids() -> list[str]:
             ),
             {"default_schema": POSTGRES_DEFAULT_SCHEMA},
         )
-        tenant_ids = [row[0] for row in result]
+        return [row[0] for row in result if validate_tenant_id(row[0])]
 
-    valid_tenants = [
-        tenant for tenant in tenant_ids if tenant is None or validate_tenant_id(tenant)
-    ]
-    return valid_tenants
+
+def tenant_schema_exists(tenant_id: str) -> bool:
+    """Whether the database that holds this tenant's data has its schema. A
+    tenant whose data was deleted has no schema."""
+    with get_engine_for_tenant(tenant_id).connect() as connection:
+        result = connection.execute(
+            text(
+                "SELECT 1 FROM information_schema.schemata WHERE schema_name = :schema_name"
+            ),
+            {"schema_name": tenant_id},
+        )
+        return result.first() is not None
+
+
+def count_tenant_schemas_on_shard(shard_name: str) -> int:
+    """How many tenant schemas one shard is holding.
+
+    Counted per shard rather than through `get_tenant_ids_by_shard` so a caller can
+    isolate a failure to the shard that caused it, instead of losing every count when
+    one database is unreachable.
+    """
+    return len(_tenant_schemas_on(get_engine_for_shard(shard_name)))
+
+
+def get_tenant_ids_by_shard() -> dict[str, list[str]]:
+    """Tenant schemas on each configured shard, keyed by shard name.
+
+    Grouped by where a schema physically lives rather than by what `tenant_shard` says,
+    because the callers that need the grouping — migrations — must reach the database
+    actually holding the schema. A tenant mid-copy appears under both its old and its
+    new shard, which is the safe way round: it gets migrated in both places.
+    """
+    if not MULTI_TENANT:
+        return {get_default_shard_name(): [POSTGRES_DEFAULT_SCHEMA]}
+
+    return {
+        shard_name: _tenant_schemas_on(get_engine_for_shard(shard_name))
+        for shard_name in sorted(get_shard_specs())
+    }
+
+
+def get_shards_holding_schema(tenant_id: str) -> list[str]:
+    """Shards whose database has this tenant's schema, read from each database
+    rather than from `tenant_shard`. Normally one; two during a shard move."""
+    if not validate_tenant_id(tenant_id):
+        raise ValueError(f"Invalid tenant_id format: {tenant_id}")
+
+    shards: list[str] = []
+    for shard_name in sorted(get_shard_specs()):
+        with get_engine_for_shard(shard_name).connect() as connection:
+            found = connection.execute(
+                text("SELECT 1 FROM pg_namespace WHERE nspname = :schema_name"),
+                {"schema_name": tenant_id},
+            ).first()
+        if found is not None:
+            shards.append(shard_name)
+    return shards
+
+
+def drop_schema_on_every_shard(tenant_id: str) -> list[str]:
+    """Drop the tenant's schema from every shard whose database has it, and
+    return those shards. The id is validated first, since a schema name cannot
+    be a SQL parameter."""
+    shards = get_shards_holding_schema(tenant_id)
+    for shard_name in shards:
+        with get_engine_for_shard(shard_name).connect() as connection:
+            with connection.begin():
+                # A session that holds a lock on a tenant table would otherwise
+                # keep the drop waiting with no end.
+                connection.execute(text("SET LOCAL lock_timeout = '30s'"))
+                connection.execute(text("SET LOCAL statement_timeout = '2min'"))
+                connection.execute(text(f'DROP SCHEMA IF EXISTS "{tenant_id}" CASCADE'))
+    return shards
+
+
+def get_all_tenant_ids() -> list[str]:
+    """Every tenant, across every shard.
+
+    Returning [POSTGRES_DEFAULT_SCHEMA] means the only tenant is the 'public' or self
+    hosted tenant. Enumerating a single shard would silently drop every tenant that has
+    been moved off it — they would keep working, but stop being scheduled any work.
+    """
+    if not MULTI_TENANT:
+        return [POSTGRES_DEFAULT_SCHEMA]
+
+    return sorted(
+        {
+            tenant_id
+            for tenant_id in chain.from_iterable(get_tenant_ids_by_shard().values())
+            if not tenant_id.startswith(TENANT_TEMPLATE_SCHEMA)
+        }
+    )
+
+
+def get_template_shards() -> list[str]:
+    """Shards holding a rollout template. Every shard has its own copy under one
+    name, so maintenance that must reach them, such as key rotation, goes by shard."""
+    return sorted(
+        shard_name
+        for shard_name, tenant_ids in get_tenant_ids_by_shard().items()
+        if TENANT_TEMPLATE_SCHEMA in tenant_ids
+    )

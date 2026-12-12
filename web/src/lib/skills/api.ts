@@ -6,166 +6,356 @@
  * them to `toast.error` directly.
  */
 
+import { downloadFile } from "@/lib/download";
+import { errorHandlingFetchWith, FetchError } from "@/lib/fetcher";
+import type {
+  PluginUploadPreview,
+  PluginUploadTarget,
+} from "@/lib/plugins/types";
 import type {
   CustomSkill,
-  SkillsList,
-} from "@/refresh-pages/admin/SkillsPage/interfaces";
+  GitHubSkillsImportResult,
+  OrganizationLibraryDefaultAccess,
+  OrganizationLibraryDefaultPolicy,
+  Skill,
+  SkillBundleContents,
+  SkillEditableDetail,
+  SkillSharePermission,
+  SkillInstallationPolicy,
+} from "@/lib/skills/types";
+import { SWR_KEYS } from "@/lib/swr-keys";
 
-async function readErrorDetail(res: Response): Promise<string> {
-  try {
-    const body = await res.json();
-    if (typeof body?.detail === "string") return body.detail;
-    if (Array.isArray(body?.detail) && body.detail[0]?.msg)
-      return body.detail[0].msg;
-  } catch {
-    // fall through
+type HttpMethod = "POST" | "PUT" | "PATCH" | "DELETE";
+
+interface SkillEnabledRequest {
+  enabled: boolean;
+}
+
+interface SkillOwnershipTransfer {
+  new_owner_user_id: string;
+  name?: string;
+}
+
+interface SkillBaseVersionRequest {
+  base_version_id: string;
+}
+
+interface SkillReviewDenyRequest {
+  reason: string | null;
+}
+
+interface OrganizationLibraryDefaultAccessRequest {
+  installation_policy: OrganizationLibraryDefaultPolicy;
+}
+
+type SkillRequestBody =
+  | FormData
+  | BulkSkillRequest
+  | SkillEnabledRequest
+  | PatchPluginInput
+  | PluginShareUpdatePayload
+  | SkillOwnershipTransfer
+  | SkillBaseVersionRequest
+  | SkillReviewDenyRequest
+  | OrganizationLibraryDefaultAccessRequest;
+
+function send<T>(
+  url: string,
+  method: HttpMethod,
+  body?: SkillRequestBody
+): Promise<T> {
+  if (body === undefined) return errorHandlingFetchWith<T>(url, { method });
+  if (body instanceof FormData) {
+    return errorHandlingFetchWith<T>(url, { method, body });
   }
-  return `Request failed (${res.status})`;
+  return errorHandlingFetchWith<T>(url, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
 }
 
-async function handle<T>(res: Response): Promise<T> {
-  if (!res.ok) {
-    throw new Error(await readErrorDetail(res));
+function pluginUrl(pluginId: string): string {
+  return `${SWR_KEYS.userSkills}/${pluginId}`;
+}
+
+export async function uploadSkillBundles(
+  bundles: File[],
+  sharing?: PluginShareUpdatePayload
+): Promise<GitHubSkillsImportResult> {
+  const form = new FormData();
+  for (const bundle of bundles) form.append("bundles", bundle);
+  if (sharing) form.append("sharing", JSON.stringify(sharing));
+  return send(`${SWR_KEYS.userSkills}/skill-bundles`, "POST", form);
+}
+
+export type BulkSkillRequest = {
+  skill_ids: string[];
+} & (
+  | { action: "share"; sharing: PluginShareUpdatePayload }
+  | { action: "enable" | "disable" | "delete" }
+);
+
+export interface BulkSkillResult {
+  succeeded: string[];
+  failed: { skill_id: string; detail: string }[];
+}
+
+export async function bulkUpdateSkills(
+  request: BulkSkillRequest
+): Promise<BulkSkillResult> {
+  const result: BulkSkillResult = { succeeded: [], failed: [] };
+  const batchSize = 500;
+  for (let offset = 0; offset < request.skill_ids.length; offset += batchSize) {
+    const skill_ids = request.skill_ids.slice(offset, offset + batchSize);
+    try {
+      const batch = await send<BulkSkillResult>(
+        `${SWR_KEYS.userSkills}/bulk`,
+        "POST",
+        { ...request, skill_ids }
+      );
+      result.succeeded.push(...batch.succeeded);
+      result.failed.push(...batch.failed);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      result.failed.push(
+        ...skill_ids.map((skill_id) => ({ skill_id, detail }))
+      );
+    }
   }
-  if (res.status === 204) {
-    return undefined as T;
-  }
-  return (await res.json()) as T;
+  return result;
 }
 
-// ---------------------------------------------------------------------------
-// Reads — both list endpoints are served by useSWR; these are kept here for
-// places that need an imperative fetch (e.g. after a mutation that touches a
-// non-list cache).
-// ---------------------------------------------------------------------------
-
-export async function fetchAdminSkills(): Promise<SkillsList> {
-  const res = await fetch("/api/admin/skills");
-  return handle<SkillsList>(res);
+interface PluginUploadOptions {
+  /** Binds the upload to that plugin: it adds a version to it. */
+  pluginId?: string;
+  /** Names a new plugin. The manifest name is the default. */
+  name?: string;
 }
 
-export async function fetchUserSkills(): Promise<SkillsList> {
-  const res = await fetch("/api/skills");
-  return handle<SkillsList>(res);
+function pluginUploadForm(
+  bundle: File,
+  saveAsNew: boolean,
+  { pluginId, name }: PluginUploadOptions
+): FormData {
+  const form = new FormData();
+  form.append("bundle", bundle);
+  form.append("save_as_new", String(saveAsNew));
+  if (pluginId) form.append("plugin_id", pluginId);
+  if (name) form.append("name", name);
+  return form;
 }
 
-// ---------------------------------------------------------------------------
-// Mutations
-// ---------------------------------------------------------------------------
+export async function inspectPluginUpload(
+  bundle: File,
+  saveAsNew: boolean,
+  options: PluginUploadOptions = {}
+): Promise<PluginUploadPreview> {
+  return send(
+    `${SWR_KEYS.userSkills}/upload/inspect`,
+    "POST",
+    pluginUploadForm(bundle, saveAsNew, options)
+  );
+}
+
+export interface PluginUploadResult {
+  target: PluginUploadTarget;
+  plugin: CustomSkill;
+  enabled: boolean;
+  unchanged: boolean;
+}
+
+export async function savePluginUpload(
+  bundle: File,
+  saveAsNew: boolean,
+  options: PluginUploadOptions = {}
+): Promise<PluginUploadResult> {
+  return send(
+    `${SWR_KEYS.userSkills}/upload`,
+    "POST",
+    pluginUploadForm(bundle, saveAsNew, options)
+  );
+}
 
 export interface CreateCustomSkillInput {
-  bundle: File;
-  is_public: boolean;
-  group_ids: number[];
+  name: string;
+  description: string;
+  instructions_markdown: string;
+  sharing?: PluginShareUpdatePayload;
 }
 
-export async function createCustomSkill(
-  input: CreateCustomSkillInput
-): Promise<CustomSkill> {
+export async function createCustomSkillFromEditor(
+  input: CreateCustomSkillInput,
+  upload?: File
+): Promise<SkillEditableDetail> {
   const form = new FormData();
-  form.append("is_public", String(input.is_public));
-  form.append("group_ids", JSON.stringify(input.group_ids));
-  form.append("bundle", input.bundle);
+  form.append("name", input.name);
+  form.append("description", input.description);
+  form.append("instructions_markdown", input.instructions_markdown);
+  if (input.sharing) form.append("sharing", JSON.stringify(input.sharing));
+  if (upload) form.append("upload", upload);
 
-  const res = await fetch("/api/admin/skills/custom", {
-    method: "POST",
-    body: form,
-  });
-  return handle<CustomSkill>(res);
+  return send(`${SWR_KEYS.userSkills}/editor`, "POST", form);
 }
 
-export interface PatchCustomSkillInput {
-  is_public?: boolean;
-  enabled?: boolean;
+/** The plugin name that a 409 refused because its marketplace holds it. */
+export function takenPluginName(error: unknown): string | null {
+  if (!(error instanceof FetchError) || error.status !== 409) return null;
+  return error.info?.taken_name ?? null;
 }
 
-export async function patchCustomSkill(
-  skillId: string,
-  patch: PatchCustomSkillInput
-): Promise<CustomSkill> {
-  const res = await fetch(`/api/admin/skills/custom/${skillId}`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(patch),
-  });
-  return handle<CustomSkill>(res);
+export function isSkillVersionStale(error: unknown): boolean {
+  return (
+    error instanceof FetchError &&
+    error.info?.error_code === "PLUGIN_VERSION_STALE"
+  );
 }
 
-export async function replaceCustomSkillBundle(
-  skillId: string,
-  bundle: File
-): Promise<CustomSkill> {
-  const form = new FormData();
-  form.append("bundle", bundle);
-  const res = await fetch(`/api/admin/skills/custom/${skillId}/bundle`, {
-    method: "PUT",
-    body: form,
-  });
-  return handle<CustomSkill>(res);
+export interface PatchPluginInput {
+  description?: string;
+  instructions_markdown?: string;
+  public_permission?: SkillSharePermission | null;
+  /** The version the edit starts from. A newer saved version gives a 409. */
+  base_version_id?: string | null;
 }
 
-export async function replaceCustomSkillGrants(
-  skillId: string,
-  groupIds: number[]
-): Promise<CustomSkill> {
-  const res = await fetch(`/api/admin/skills/custom/${skillId}/grants`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ group_ids: groupIds }),
-  });
-  return handle<CustomSkill>(res);
-}
-
-export async function deleteCustomSkill(skillId: string): Promise<void> {
-  const res = await fetch(`/api/admin/skills/custom/${skillId}`, {
-    method: "DELETE",
-  });
-  await handle<void>(res);
-}
-
-// ---------------------------------------------------------------------------
-// Personal (user-level) skill mutations
-// ---------------------------------------------------------------------------
-
-export async function createUserSkill(bundle: File): Promise<CustomSkill> {
-  const form = new FormData();
-  form.append("bundle", bundle);
-
-  const res = await fetch("/api/skills/custom", {
-    method: "POST",
-    body: form,
-  });
-  return handle<CustomSkill>(res);
-}
-
-export async function replaceUserSkillBundle(
-  skillId: string,
-  bundle: File
-): Promise<CustomSkill> {
-  const form = new FormData();
-  form.append("bundle", bundle);
-  const res = await fetch(`/api/skills/custom/${skillId}/bundle`, {
-    method: "PUT",
-    body: form,
-  });
-  return handle<CustomSkill>(res);
-}
-
-export async function patchUserSkill(
+export async function setSkillEnabled(
   skillId: string,
   enabled: boolean
-): Promise<CustomSkill> {
-  const res = await fetch(`/api/skills/custom/${skillId}`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ enabled }),
-  });
-  return handle<CustomSkill>(res);
+): Promise<Skill> {
+  return send(`${SWR_KEYS.userSkill(skillId)}/enabled`, "PUT", { enabled });
 }
 
-export async function deleteUserSkill(skillId: string): Promise<void> {
-  const res = await fetch(`/api/skills/custom/${skillId}`, {
-    method: "DELETE",
+export interface PluginGroupSettingPayload {
+  group_id: number;
+  /** Null: the group uses the organization setting. */
+  installation_policy: SkillInstallationPolicy | null;
+}
+
+export interface PluginShareUpdatePayload {
+  /** Null: no own setting, so Default access applies. */
+  installation_policy?: SkillInstallationPolicy | null;
+  user_shares?: {
+    user_id: string;
+    permission: SkillSharePermission;
+  }[];
+  group_shares?: {
+    group_id: number;
+    permission: SkillSharePermission;
+  }[];
+  public_permission?: SkillSharePermission | null;
+  group_settings?: PluginGroupSettingPayload[];
+}
+
+export async function uploadPluginFiles(
+  pluginId: string,
+  upload: File,
+  baseVersionId?: string | null
+): Promise<SkillEditableDetail> {
+  const form = new FormData();
+  form.append("upload", upload);
+  if (baseVersionId) form.append("base_version_id", baseVersionId);
+  return send(`${pluginUrl(pluginId)}/files`, "POST", form);
+}
+
+export async function inspectSkillBundle(
+  upload: File
+): Promise<SkillBundleContents> {
+  const form = new FormData();
+  form.append("upload", upload);
+  return send(`${SWR_KEYS.userSkills}/skill-bundle/inspect`, "POST", form);
+}
+
+export async function removePluginFile(
+  pluginId: string,
+  path: string,
+  baseVersionId?: string | null
+): Promise<SkillEditableDetail> {
+  const params = new URLSearchParams({ path });
+  if (baseVersionId) params.set("base_version_id", baseVersionId);
+  return send(`${pluginUrl(pluginId)}/files?${params.toString()}`, "DELETE");
+}
+
+export async function patchPlugin(
+  pluginId: string,
+  patch: PatchPluginInput
+): Promise<CustomSkill> {
+  return send(pluginUrl(pluginId), "PATCH", patch);
+}
+
+export async function updatePluginShares(
+  pluginId: string,
+  payload: PluginShareUpdatePayload
+): Promise<CustomSkill> {
+  return send(SWR_KEYS.pluginSharing(pluginId), "PATCH", payload);
+}
+
+export async function transferPluginOwnership(
+  pluginId: string,
+  payload: SkillOwnershipTransfer
+): Promise<CustomSkill> {
+  return send(`${pluginUrl(pluginId)}/transfer-ownership`, "POST", payload);
+}
+
+export async function restorePluginVersion(
+  pluginId: string,
+  versionId: string,
+  baseVersionId: string
+): Promise<SkillEditableDetail> {
+  return send(
+    `${SWR_KEYS.pluginVersion(pluginId, versionId)}/restore`,
+    "POST",
+    {
+      base_version_id: baseVersionId,
+    }
+  );
+}
+
+/** Downloads the ZIP of one version as `<name>-v<number>.zip`. */
+export function downloadPluginVersion(
+  pluginId: string,
+  name: string,
+  version: { id: string; version_number: number }
+): void {
+  downloadFile(`${name}-v${version.version_number}.zip`, {
+    url: `${SWR_KEYS.pluginVersion(pluginId, version.id)}/bundle`,
   });
-  await handle<void>(res);
+}
+
+/** Publish the current version: a first publish, or a publish update. Under
+ * the Publishing setting this can make a review request instead. */
+export async function publishPlugin(
+  pluginId: string,
+  baseVersionId: string
+): Promise<CustomSkill> {
+  return send(`${pluginUrl(pluginId)}/publish`, "POST", {
+    base_version_id: baseVersionId,
+  });
+}
+
+/** A denial can carry a reason for the user who made the request. */
+export async function reviewPluginVersion(
+  pluginId: string,
+  versionId: string,
+  decision: "approve" | "deny",
+  reason?: string
+): Promise<CustomSkill> {
+  return send(
+    `${SWR_KEYS.pluginVersion(pluginId, versionId)}/${decision}`,
+    "POST",
+    decision === "deny" ? { reason: reason ?? null } : undefined
+  );
+}
+
+export async function deletePlugin(pluginId: string): Promise<void> {
+  await send<null>(pluginUrl(pluginId), "DELETE");
+}
+
+/** Set the install setting of every published skill with no own setting. */
+export async function setOrganizationLibraryDefaultAccess(
+  policy: OrganizationLibraryDefaultPolicy
+): Promise<OrganizationLibraryDefaultAccess> {
+  return send(SWR_KEYS.organizationLibraryDefaultAccess, "PUT", {
+    installation_policy: policy,
+  });
 }

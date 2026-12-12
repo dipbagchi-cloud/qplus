@@ -1,6 +1,11 @@
 "use client";
 
-import Logo from "@/refresh-components/Logo";
+import { FoldableLogo } from "@/lib/app/components";
+import { Section } from "@opal/layouts";
+import { Text } from "@opal/components";
+import { SvgEyeClosed } from "@opal/icons";
+import { useIncognito } from "@/providers/IncognitoProvider";
+import { useTranslations } from "next-intl";
 import {
   getRandomGreeting,
   GREETING_MESSAGES,
@@ -179,6 +184,8 @@ export default function WelcomeMessage({
   const settings = useSettings();
   const { user } = useUser();
 
+  const t = useTranslations("chat.welcome");
+  const { incognitoEnabled } = useIncognito();
   const [greeting, setGreeting] = useState(GREETING_MESSAGES[0]);
   const timeGreeting = useSyncExternalStore(
     () => () => {},
@@ -331,6 +338,25 @@ export default function WelcomeMessage({
     }
   }, [settings.enterprise?.custom_greeting_message]);
 
+  if (incognitoEnabled) {
+    return (
+      <div data-testid="chat-intro" className="flex justify-center w-full">
+        <Section
+          data-testid="incognito-intro"
+          flexDirection="column"
+          alignItems="start"
+          gap={0.5}
+          width="fit"
+        >
+          <SvgEyeClosed size={32} className="text-text-04" />
+          <Text as="p" dir="auto" font="heading-headline" color="text-05">
+            {t("incognito.title")}
+          </Text>
+        </Section>
+      </div>
+    );
+  }
+
   if (!isDefaultAgent && !agent) return null;
 
   const firstName = resolveFirstName(user?.personalization?.name, user?.email);
@@ -391,7 +417,7 @@ export default function WelcomeMessage({
 
         {isDefaultAgent ? (
           <div data-testid="onyx-logo">
-            <Logo folded size={32} />
+            <FoldableLogo folded size={32} />
           </div>
         ) : (
           agent && (

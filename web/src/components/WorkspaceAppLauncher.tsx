@@ -22,7 +22,6 @@ import {
 import { Popover } from "@opal/components";
 import { useUser } from "@/providers/UserProvider";
 import { useSettings } from "@/lib/settings/hooks";
-import { UserRole } from "@/lib/types";
 import { cn } from "@opal/utils";
 
 interface LauncherTile {
@@ -36,12 +35,10 @@ interface LauncherTile {
 export default function WorkspaceAppLauncher() {
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
-  const { user } = useUser();
+  const { user, isAdmin, hasAdminAccess } = useUser();
   const settings = useSettings();
 
-  const isAdmin = user?.role === UserRole.ADMIN;
-  const isCurator =
-    user?.role === UserRole.CURATOR || user?.role === UserRole.GLOBAL_CURATOR;
+  const isCurator = hasAdminAccess && !isAdmin;
 
   const tiles: LauncherTile[] = [
     {
@@ -74,7 +71,7 @@ export default function WorkspaceAppLauncher() {
     },
     {
       label: "Connectors",
-      href: "/app/settings/connectors",
+      href: "/app/settings/third-party-access",
       icon: Cable,
       bgClass: "bg-[#FFF3E0] dark:bg-[#3F2A12]",
       iconClass: "text-[#D97706] dark:text-[#FBBF24]",
@@ -88,7 +85,7 @@ export default function WorkspaceAppLauncher() {
     },
     {
       label: "Settings",
-      href: "/app/settings/general",
+      href: "/app/settings/account",
       icon: Settings,
       bgClass: "bg-[#EFEBE0] dark:bg-[#2A2A35]",
       iconClass: "text-[#242422] dark:text-white/85",
@@ -120,7 +117,7 @@ export default function WorkspaceAppLauncher() {
           label: isAdmin ? "Admin" : "Curator",
           href: isCurator
             ? "/admin/agents"
-            : "/admin/configuration/language-models",
+            : "/admin/default-models",
           icon: Bot,
           bgClass: "bg-[#0A0A0A] dark:bg-white",
           iconClass: "text-[#D8FD49] dark:text-[#0A0A0A]",
@@ -165,7 +162,7 @@ export default function WorkspaceAppLauncher() {
               </span>
             </div>
             <Link
-              href="/app/settings/general"
+              href="/app/settings/account"
               onClick={() => setOpen(false)}
               className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-background-tint-01 hover:bg-background-tint-02 text-text-03 hover:text-text-05 transition-colors"
               title="Customize workspace"

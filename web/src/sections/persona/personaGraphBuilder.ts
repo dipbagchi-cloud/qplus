@@ -1,8 +1,14 @@
-import { ChatSession } from "@/app/app/interfaces";
+import { ChatSession } from "@/app/app/types";
 import { MinimalAgent } from "@/lib/agents/types";
-import { Project, ProjectFile } from "@/app/app/projects/projectsService";
+import type { Project, ProjectFile } from "@/lib/projects/types";
 import { MinimalUserGroupSnapshot } from "@/hooks/useShareableGroups";
-import { USER_ROLE_LABELS, User } from "@/lib/types";
+import { Permission, User } from "@/lib/types";
+
+function isAdminUser(user: User | null | undefined): boolean {
+  return (user?.effective_permissions ?? []).includes(
+    Permission.FULL_ADMIN_PANEL_ACCESS
+  );
+}
 
 export type BrainCategory =
   | "people"
@@ -242,7 +248,7 @@ export function buildKnowledgeBrain({
   };
 
   const displayName = deriveDisplayName(user);
-  const roleLabel = user?.personalization?.role?.trim() || (user?.role ? USER_ROLE_LABELS[user.role] : "Member");
+  const roleLabel = user?.personalization?.role?.trim() || (isAdminUser(user) ? "Admin" : "Member");
   const orgName = deriveDomainOrg(user, appName);
 
   // Root Identity Node
@@ -255,7 +261,7 @@ export function buildKnowledgeBrain({
     weight: 10,
     provenance: "Account Identity (/api/me)",
     description: `${displayName} (${user?.email ?? "signed-in user"})`,
-    href: "/app/settings/general",
+    href: "/app/settings/account",
   });
 
   // Organisation Hub + Nodes
@@ -274,7 +280,7 @@ export function buildKnowledgeBrain({
   pushNode({
     id: "org-workspace",
     label: orgName,
-    subtitle: user?.role ? `${USER_ROLE_LABELS[user.role]} Role` : "Workspace",
+    subtitle: isAdminUser(user) ? "Admin Role" : "Workspace",
     category: "organisation",
     weight: 5,
     provenance: "Sign-in Domain",
@@ -448,13 +454,13 @@ export function buildKnowledgeBrain({
       weight: 3,
       provenance: "Workspace Preferences",
       description: `Default app interaction mode set to ${user.preferences.default_app_mode}.`,
-      href: "/app/settings/general",
+      href: "/app/settings/account",
     });
     pushEdge("hub-prefs", "pref-mode", "configured");
   }
 
   memories.slice(0, 10).forEach((mem, idx) => {
-    const id = `mem-${mem.id ?? idx}`;
+    const id = `mem-${mem.path || idx}`;
     pushNode({
       id,
       label: mem.content.length > 34 ? `${mem.content.slice(0, 32)}…` : mem.content,

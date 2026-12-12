@@ -3,12 +3,8 @@
 import Image from "next/image";
 import { SvgOnyxLogoTyped } from "@opal/logos";
 import { StaticImageData } from "next/image";
-import canvasIcon from "@public/Canvas.png";
-import googleCloudStorageIcon from "@public/GoogleCloudStorage.png";
+import { useTranslations } from "next-intl";
 import openSourceIcon from "@public/OpenSource.png";
-import r2Icon from "@public/r2.png";
-import s3Icon from "@public/S3.png";
-import boxIcon from "@public/Box.png";
 import trelloIcon from "@public/Trello.png";
 import serviceNowIcon from "@public/Servicenow.png";
 import zAIIcon from "@public/Z_AI.png";
@@ -28,18 +24,20 @@ export const LogoIcon = ({
   size = 16,
   className = defaultTailwindCSS,
   src,
-}: LogoIconProps) => (
-  <Image
-    style={{ width: `${size}px`, height: `${size}px` }}
-    className={`w-[${size}px] h-[${size}px] object-contain ` + className}
-    src={src}
-    alt="Logo"
-    width="96"
-    height="96"
-  />
-);
+}: LogoIconProps) => {
+  const t = useTranslations("common.icons");
+  return (
+    <Image
+      style={{ width: `${size}px`, height: `${size}px` }}
+      className={`w-[${size}px] h-[${size}px] object-contain ` + className}
+      src={src}
+      alt={t("logo.alt")}
+      width="96"
+      height="96"
+    />
+  );
+};
 
-// Helper to create simple icon components from react-icon libraries
 export function createIcon(
   IconComponent: React.ComponentType<{ size?: number; className?: string }>
 ) {
@@ -132,9 +130,6 @@ const createLogoIcon = (
   return LogoIconWrapper;
 };
 
-// ============================================================================
-// GENERIC SVG COMPONENTS (sorted alphabetically)
-// ============================================================================
 export const MacIcon = ({
   size = 16,
   className = "my-auto flex shrink-0 ",
@@ -195,16 +190,7 @@ export const WindowsIcon = ({
 // THIRD-PARTY / COMPANY ICONS (Alphabetically)
 // Only icons that don't yet have opal logo equivalents remain here.
 // ============================================================================
-export const BoxIcon = createLogoIcon(boxIcon);
-export const BraintrustIcon = createLogoIcon("/Braintrust.svg");
-export const CanvasIcon = createLogoIcon(canvasIcon);
-export const GoogleStorageIcon = createLogoIcon(googleCloudStorageIcon, {
-  sizeAdjustment: 4,
-  classNameAddition: "-m-0.5",
-});
 export const OpenSourceIcon = createLogoIcon(openSourceIcon);
-export const R2Icon = createLogoIcon(r2Icon);
-export const S3Icon = createLogoIcon(s3Icon);
 export const ServiceNowIcon = createLogoIcon(serviceNowIcon);
 export const TrelloIcon = createLogoIcon(trelloIcon);
 export const ZAIIcon = createLogoIcon(zAIIcon);

@@ -11,28 +11,30 @@ also need to control the MULTI_TENANT setting via patching.
 """
 
 from collections.abc import Generator
-from unittest.mock import MagicMock
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
 from sqlalchemy.orm import Session
 
-from onyx.db.llm import fetch_existing_llm_provider
-from onyx.db.llm import remove_llm_provider
-from onyx.db.llm import upsert_llm_provider
-from onyx.db.models import UserRole
+from onyx.db.llm import (
+    fetch_existing_llm_provider,
+    remove_llm_provider,
+    upsert_llm_provider,
+)
 from onyx.error_handling.error_codes import OnyxErrorCode
 from onyx.error_handling.exceptions import OnyxError
 from onyx.llm.constants import LlmProviderNames
-from onyx.server.manage.llm.api import _mask_string
-from onyx.server.manage.llm.api import put_llm_provider
+from onyx.llm.multi_llm import LitellmLLM
+from onyx.server.manage.llm.api import _mask_string, put_llm_provider
 from onyx.server.manage.llm.api import test_llm_configuration as run_llm_config_test
-from onyx.server.manage.llm.models import LLMProviderUpsertRequest
-from onyx.server.manage.llm.models import LLMProviderView
-from onyx.server.manage.llm.models import ModelConfigurationUpsertRequest
+from onyx.server.manage.llm.models import (
+    LLMProviderUpsertRequest,
+    LLMProviderView,
+    ModelConfigurationUpsertRequest,
+)
 from onyx.server.manage.llm.models import TestLLMRequest as LLMTestRequest
-from tests.external_dependency_unit.mock_llm import LLM
+from tests.common.models import CI_OPENAI_MODEL
 
 
 def _create_test_provider(
@@ -51,7 +53,7 @@ def _create_test_provider(
             api_base=api_base,
             custom_config=custom_config,
             model_configurations=[
-                ModelConfigurationUpsertRequest(name="gpt-4o-mini", is_visible=True)
+                ModelConfigurationUpsertRequest(name=CI_OPENAI_MODEL, is_enabled=True)
             ],
         ),
         db_session=db_session,
@@ -68,7 +70,6 @@ def _cleanup_provider(db_session: Session, name: str) -> None:
 def _create_mock_admin() -> MagicMock:
     """Create a mock admin user for testing."""
     mock_admin = MagicMock()
-    mock_admin.role = UserRole.ADMIN
     return mock_admin
 
 
@@ -105,7 +106,7 @@ class TestLLMProviderChanges:
                     put_llm_provider(
                         llm_provider_upsert_request=update_request,
                         is_creation=False,
-                        _=_create_mock_admin(),
+                        user=_create_mock_admin(),
                         db_session=db_session,
                     )
 
@@ -140,7 +141,7 @@ class TestLLMProviderChanges:
                 result = put_llm_provider(
                     llm_provider_upsert_request=update_request,
                     is_creation=False,
-                    _=_create_mock_admin(),
+                    user=_create_mock_admin(),
                     db_session=db_session,
                 )
 
@@ -174,7 +175,7 @@ class TestLLMProviderChanges:
                 result = put_llm_provider(
                     llm_provider_upsert_request=update_request,
                     is_creation=False,
-                    _=_create_mock_admin(),
+                    user=_create_mock_admin(),
                     db_session=db_session,
                 )
 
@@ -205,7 +206,7 @@ class TestLLMProviderChanges:
                 result = put_llm_provider(
                     llm_provider_upsert_request=update_request,
                     is_creation=False,
-                    _=_create_mock_admin(),
+                    user=_create_mock_admin(),
                     db_session=db_session,
                 )
 
@@ -241,7 +242,7 @@ class TestLLMProviderChanges:
                     put_llm_provider(
                         llm_provider_upsert_request=update_request,
                         is_creation=False,
-                        _=_create_mock_admin(),
+                        user=_create_mock_admin(),
                         db_session=db_session,
                     )
 
@@ -276,7 +277,7 @@ class TestLLMProviderChanges:
                 result = put_llm_provider(
                     llm_provider_upsert_request=update_request,
                     is_creation=False,
-                    _=_create_mock_admin(),
+                    user=_create_mock_admin(),
                     db_session=db_session,
                 )
 
@@ -306,7 +307,7 @@ class TestLLMProviderChanges:
                 result = put_llm_provider(
                     llm_provider_upsert_request=create_request,
                     is_creation=True,
-                    _=_create_mock_admin(),
+                    user=_create_mock_admin(),
                     db_session=db_session,
                 )
 
@@ -344,7 +345,7 @@ class TestLLMProviderChanges:
                     put_llm_provider(
                         llm_provider_upsert_request=update_request,
                         is_creation=False,
-                        _=_create_mock_admin(),
+                        user=_create_mock_admin(),
                         db_session=db_session,
                     )
 
@@ -380,7 +381,7 @@ class TestLLMProviderChanges:
                     put_llm_provider(
                         llm_provider_upsert_request=update_request,
                         is_creation=False,
-                        _=_create_mock_admin(),
+                        user=_create_mock_admin(),
                         db_session=db_session,
                     )
 
@@ -422,7 +423,7 @@ class TestLLMProviderChanges:
                 result = put_llm_provider(
                     llm_provider_upsert_request=update_request,
                     is_creation=False,
-                    _=_create_mock_admin(),
+                    user=_create_mock_admin(),
                     db_session=db_session,
                 )
 
@@ -457,7 +458,7 @@ class TestLLMProviderChanges:
                 result = put_llm_provider(
                     llm_provider_upsert_request=update_request,
                     is_creation=False,
-                    _=_create_mock_admin(),
+                    user=_create_mock_admin(),
                     db_session=db_session,
                 )
 
@@ -495,7 +496,7 @@ class TestLLMProviderChanges:
                 result = put_llm_provider(
                     llm_provider_upsert_request=update_request,
                     is_creation=False,
-                    _=_create_mock_admin(),
+                    user=_create_mock_admin(),
                     db_session=db_session,
                 )
 
@@ -523,7 +524,7 @@ def test_upload_with_custom_config_then_change(
     # List to capture LLM inputs passed to test_llm
     captured_llms: list = []
 
-    def capture_test_llm(llm: LLM) -> str:
+    def capture_test_llm(llm: LitellmLLM) -> str:
         """Captures the LLM input and returns None (success)."""
         captured_llms.append(llm)
         return ""
@@ -539,7 +540,7 @@ def test_upload_with_custom_config_then_change(
                     custom_config_changed=True,
                     custom_config=custom_config,
                 ),
-                _=_create_mock_admin(),
+                user=_create_mock_admin(),
                 db_session=db_session,
             )
 
@@ -550,7 +551,7 @@ def test_upload_with_custom_config_then_change(
                     custom_config=custom_config,
                     model_configurations=[
                         ModelConfigurationUpsertRequest(
-                            name=default_model_name, is_visible=True
+                            name=default_model_name, is_enabled=True
                         )
                     ],
                     api_key_changed=False,
@@ -558,7 +559,7 @@ def test_upload_with_custom_config_then_change(
                     is_auto_mode=False,
                 ),
                 is_creation=True,
-                _=_create_mock_admin(),
+                user=_create_mock_admin(),
                 db_session=db_session,
             )
 
@@ -571,7 +572,7 @@ def test_upload_with_custom_config_then_change(
                     api_key_changed=False,
                     custom_config_changed=False,
                 ),
-                _=_create_mock_admin(),
+                user=_create_mock_admin(),
                 db_session=db_session,
             )
 
@@ -582,10 +583,10 @@ def test_upload_with_custom_config_then_change(
                     provider=provider_name,
                     model_configurations=[
                         ModelConfigurationUpsertRequest(
-                            name=default_model_name, is_visible=True
+                            name=default_model_name, is_enabled=True
                         ),
                         ModelConfigurationUpsertRequest(
-                            name="gpt-4o-mini", is_visible=True
+                            name=CI_OPENAI_MODEL, is_enabled=True
                         ),
                     ],
                     api_key_changed=False,
@@ -593,7 +594,7 @@ def test_upload_with_custom_config_then_change(
                     is_auto_mode=False,
                 ),
                 is_creation=False,
-                _=_create_mock_admin(),
+                user=_create_mock_admin(),
                 db_session=db_session,
             )
 
@@ -608,7 +609,7 @@ def test_upload_with_custom_config_then_change(
             # Check inside the database and check that custom_config is the same as the original
             db_provider = fetch_existing_llm_provider(name=name, db_session=db_session)
             if not db_provider:
-                assert False, "Provider not found in the database"
+                raise AssertionError("Provider not found in the database")
 
             assert db_provider.custom_config == custom_config, (
                 f"Expected custom_config {custom_config}, but got {db_provider.custom_config}"
@@ -638,7 +639,7 @@ def test_preserves_masked_sensitive_custom_config_on_provider_update(
                 custom_config=original_custom_config,
                 model_configurations=[
                     ModelConfigurationUpsertRequest(
-                        name=default_model_name, is_visible=True
+                        name=default_model_name, is_enabled=True
                     )
                 ],
                 api_key_changed=False,
@@ -646,7 +647,7 @@ def test_preserves_masked_sensitive_custom_config_on_provider_update(
                 is_auto_mode=False,
             ),
             is_creation=True,
-            _=_create_mock_admin(),
+            user=_create_mock_admin(),
             db_session=db_session,
         )
 
@@ -664,7 +665,7 @@ def test_preserves_masked_sensitive_custom_config_on_provider_update(
                     },
                     model_configurations=[
                         ModelConfigurationUpsertRequest(
-                            name=default_model_name, is_visible=True
+                            name=default_model_name, is_enabled=True
                         )
                     ],
                     api_key_changed=False,
@@ -672,7 +673,7 @@ def test_preserves_masked_sensitive_custom_config_on_provider_update(
                     is_auto_mode=False,
                 ),
                 is_creation=False,
-                _=_create_mock_admin(),
+                user=_create_mock_admin(),
                 db_session=db_session,
             )
 
@@ -700,9 +701,9 @@ def test_preserves_masked_sensitive_custom_config_on_test_request(
         "vertex_credentials": '{"type":"service_account","private_key":"REAL_PRIVATE_KEY"}',
         "vertex_location": "global",
     }
-    captured_llms: list[LLM] = []
+    captured_llms: list[LitellmLLM] = []
 
-    def capture_test_llm(llm: LLM) -> str:
+    def capture_test_llm(llm: LitellmLLM) -> str:
         captured_llms.append(llm)
         return ""
 
@@ -714,7 +715,7 @@ def test_preserves_masked_sensitive_custom_config_on_test_request(
                 custom_config=original_custom_config,
                 model_configurations=[
                     ModelConfigurationUpsertRequest(
-                        name=default_model_name, is_visible=True
+                        name=default_model_name, is_enabled=True
                     )
                 ],
                 api_key_changed=False,
@@ -722,7 +723,7 @@ def test_preserves_masked_sensitive_custom_config_on_test_request(
                 is_auto_mode=False,
             ),
             is_creation=True,
-            _=_create_mock_admin(),
+            user=_create_mock_admin(),
             db_session=db_session,
         )
 
@@ -741,7 +742,7 @@ def test_preserves_masked_sensitive_custom_config_on_test_request(
                         "vertex_location": "us-central1",
                     },
                 ),
-                _=_create_mock_admin(),
+                user=_create_mock_admin(),
                 db_session=db_session,
             )
 
@@ -765,9 +766,9 @@ def test_vertex_workload_identity_provider_create(
     name = f"test-provider-vertex-wif-{uuid4().hex[:8]}"
     provider = LlmProviderNames.VERTEX_AI.value
     default_model_name = "gemini-2.5-pro"
-    captured_llms: list[LLM] = []
+    captured_llms: list[LitellmLLM] = []
 
-    def capture_test_llm(llm: LLM) -> str:
+    def capture_test_llm(llm: LitellmLLM) -> str:
         captured_llms.append(llm)
         return ""
 
@@ -785,7 +786,7 @@ def test_vertex_workload_identity_provider_create(
                 },
                 model_configurations=[
                     ModelConfigurationUpsertRequest(
-                        name=default_model_name, is_visible=True
+                        name=default_model_name, is_enabled=True
                     )
                 ],
                 api_key_changed=False,
@@ -793,7 +794,7 @@ def test_vertex_workload_identity_provider_create(
                 is_auto_mode=False,
             ),
             is_creation=True,
-            _=_create_mock_admin(),
+            user=_create_mock_admin(),
             db_session=db_session,
         )
 
@@ -815,12 +816,14 @@ def test_vertex_workload_identity_provider_create(
                     api_key_changed=False,
                     custom_config_changed=False,
                 ),
-                _=_create_mock_admin(),
+                user=_create_mock_admin(),
                 db_session=db_session,
             )
 
         assert len(captured_llms) == 1
-        model_kwargs = getattr(captured_llms[0], "_model_kwargs", {})
+        model_kwargs = getattr(  # ods: ignore[getattr]
+            captured_llms[0], "_model_kwargs", {}
+        )
         assert "vertex_credentials" not in model_kwargs
         assert model_kwargs.get("vertex_project") == "my-gcp-project"
         assert model_kwargs.get("vertex_location") == "us-central1"
@@ -849,7 +852,7 @@ def test_vertex_workload_identity_rejects_missing_project(
                     },
                     model_configurations=[
                         ModelConfigurationUpsertRequest(
-                            name=default_model_name, is_visible=True
+                            name=default_model_name, is_enabled=True
                         )
                     ],
                     api_key_changed=False,
@@ -857,7 +860,7 @@ def test_vertex_workload_identity_rejects_missing_project(
                     is_auto_mode=False,
                 ),
                 is_creation=True,
-                _=_create_mock_admin(),
+                user=_create_mock_admin(),
                 db_session=db_session,
             )
         assert excinfo.value.error_code == OnyxErrorCode.VALIDATION_ERROR
@@ -878,9 +881,9 @@ def test_vertex_service_account_backwards_compat_routes_credentials(
         "vertex_credentials": '{"type":"service_account","private_key":"REAL_PRIVATE_KEY"}',
         "vertex_location": "global",
     }
-    captured_llms: list[LLM] = []
+    captured_llms: list[LitellmLLM] = []
 
-    def capture_test_llm(llm: LLM) -> str:
+    def capture_test_llm(llm: LitellmLLM) -> str:
         captured_llms.append(llm)
         return ""
 
@@ -892,7 +895,7 @@ def test_vertex_service_account_backwards_compat_routes_credentials(
                 custom_config=original_custom_config,
                 model_configurations=[
                     ModelConfigurationUpsertRequest(
-                        name=default_model_name, is_visible=True
+                        name=default_model_name, is_enabled=True
                     )
                 ],
                 api_key_changed=False,
@@ -900,7 +903,7 @@ def test_vertex_service_account_backwards_compat_routes_credentials(
                 is_auto_mode=False,
             ),
             is_creation=True,
-            _=_create_mock_admin(),
+            user=_create_mock_admin(),
             db_session=db_session,
         )
 
@@ -913,12 +916,14 @@ def test_vertex_service_account_backwards_compat_routes_credentials(
                     api_key_changed=False,
                     custom_config_changed=False,
                 ),
-                _=_create_mock_admin(),
+                user=_create_mock_admin(),
                 db_session=db_session,
             )
 
         assert len(captured_llms) == 1
-        model_kwargs = getattr(captured_llms[0], "_model_kwargs", {})
+        model_kwargs = getattr(  # ods: ignore[getattr]
+            captured_llms[0], "_model_kwargs", {}
+        )
         assert (
             model_kwargs.get("vertex_credentials")
             == original_custom_config["vertex_credentials"]

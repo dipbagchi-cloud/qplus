@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,19 +31,11 @@ const (
 	DefaultRev = "main"
 )
 
-// getS3Bucket returns the S3 bucket name, preferring the PLAYWRIGHT_S3_BUCKET
-// environment variable over the compiled-in default.
 func getS3Bucket() string {
 	if bucket := os.Getenv("PLAYWRIGHT_S3_BUCKET"); bucket != "" {
 		return bucket
 	}
 	return DefaultS3Bucket
-}
-
-// sanitizeRev normalises a git ref for use as an S3 path segment.
-// Slashes are replaced with dashes (e.g. "release/2.5" → "release-2.5").
-func sanitizeRev(rev string) string {
-	return strings.ReplaceAll(rev, "/", "-")
 }
 
 // ScreenshotDiffCompareOptions holds options for the compare subcommand.
@@ -165,7 +159,9 @@ Examples:
     --current ./web/output/screenshots/ \
     --output ./web/output/screenshot-diff/admin/index.html`,
 		Run: func(cmd *cobra.Command, args []string) {
-			runCompare(opts)
+			if err := runCompare(opts, cmd.OutOrStdout()); err != nil {
+				log.Fatal(err)
+			}
 		},
 	}
 
@@ -220,7 +216,9 @@ Examples:
     --dir ./web/output/screenshots/ \
     --dest s3://onyx-playwright-artifacts/baselines/admin/main/`,
 		Run: func(cmd *cobra.Command, args []string) {
-			runUploadBaselines(opts)
+			if err := runUploadBaselines(opts); err != nil {
+				log.Fatal(err)
+			}
 		},
 	}
 
@@ -233,30 +231,27 @@ Examples:
 	return cmd
 }
 
-// resolveCompareDefaults fills in missing flags from the --project default when set.
 func resolveCompareDefaults(opts *ScreenshotDiffCompareOptions) {
 	bucket := getS3Bucket()
 
 	if opts.Project != "" {
-		// Cross-revision mode: both sides come from S3
 		if opts.FromRev != "" && opts.ToRev != "" {
 			if opts.Baseline == "" {
 				opts.Baseline = fmt.Sprintf("s3://%s/baselines/%s/%s/",
-					bucket, opts.Project, sanitizeRev(opts.FromRev))
+					bucket, opts.Project, s3.SanitizeKeySegment(opts.FromRev))
 			}
 			if opts.Current == "" {
 				opts.Current = fmt.Sprintf("s3://%s/baselines/%s/%s/",
-					bucket, opts.Project, sanitizeRev(opts.ToRev))
+					bucket, opts.Project, s3.SanitizeKeySegment(opts.ToRev))
 			}
 		} else {
-			// Standard mode: compare local screenshots against a revision
 			rev := opts.Rev
 			if rev == "" {
 				rev = DefaultRev
 			}
 			if opts.Baseline == "" {
 				opts.Baseline = fmt.Sprintf("s3://%s/baselines/%s/%s/",
-					bucket, opts.Project, sanitizeRev(rev))
+					bucket, opts.Project, s3.SanitizeKeySegment(rev))
 			}
 			if opts.Current == "" {
 				opts.Current = DefaultScreenshotDir
@@ -274,7 +269,6 @@ func resolveCompareDefaults(opts *ScreenshotDiffCompareOptions) {
 	}
 }
 
-// resolveUploadDefaults fills in missing flags from the --project default when set.
 func resolveUploadDefaults(opts *ScreenshotDiffUploadOptions) {
 	bucket := getS3Bucket()
 
@@ -288,13 +282,11 @@ func resolveUploadDefaults(opts *ScreenshotDiffUploadOptions) {
 		}
 		if opts.Dest == "" {
 			opts.Dest = fmt.Sprintf("s3://%s/baselines/%s/%s/",
-				bucket, opts.Project, sanitizeRev(rev))
+				bucket, opts.Project, s3.SanitizeKeySegment(rev))
 		}
 	}
 }
 
-// downloadS3Dir downloads an S3 URL into a local temporary directory and
-// returns the path. The caller is responsible for cleaning up the directory.
 func downloadS3Dir(s3URL string, prefix string) (string, error) {
 	tmpDir, err := os.MkdirTemp("", prefix)
 	if err != nil {
@@ -309,29 +301,26 @@ func downloadS3Dir(s3URL string, prefix string) (string, error) {
 	return tmpDir, nil
 }
 
-func runCompare(opts *ScreenshotDiffCompareOptions) {
-	// Validate cross-revision flags are used together
+// runCompare returns errors whose text is the message Run logs before exiting.
+func runCompare(opts *ScreenshotDiffCompareOptions, out io.Writer) error {
 	if (opts.FromRev != "") != (opts.ToRev != "") {
-		log.Fatal("--from-rev and --to-rev must be used together")
+		return errors.New("--from-rev and --to-rev must be used together")
 	}
 
 	resolveCompareDefaults(opts)
 
-	// Validate required fields
 	if opts.Baseline == "" {
-		log.Fatal("--baseline is required (or use --project to set defaults)")
+		return errors.New("--baseline is required (or use --project to set defaults)")
 	}
 	if opts.Current == "" {
-		log.Fatal("--current is required (or use --project to set defaults)")
+		return errors.New("--current is required (or use --project to set defaults)")
 	}
 
-	// Determine the project name for the summary (use flag or derive from path)
 	project := opts.Project
 	if project == "" {
 		project = "default"
 	}
 
-	// Track temp dirs for cleanup
 	var tempDirs []string
 	defer func() {
 		for _, d := range tempDirs {
@@ -339,12 +328,11 @@ func runCompare(opts *ScreenshotDiffCompareOptions) {
 		}
 	}()
 
-	// Resolve baseline directory
 	baselineDir := opts.Baseline
 	if strings.HasPrefix(opts.Baseline, "s3://") {
 		dir, err := downloadS3Dir(opts.Baseline, "screenshot-baseline-*")
 		if err != nil {
-			log.Fatalf("Failed to download baselines: %v", err)
+			return fatalErrorf("Failed to download baselines: %v", err)
 		}
 		tempDirs = append(tempDirs, dir)
 		baselineDir = dir
@@ -355,28 +343,26 @@ func runCompare(opts *ScreenshotDiffCompareOptions) {
 	if strings.HasPrefix(opts.Current, "s3://") {
 		dir, err := downloadS3Dir(opts.Current, "screenshot-current-*")
 		if err != nil {
-			log.Fatalf("Failed to download current screenshots: %v", err)
+			return fatalErrorf("Failed to download current screenshots: %v", err)
 		}
 		tempDirs = append(tempDirs, dir)
 		currentDir = dir
 	}
 
-	// Verify baseline directory exists
 	if _, err := os.Stat(baselineDir); os.IsNotExist(err) {
 		log.Warnf("Baseline directory does not exist: %s", baselineDir)
 		log.Warn("This may be the first run -- no baselines to compare against.")
 		// Create an empty dir so CompareDirectories works (all files will be "added")
 		if err := os.MkdirAll(baselineDir, 0755); err != nil {
-			log.Fatalf("Failed to create baseline directory: %v", err)
+			return fatalErrorf("Failed to create baseline directory: %v", err)
 		}
 	}
 
-	// Resolve the output path
 	outputPath := opts.Output
 	if !filepath.IsAbs(outputPath) {
 		cwd, err := os.Getwd()
 		if err != nil {
-			log.Fatalf("Failed to get working directory: %v", err)
+			return fatalErrorf("Failed to get working directory: %v", err)
 		}
 		outputPath = filepath.Join(cwd, outputPath)
 	}
@@ -389,10 +375,10 @@ func runCompare(opts *ScreenshotDiffCompareOptions) {
 
 		summary := imgdiff.Summary{Project: project}
 		if err := imgdiff.WriteSummary(summary, summaryPath); err != nil {
-			log.Fatalf("Failed to write summary: %v", err)
+			return fatalErrorf("Failed to write summary: %v", err)
 		}
 		log.Infof("Summary written to: %s", summaryPath)
-		return
+		return nil
 	}
 
 	log.Infof("Comparing screenshots...")
@@ -402,16 +388,14 @@ func runCompare(opts *ScreenshotDiffCompareOptions) {
 
 	results, err := imgdiff.CompareDirectories(baselineDir, currentDir, opts.Threshold)
 	if err != nil {
-		log.Fatalf("Comparison failed: %v", err)
+		return fatalErrorf("Comparison failed: %v", err)
 	}
 
-	// Print terminal summary
-	printSummary(results)
+	_, _ = fmt.Fprint(out, summaryText(results))
 
-	// Build and write JSON summary (always)
 	summary := imgdiff.BuildSummary(project, results)
 	if err := imgdiff.WriteSummary(summary, summaryPath); err != nil {
-		log.Fatalf("Failed to write summary: %v", err)
+		return fatalErrorf("Failed to write summary: %v", err)
 	}
 	log.Infof("Summary written to: %s", summaryPath)
 
@@ -419,31 +403,32 @@ func runCompare(opts *ScreenshotDiffCompareOptions) {
 	if summary.HasDifferences {
 		log.Infof("Generating report: %s", outputPath)
 		if err := imgdiff.GenerateReport(results, outputPath); err != nil {
-			log.Fatalf("Failed to generate report: %v", err)
+			return fatalErrorf("Failed to generate report: %v", err)
 		}
 		log.Infof("Report generated successfully: %s", outputPath)
 	} else {
 		log.Infof("No visual differences detected — skipping report generation.")
 	}
+	return nil
 }
 
-func runUploadBaselines(opts *ScreenshotDiffUploadOptions) {
+// runUploadBaselines returns errors whose text is the message Run logs before exiting.
+func runUploadBaselines(opts *ScreenshotDiffUploadOptions) error {
 	resolveUploadDefaults(opts)
 
-	// Validate required fields
 	if opts.Dir == "" {
-		log.Fatal("--dir is required (or use --project to set defaults)")
+		return errors.New("--dir is required (or use --project to set defaults)")
 	}
 	if opts.Dest == "" {
-		log.Fatal("--dest is required (or use --project to set defaults)")
+		return errors.New("--dest is required (or use --project to set defaults)")
 	}
 
 	if _, err := os.Stat(opts.Dir); os.IsNotExist(err) {
-		log.Fatalf("Screenshots directory does not exist: %s", opts.Dir)
+		return fatalErrorf("Screenshots directory does not exist: %s", opts.Dir)
 	}
 
 	if !strings.HasPrefix(opts.Dest, "s3://") {
-		log.Fatalf("Destination must be an S3 URL (s3://...): %s", opts.Dest)
+		return fatalErrorf("Destination must be an S3 URL (s3://...): %s", opts.Dest)
 	}
 
 	log.Infof("Uploading baselines...")
@@ -451,13 +436,14 @@ func runUploadBaselines(opts *ScreenshotDiffUploadOptions) {
 	log.Infof("  Dest:   %s", opts.Dest)
 
 	if err := s3.SyncUp(opts.Dir, opts.Dest, opts.Delete); err != nil {
-		log.Fatalf("Failed to upload baselines: %v", err)
+		return fatalErrorf("Failed to upload baselines: %v", err)
 	}
 
 	log.Info("Baselines uploaded successfully.")
+	return nil
 }
 
-func printSummary(results []imgdiff.Result) {
+func summaryText(results []imgdiff.Result) string {
 	changed, added, removed, unchanged := 0, 0, 0, 0
 	for _, r := range results {
 		switch r.Status {
@@ -472,29 +458,31 @@ func printSummary(results []imgdiff.Result) {
 		}
 	}
 
-	fmt.Println()
-	fmt.Println("╔══════════════════════════════════════════════╗")
-	fmt.Println("║          Visual Regression Summary           ║")
-	fmt.Println("╠══════════════════════════════════════════════╣")
-	fmt.Printf("║  Changed:   %-32d ║\n", changed)
-	fmt.Printf("║  Added:     %-32d ║\n", added)
-	fmt.Printf("║  Removed:   %-32d ║\n", removed)
-	fmt.Printf("║  Unchanged: %-32d ║\n", unchanged)
-	fmt.Printf("║  Total:     %-32d ║\n", len(results))
-	fmt.Println("╚══════════════════════════════════════════════╝")
-	fmt.Println()
+	var b strings.Builder
+	b.WriteString("\n")
+	b.WriteString("╔══════════════════════════════════════════════╗\n")
+	b.WriteString("║          Visual Regression Summary           ║\n")
+	b.WriteString("╠══════════════════════════════════════════════╣\n")
+	fmt.Fprintf(&b, "║  Changed:   %-32d ║\n", changed)
+	fmt.Fprintf(&b, "║  Added:     %-32d ║\n", added)
+	fmt.Fprintf(&b, "║  Removed:   %-32d ║\n", removed)
+	fmt.Fprintf(&b, "║  Unchanged: %-32d ║\n", unchanged)
+	fmt.Fprintf(&b, "║  Total:     %-32d ║\n", len(results))
+	b.WriteString("╚══════════════════════════════════════════════╝\n")
+	b.WriteString("\n")
 
 	if changed > 0 || added > 0 || removed > 0 {
 		for _, r := range results {
 			switch r.Status {
 			case imgdiff.StatusChanged:
-				fmt.Printf("  ⚠ CHANGED  %s (%.2f%% diff)\n", r.Name, r.DiffPercent)
+				fmt.Fprintf(&b, "  ⚠ CHANGED  %s (%.2f%% diff)\n", r.Name, r.DiffPercent)
 			case imgdiff.StatusAdded:
-				fmt.Printf("  ✚ ADDED    %s\n", r.Name)
+				fmt.Fprintf(&b, "  ✚ ADDED    %s\n", r.Name)
 			case imgdiff.StatusRemoved:
-				fmt.Printf("  ✖ REMOVED  %s\n", r.Name)
+				fmt.Fprintf(&b, "  ✖ REMOVED  %s\n", r.Name)
 			}
 		}
-		fmt.Println()
+		b.WriteString("\n")
 	}
+	return b.String()
 }

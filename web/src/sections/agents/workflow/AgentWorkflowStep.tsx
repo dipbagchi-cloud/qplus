@@ -39,7 +39,7 @@ import WorkflowCanvas, {
   validateWorkflowGraph,
 } from "@/sections/agents/workflow/WorkflowCanvas";
 import { DocumentSetSummary } from "@/lib/types";
-import { toast } from "@/hooks/useToast";
+import { toast } from "@opal/layouts";
 import { cn } from "@opal/utils";
 
 export type WorkflowSubTab = "task" | "schedule" | "new_docs" | "runs";

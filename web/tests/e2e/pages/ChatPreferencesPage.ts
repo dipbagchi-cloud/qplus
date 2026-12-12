@@ -1,12 +1,17 @@
 /**
  * Page Object Model for the admin "Chat Preferences" page
- * (/admin/configuration/chat-preferences).
+ * (/admin/chat-preferences).
  *
- * Covers attaching an MCP server's tools to the default agent, toggling
- * individual tools (with persistence), and editing the default system prompt.
+ * Covers editing the default system prompt and opening Advanced Options.
  */
 
-import { type Page, type Locator, expect } from "@playwright/test";
+import {
+  type Page,
+  type Locator,
+  type Response,
+  expect,
+} from "@playwright/test";
+import { ADMIN_ROUTES } from "@/lib/admin-routes";
 
 export class ChatPreferencesPage {
   readonly page: Page;
@@ -19,90 +24,11 @@ export class ChatPreferencesPage {
     this.modifyPromptButton = page.getByText("Modify Prompt");
   }
 
-  // ---------------------------------------------------------------------------
-  // Navigation
-  // ---------------------------------------------------------------------------
-
   async goto(): Promise<void> {
-    await this.page.goto("/admin/configuration/chat-preferences");
-    await this.page.waitForURL("**/admin/configuration/chat-preferences**");
+    await this.page.goto(ADMIN_ROUTES.CHAT_PREFERENCES.path);
+    await this.page.waitForURL(`**${ADMIN_ROUTES.CHAT_PREFERENCES.path}**`);
     await expect(this.title).toBeVisible();
   }
-
-  private async scrollToBottom(): Promise<void> {
-    await this.page
-      .evaluate(() => window.scrollTo(0, document.body.scrollHeight))
-      .catch(() => {});
-  }
-
-  // ---------------------------------------------------------------------------
-  // Server card + tools
-  // ---------------------------------------------------------------------------
-
-  serverCard(serverName: string): Locator {
-    return this.page
-      .locator(".opal-card-expandable")
-      .filter({ hasText: serverName })
-      .first();
-  }
-
-  serverSwitch(serverName: string): Locator {
-    return this.serverCard(serverName).getByRole("switch").first();
-  }
-
-  /** Turn the server-level switch on (enables all its tools) and await the save. */
-  async enableServerTools(serverName: string): Promise<void> {
-    await this.scrollToBottom();
-    const card = this.serverCard(serverName);
-    await expect(card).toBeVisible();
-    await card.scrollIntoViewIfNeeded();
-
-    const toggle = this.serverSwitch(serverName);
-    await expect(toggle).toBeVisible();
-    if ((await toggle.getAttribute("aria-checked")) !== "true") {
-      await toggle.click();
-      await this.expectToast("Tools updated");
-    }
-  }
-
-  async expandServerCard(serverName: string): Promise<void> {
-    await this.scrollToBottom();
-    const card = this.serverCard(serverName);
-    await expect(card).toBeVisible();
-    await card.scrollIntoViewIfNeeded();
-
-    // Scope the Expand control to this server's card so it can't toggle a
-    // different expandable card on the page.
-    const expandButton = card.getByRole("button", { name: "Expand" }).first();
-    if (await expandButton.isVisible().catch(() => false)) {
-      await expandButton.click();
-    }
-  }
-
-  toolSwitch(toolName: string): Locator {
-    return this.page
-      .locator(".opal-card")
-      .filter({ hasText: toolName })
-      .first()
-      .getByRole("switch")
-      .first();
-  }
-
-  /** Toggle an individual tool switch and await the auto-save toast. */
-  async toggleTool(toolName: string): Promise<void> {
-    const toggle = this.toolSwitch(toolName);
-    await expect(toggle).toBeVisible();
-    await toggle.scrollIntoViewIfNeeded();
-    // Force the click: the switch is actionable, but the card's expand
-    // animation (a clipping/height-transition wrapper) can intercept the
-    // hit-test on slower runners, leaving a plain click retrying until timeout.
-    await toggle.click({ force: true });
-    await this.expectToast("Tools updated");
-  }
-
-  // ---------------------------------------------------------------------------
-  // System prompt modal
-  // ---------------------------------------------------------------------------
 
   private get promptDialog(): Locator {
     return this.page.getByRole("dialog");
@@ -123,8 +49,9 @@ export class ChatPreferencesPage {
   }
 
   async saveSystemPrompt(): Promise<void> {
+    const saved = this.waitForPatch("/api/admin/default-assistant");
     await this.promptDialog.getByRole("button", { name: "Save" }).click();
-    await this.expectToast("System prompt updated");
+    expect((await saved).ok()).toBeTruthy();
     await expect(this.promptDialog).not.toBeVisible();
   }
 
@@ -136,9 +63,64 @@ export class ChatPreferencesPage {
     await expect(this.promptTextarea).toHaveValue(text);
   }
 
-  // ---------------------------------------------------------------------------
-  // Misc
-  // ---------------------------------------------------------------------------
+  /** Resolves with the next PATCH to `pathname`; start it before the action. */
+  waitForPatch(pathname: string): Promise<Response> {
+    return this.page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === pathname &&
+        response.request().method() === "PATCH"
+    );
+  }
+
+  private get advancedOptions(): Locator {
+    return this.page.locator(".opal-collapsible", {
+      has: this.page.getByText("Advanced Options", { exact: true }),
+    });
+  }
+
+  /** Opens Advanced Options with every animation frozen at its start, so
+   * the fold stays shorter than its content. */
+  async openAdvancedOptionsFrozen(): Promise<void> {
+    // Reduced motion turns the fold's transition off, so it would open at
+    // once.
+    await this.page.emulateMedia({ reducedMotion: "no-preference" });
+    const cdp = await this.page.context().newCDPSession(this.page);
+    await cdp.send("Animation.enable");
+    await cdp.send("Animation.setPlaybackRate", { playbackRate: 0 });
+    await this.page.getByText("Advanced Options", { exact: true }).click();
+    await expect(this.advancedOptions).toHaveAttribute("data-state", "open");
+    const inner = this.advancedOptions.locator(".opal-fold-inner").first();
+    const switchEl = this.page.locator("#disable_default_assistant");
+    await expect(switchEl).toBeAttached();
+    await expect
+      .poll(async () => {
+        const [innerBox, switchBox] = await Promise.all([
+          inner.boundingBox(),
+          switchEl.boundingBox(),
+        ]);
+        return (
+          !!innerBox &&
+          !!switchBox &&
+          switchBox.y + switchBox.height > innerBox.y + innerBox.height
+        );
+      })
+      .toBe(true);
+  }
+
+  /** Scrolls a setting inside Advanced Options into view, as focus or a
+   * script does. */
+  async scrollToDisableDefaultChatSwitch(): Promise<void> {
+    await this.page
+      .locator("#disable_default_assistant")
+      .evaluate((element) => element.scrollIntoView({ block: "end" }));
+  }
+
+  /** The fold's content sits at its top, unscrolled. */
+  async expectAdvancedOptionsUnscrolled(): Promise<void> {
+    await expect(
+      this.advancedOptions.locator(".opal-fold-inner").first()
+    ).toHaveJSProperty("scrollTop", 0);
+  }
 
   async expectToast(message: string | RegExp): Promise<void> {
     await expect(this.page.getByText(message).first()).toBeVisible();

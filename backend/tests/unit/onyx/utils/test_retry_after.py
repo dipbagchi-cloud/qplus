@@ -1,6 +1,4 @@
-from datetime import datetime
-from datetime import timedelta
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 
 import pytest
@@ -42,7 +40,6 @@ def test_parses_future_http_date() -> None:
     future = datetime.now(timezone.utc) + timedelta(seconds=120)
     parsed = parse_retry_after_seconds(format_datetime(future, usegmt=True))
     assert parsed is not None
-    # Allow a little slack for clock drift / execution time.
     assert 110 <= parsed <= 121
 
 

@@ -1,12 +1,8 @@
-from unittest.mock import MagicMock
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
-from onyx.connectors.models import ImageSection
-from onyx.connectors.models import TabularSection
-from onyx.connectors.models import TextSection
+from onyx.connectors.models import ImageSection, TabularSection, TextSection
 from onyx.file_processing.image_utils import make_image_callback
 
-# Minimal valid file headers for testing magic-byte detection
 _PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 50
 _JPEG_BYTES = b"\xff\xd8\xff\xe0" + b"\x00" * 50
 _GIF_BYTES = b"GIF89a" + b"\x00" * 50  # recognized but excluded

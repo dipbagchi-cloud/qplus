@@ -2,15 +2,14 @@
 
 from uuid import UUID
 
-import httpx
+import httpx2
 
 from onyx.db.engine.sql_engine import get_session_with_current_tenant
 from onyx.db.enums import Permission
 from onyx.db.pat import create_pat
 from tests.integration.common_utils.constants import API_SERVER_URL
 from tests.integration.common_utils.http_client import client
-from tests.integration.common_utils.test_models import DATestPAT
-from tests.integration.common_utils.test_models import DATestUser
+from tests.integration.common_utils.test_models import DATestPAT, DATestUser
 
 
 class PATManager:
@@ -22,7 +21,7 @@ class PATManager:
         expiration_days: int | None,
         user_performing_action: DATestUser,
         scopes: list[Permission] | None = None,
-    ) -> httpx.Response:
+    ) -> httpx2.Response:
         """Call the create-token API and return the raw response (no status check)."""
         body: dict[str, object] = {"name": name, "expiration_days": expiration_days}
         if scopes is not None:
@@ -136,7 +135,7 @@ class PATManager:
         response.raise_for_status()
 
     @staticmethod
-    def authenticate(token: str) -> httpx.Response:
+    def authenticate(token: str) -> httpx2.Response:
         """Authenticate using a PAT token and get user info.
 
         Args:

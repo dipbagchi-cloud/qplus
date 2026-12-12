@@ -5,12 +5,13 @@ session token as a Bearer (Authorization header) instead of the web cookie,
 and that the web cookie flow is unaffected.
 """
 
+import httpx2
+
 from onyx.configs.constants import FASTAPI_USERS_AUTH_COOKIE_NAME
 from tests.integration.common_utils.constants import API_SERVER_URL
 from tests.integration.common_utils.http_client import client
 from tests.integration.common_utils.test_models import DATestUser
-from tests.integration.tests.mobile_auth._helpers import bearer
-from tests.integration.tests.mobile_auth._helpers import mobile_login
+from tests.integration.tests.mobile_auth._helpers import bearer, mobile_login
 
 
 def test_mobile_bearer_login_refresh_logout(admin_user: DATestUser) -> None:
@@ -27,7 +28,6 @@ def test_mobile_bearer_login_refresh_logout(admin_user: DATestUser) -> None:
     # we authenticate purely via the Bearer header.
     client.cookies.clear()
 
-    # 2) The Bearer token authenticates /me.
     me = client.get(url=f"{API_SERVER_URL}/me", headers=bearer(token))
     me.raise_for_status()
     assert me.json()["email"] == admin_user.email
@@ -75,4 +75,25 @@ def test_web_cookie_login_still_works(admin_user: DATestUser) -> None:
     )
     resp.raise_for_status()
     assert resp.cookies.get(FASTAPI_USERS_AUTH_COOKIE_NAME)
+    client.cookies.clear()
+
+
+def test_mobile_refresh_rejects_web_cookie(admin_user: DATestUser) -> None:
+    # A same-origin script holds only the HttpOnly cookie. The bearer refresh
+    # must not turn that cookie into a token in a readable JSON body.
+    client.cookies.clear()
+    resp: httpx2.Response = client.post(
+        url=f"{API_SERVER_URL}/auth/mobile/refresh", headers=admin_user.headers
+    )
+    assert resp.status_code in (401, 403), resp.text
+    assert "access_token" not in resp.text
+
+
+def test_web_cookie_refresh_still_works(admin_user: DATestUser) -> None:
+    client.cookies.clear()
+    resp: httpx2.Response = client.post(
+        url=f"{API_SERVER_URL}/auth/refresh", headers=admin_user.headers
+    )
+    resp.raise_for_status()
+    assert "access_token" not in resp.text
     client.cookies.clear()

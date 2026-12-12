@@ -4,22 +4,21 @@ import sys
 from collections.abc import Sequence
 from datetime import datetime
 from enum import Enum
-from typing import Any
-from typing import cast
-from typing import Literal
+from typing import Any, Literal, cast
 
-from pydantic import BaseModel
-from pydantic import Field
-from pydantic import field_validator
-from pydantic import model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializeAsAny,
+    field_validator,
+    model_validator,
+)
 
 from onyx.access.models import ExternalAccess
-from onyx.configs.constants import DocumentSource
-from onyx.configs.constants import INDEX_SEPARATOR
-from onyx.configs.constants import RETURN_SEPARATOR
-from onyx.db.enums import HierarchyNodeType
-from onyx.db.enums import IndexModelStatus
-from onyx.utils.text_processing import make_url_compatible
+from onyx.configs.constants import INDEX_SEPARATOR, RETURN_SEPARATOR, DocumentSource
+from onyx.db.enums import HierarchyNodeType, IndexModelStatus
+from onyx.utils.text_processing import make_url_compatible, shorten
 
 
 class InputType(str, Enum):
@@ -54,6 +53,11 @@ class Section(BaseModel):
     image_file_id: str | None = None
     heading: str | None = None
 
+    def materialize_text(self) -> str:
+        """This section's content as text. Subclasses with non-inline content
+        (e.g. file-backed tabular data) override this to fetch it on demand."""
+        return self.text or ""
+
 
 class TextSection(Section):
     """Section containing text content"""
@@ -76,15 +80,27 @@ class ImageSection(Section):
 
 
 class TabularSection(Section):
-    """Section containing tabular data (csv/tsv content, or one sheet of
-    an xlsx workbook rendered as CSV)."""
+    """Tabular data — a csv/tsv file or one xlsx sheet rendered as CSV. The CSV is
+    always staged in the file store (`csv_file_id`) and streamed a row at a time
+    at chunk time, so a large sheet never sits on the worker heap."""
 
     type: Literal[SectionType.TABULAR] = SectionType.TABULAR
-    text: str  # CSV representation in a string
+    csv_file_id: str  # file store id of the staged CSV
     link: str
 
     def __sizeof__(self) -> int:
-        return sys.getsizeof(self.text) + sys.getsizeof(self.link)
+        return sys.getsizeof(self.csv_file_id) + sys.getsizeof(self.link)
+
+    def materialize_text(self) -> str:
+        """Read the staged CSV from the file store on demand. The indexing path
+        streams the CSV row by row at chunk time and does not call this; only
+        non-streaming consumers (the no-vector-db plaintext path) do."""
+        from onyx.file_store.file_store import get_default_file_store
+
+        with get_default_file_store().read_file(
+            self.csv_file_id, use_tempfile=True
+        ) as raw:
+            return raw.read().decode("utf-8", errors="replace")
 
 
 class BasicExpertInfo(BaseModel):
@@ -167,7 +183,6 @@ class BasicExpertInfo(BaseModel):
         email = cast(str, model_dict.get("Email"))
         display_name = cast(str, model_dict.get("Name"))
 
-        # Check if all fields are None
         if (
             first_name is None
             and last_name is None
@@ -203,13 +218,11 @@ class DocumentBase(BaseModel):
             for key, val in v.items()
         }
 
-    # UTC time
     doc_updated_at: datetime | None = None
+    doc_created_at: datetime | None = None
     chunk_count: int | None = None
 
-    # Owner, creator, etc.
     primary_owners: list[BasicExpertInfo] | None = None
-    # Assignee, space owner, etc.
     secondary_owners: list[BasicExpertInfo] | None = None
     # title is used for search whereas semantic_identifier is used for displaying in the UI
     # different because Slack message may display as #general but general should not be part
@@ -225,8 +238,6 @@ class DocumentBase(BaseModel):
     external_access: ExternalAccess | None = None
     doc_metadata: dict[str, Any] | None = None
 
-    # Parent hierarchy node raw ID - the folder/space/page containing this document
-    # If None, document's hierarchy position is unknown or connector doesn't support hierarchy
     parent_hierarchy_raw_node_id: str | None = None
 
     # Resolved database ID of the parent hierarchy node
@@ -234,6 +245,10 @@ class DocumentBase(BaseModel):
     parent_hierarchy_node_id: int | None = None
 
     file_id: str | None = None
+
+    source_mime_type: str | None = None
+    # Bounded to what the BigInteger column holds.
+    source_size_bytes: int | None = Field(default=None, ge=0, le=2**63 - 1)
 
     def get_title_for_document_index(
         self,
@@ -251,7 +266,6 @@ class DocumentBase(BaseModel):
     def get_metadata_str_attributes(self) -> list[str] | None:
         if not self.metadata:
             return None
-        # Combined string for the key/value for easy filtering
         return convert_metadata_dict_to_list_of_strings(self.metadata)
 
     def __sizeof__(self) -> int:
@@ -403,11 +417,14 @@ class Document(DocumentBase):
             semantic_identifier=base.semantic_identifier,
             metadata=base.metadata,
             doc_updated_at=base.doc_updated_at,
+            doc_created_at=base.doc_created_at,
             primary_owners=base.primary_owners,
             secondary_owners=base.secondary_owners,
             title=base.title,
             from_ingestion_api=base.from_ingestion_api,
             file_id=base.file_id,
+            source_mime_type=base.source_mime_type,
+            source_size_bytes=base.source_size_bytes,
         )
 
     def __sizeof__(self) -> int:
@@ -446,6 +463,42 @@ class SlimDocument(BaseModel):
     id: str
     external_access: ExternalAccess | None = None
     parent_hierarchy_raw_node_id: str | None = None
+    doc_created_at: datetime | None = None
+
+
+class ListingPayload(BaseModel):
+    """What a connector's listing knows about one document that its conversion
+    step needs. A connector that needs one defines a subclass.
+
+    A stub loaded from JSON holds this base class, with the subclass fields
+    kept as extra fields. The connector reads them with ``as_type``."""
+
+    model_config = ConfigDict(extra="allow")
+
+    def as_type[P: "ListingPayload"](self, payload_type: type[P]) -> P:
+        """This payload as the connector's subclass."""
+        if isinstance(self, payload_type):
+            return self
+        return payload_type.model_validate(self.model_dump())
+
+
+class ResolveTarget(BaseModel):
+    """One document for `Resolver.resolve_targets` to fetch and convert."""
+
+    document_id: str
+    document_link: str | None = None
+    listing_payload: SerializeAsAny[ListingPayload] | None = None
+
+
+class SlimDocumentStub(SlimDocument):
+    """A listed document whose content is not fetched yet. It has what a
+    later step needs to decide if the document changed and to fetch it.
+    Pruning and permission sync read only the ``SlimDocument`` fields."""
+
+    doc_updated_at: datetime | None = None
+    mime_type: str | None = None
+    size_bytes: int | None = None
+    listing_payload: SerializeAsAny[ListingPayload] | None = None
 
 
 class HierarchyNode(BaseModel):
@@ -457,20 +510,14 @@ class HierarchyNode(BaseModel):
     layer converts this to the DB model when persisting to Postgres.
     """
 
-    # Raw identifier from the source system
-    # e.g., "1h7uWUR2BYZjtMfEXFt43tauj-Gp36DTPtwnsNuA665I" for Google Drive
     raw_node_id: str
 
-    # Raw ID of parent node, or None for SOURCE-level children (direct children of the source root)
     raw_parent_id: str | None = None
 
-    # Human-readable name for display
     display_name: str
 
-    # Link to view this node in the source system
     link: str | None = None
 
-    # What kind of structural node this is (folder, space, page, etc.)
     node_type: HierarchyNodeType
 
     # If this hierarchy node represents a document (e.g., Confluence page),
@@ -479,7 +526,6 @@ class HierarchyNode(BaseModel):
     # so, we don't allow connectors to specify this as it would be unused
     # document_id: str | None = None
 
-    # External access information for the node
     external_access: ExternalAccess | None = None
 
 
@@ -490,12 +536,33 @@ class IndexAttemptMetadata(BaseModel):
     attempt_id: int | None = None
     request_id: str | None = None
 
-    # Work in progress: will likely contain metadata about cc pair / index attempt
     structured_id: str | None = None
 
 
+class DocumentTypeLabel(str, Enum):
+    """The document types a corpus count reports. One vocabulary for every
+    source, so counts compare across connectors and fleet telemetry can carry
+    them. A source maps its own file types onto these."""
+
+    DOCUMENT = "document"
+    SPREADSHEET = "spreadsheet"
+    PRESENTATION = "presentation"
+    PDF = "pdf"
+    TEXT = "text"
+    IMAGE = "image"
+    OTHER = "other"
+
+
+class ListingCounts(BaseModel):
+    """What a listing found, by document type. ``partial`` means the listing
+    could not reach a part of the source, so the real total is at least this."""
+
+    docs_by_type: dict[DocumentTypeLabel, int] = {}
+    bytes_by_type: dict[DocumentTypeLabel, int] = {}
+    partial: bool = False
+
+
 class ConnectorCheckpoint(BaseModel):
-    # TODO: maybe move this to something disk-based to handle extremely large checkpoints?
     has_more: bool
 
     def __str__(self) -> str:
@@ -511,6 +578,14 @@ class ConnectorCheckpoint(BaseModel):
 class DocumentFailure(BaseModel):
     document_id: str
     document_link: str | None = None
+    # Users known to have read access to the document, in the order to try
+    # them. A connector that impersonates users tries them when it fetches
+    # the document again. None: no user is known.
+    reader_hints: list[str] | None = None
+    # The connector's own listing or indexing found the document, so it is in
+    # the connector's scope. Only then may a connector read it as users other
+    # than its admin: a retry can name any document id.
+    in_connector_scope: bool = False
 
 
 class EntityFailure(BaseModel):
@@ -575,3 +650,29 @@ class DocIndexingContext(BaseModel):
     total_failures: int
     net_doc_change: int
     total_chunks: int
+
+
+MAX_ROW_SUMMARY_LENGTH: int = 40
+
+
+class CheckRowText(BaseModel):
+    """The text a capability check's row shows, as on ``ValidationError``: a
+    ``summary`` line and up to three lines of ``description``."""
+
+    model_config = ConfigDict(frozen=True)
+
+    summary: str
+    description: str
+
+
+def counted(count: int | str, noun: str, plural: str) -> str:
+    """``count`` with its noun: "1 repository", "3 repositories", "100+
+    repositories"."""
+    return f"{count} {noun if str(count) == '1' else plural}"
+
+
+def fit_summary(prefix: str, name: str, suffix: str = "") -> str:
+    """``prefix``, ``name`` and ``suffix``, with the name cut to fit a row's
+    summary."""
+    room: int = MAX_ROW_SUMMARY_LENGTH - len(prefix) - len(suffix)
+    return f"{prefix}{shorten(name, room)}{suffix}"

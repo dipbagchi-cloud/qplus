@@ -4,9 +4,7 @@ Tests for OnyxAPIClient class functionality.
 """
 
 from typing import Any
-from unittest.mock import AsyncMock
-from unittest.mock import MagicMock
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
 import pytest
@@ -14,9 +12,11 @@ import pytest
 from onyx.chat.models import ChatFullResponse
 from onyx.onyxbot.discord.api_client import OnyxAPIClient
 from onyx.onyxbot.discord.constants import API_REQUEST_TIMEOUT
-from onyx.onyxbot.discord.exceptions import APIConnectionError
-from onyx.onyxbot.discord.exceptions import APIResponseError
-from onyx.onyxbot.discord.exceptions import APITimeoutError
+from onyx.onyxbot.discord.exceptions import (
+    APIConnectionError,
+    APIResponseError,
+    APITimeoutError,
+)
 
 
 class MockAsyncContextManager:
@@ -156,7 +156,6 @@ class TestSendChatMessage:
         ):
             await client.send_chat_message("Hello", "api_key", persona_id=5)
 
-        # Verify persona was included in request
         call_args = mock_post.call_args
         json_data = call_args.kwargs.get("json") or call_args[1].get("json")
         assert json_data is not None
@@ -375,7 +374,6 @@ class TestResponseParsing:
         with patch.object(ChatFullResponse, "model_validate", return_value=mock_result):
             result = await client.send_chat_message("Hello", "api_key")
 
-        # Should still return response
         assert result is not None
 
     @pytest.mark.asyncio

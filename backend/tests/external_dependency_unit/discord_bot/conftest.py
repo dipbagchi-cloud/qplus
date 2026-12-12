@@ -1,15 +1,13 @@
 """Fixtures for Discord bot external dependency tests."""
 
 from collections.abc import Generator
-from unittest.mock import AsyncMock
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import discord
 import pytest
 from sqlalchemy.orm import Session
 
-from onyx.db.engine.sql_engine import get_session_with_current_tenant
-from onyx.db.engine.sql_engine import SqlEngine
+from onyx.db.engine.sql_engine import SqlEngine, get_session_with_current_tenant
 from shared_configs.contextvars import CURRENT_TENANT_ID_CONTEXTVAR
 
 TEST_TENANT_ID: str = "public"
@@ -53,7 +51,6 @@ def mock_api_client() -> MagicMock:
     client.close = AsyncMock()
     client.is_initialized = True
 
-    # Mock successful response
     mock_response = MagicMock()
     mock_response.answer = "Test response from bot"
     mock_response.citation_info = None
@@ -73,7 +70,6 @@ def mock_discord_guild() -> MagicMock:
     guild.name = "Test Server"
     guild.default_role = MagicMock()
 
-    # Create some mock channels
     text_channel = MagicMock(spec=discord.TextChannel)
     text_channel.id = 111111111
     text_channel.name = "general"

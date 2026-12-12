@@ -1,25 +1,24 @@
 """Discord bot command handlers for registration and channel sync."""
 
 import asyncio
-from datetime import datetime
-from datetime import timezone
+from datetime import datetime, timezone
 
 import discord
 
 from onyx.configs.app_configs import DISCORD_BOT_INVOKE_CHAR
 from onyx.configs.constants import ONYX_DISCORD_URL
-from onyx.db.discord_bot import bulk_create_channel_configs
-from onyx.db.discord_bot import get_guild_config_by_discord_id
-from onyx.db.discord_bot import get_guild_config_by_internal_id
-from onyx.db.discord_bot import get_guild_config_by_registration_key
-from onyx.db.discord_bot import sync_channel_configs
+from onyx.db.discord_bot import (
+    bulk_create_channel_configs,
+    get_guild_config_by_discord_id,
+    get_guild_config_by_internal_id,
+    get_guild_config_by_registration_key,
+    sync_channel_configs,
+)
 from onyx.db.engine.sql_engine import get_session_with_tenant
 from onyx.db.utils import DiscordChannelView
 from onyx.onyxbot.discord.cache import DiscordCacheManager
-from onyx.onyxbot.discord.constants import REGISTER_COMMAND
-from onyx.onyxbot.discord.constants import SYNC_CHANNELS_COMMAND
-from onyx.onyxbot.discord.exceptions import RegistrationError
-from onyx.onyxbot.discord.exceptions import SyncChannelsError
+from onyx.onyxbot.discord.constants import REGISTER_COMMAND, SYNC_CHANNELS_COMMAND
+from onyx.onyxbot.discord.exceptions import RegistrationError, SyncChannelsError
 from onyx.server.manage.discord_bot.utils import parse_discord_registration_key
 from onyx.utils.logger import setup_logger
 from shared_configs.contextvars import CURRENT_TENANT_ID_CONTEXTVAR
@@ -37,11 +36,6 @@ async def handle_dm(message: discord.Message) -> None:
     await message.channel.send(dm_response)
 
 
-# -------------------------------------------------------------------------
-# Helper functions for error handling
-# -------------------------------------------------------------------------
-
-
 async def _try_dm_author(message: discord.Message, content: str) -> bool:
     """Attempt to DM the message author. Returns True if successful."""
     logger.debug("Responding in Discord DM with %s", content)
@@ -49,7 +43,6 @@ async def _try_dm_author(message: discord.Message, content: str) -> bool:
         await message.author.send(content)
         return True
     except (discord.Forbidden, discord.HTTPException) as e:
-        # User has DMs disabled or other error
         logger.warning("Failed to DM author %s: %s", message.author.id, e)
     except Exception as e:
         logger.exception("Unexpected error DMing author %s: %s", message.author.id, e)
@@ -63,7 +56,6 @@ async def _try_delete_message(message: discord.Message) -> bool:
         await message.delete()
         return True
     except (discord.Forbidden, discord.HTTPException) as e:
-        # Bot lacks permission or other error
         logger.warning("Failed to delete message %s: %s", message.id, e)
     except Exception as e:
         logger.exception("Unexpected error deleting message %s: %s", message.id, e)
@@ -76,16 +68,10 @@ async def _try_react_x(message: discord.Message) -> bool:
         await message.add_reaction("❌")
         return True
     except (discord.Forbidden, discord.HTTPException) as e:
-        # Bot lacks permission or other error
         logger.warning("Failed to react to message %s: %s", message.id, e)
     except Exception as e:
         logger.exception("Unexpected error reacting to message %s: %s", message.id, e)
     return False
-
-
-# -------------------------------------------------------------------------
-# Registration
-# -------------------------------------------------------------------------
 
 
 async def handle_registration_command(
@@ -95,7 +81,6 @@ async def handle_registration_command(
     """Handle !register command. Returns True if command was handled."""
     content = message.content.strip()
 
-    # Check for !register command
     if not content.startswith(f"{DISCORD_BOT_INVOKE_CHAR}{REGISTER_COMMAND}"):
         return False
 
@@ -110,7 +95,6 @@ async def handle_registration_command(
     logger.info("Registration command received: %s", guild_name)
 
     try:
-        # Parse the registration key
         parts = content.split(maxsplit=1)
         if len(parts) < 2:
             raise RegistrationError(
@@ -124,7 +108,6 @@ async def handle_registration_command(
                 "You need to be a server administrator to register the bot."
             )
 
-        # Check permissions - require admin or manage_guild
         if not message.author.guild_permissions.administrator:
             if not message.author.guild_permissions.manage_guild:
                 raise RegistrationError(
@@ -160,13 +143,11 @@ async def _register_guild(
 ) -> None:
     """Register a guild with a registration key."""
     if not message.guild:
-        # mypy, even though we already know that message.guild is not None
         raise RegistrationError("This command can only be used in a server.")
 
     logger.info("Guild '%s' attempting to register Discord bot", message.guild.name)
     registration_key = registration_key.strip()
 
-    # Parse tenant_id from registration key
     parsed = parse_discord_registration_key(registration_key)
     if parsed is None:
         raise RegistrationError(
@@ -177,7 +158,6 @@ async def _register_guild(
 
     logger.info("Parsed tenant_id %s from registration key", tenant_id)
 
-    # Check if this guild is already registered to any tenant
     guild_id = message.guild.id
     existing_tenant = cache.get_tenant(guild_id)
     if existing_tenant is not None:
@@ -193,14 +173,11 @@ async def _register_guild(
         guild = message.guild
         guild_name = guild.name
 
-        # Collect all text channels from the guild
         channels = get_text_channels(guild)
         logger.info("Found %s text channels in guild '%s'", len(channels), guild_name)
 
-        # Validate and update in database
         def _sync_register() -> int:
             with get_session_with_tenant(tenant_id=tenant_id) as db:
-                # Find the guild config by registration key
                 config = get_guild_config_by_registration_key(db, registration_key)
                 if not config:
                     raise RegistrationError(
@@ -209,7 +186,6 @@ async def _register_guild(
                         "Please generate a new one from the Onyx admin panel."
                     )
 
-                # Check if already used
                 if config.guild_id is not None:
                     raise RegistrationError(
                         "This registration key has already been used.\n\n"
@@ -217,12 +193,10 @@ async def _register_guild(
                         "Please generate a new key from the Onyx admin panel."
                     )
 
-                # Update the guild config
                 config.guild_id = guild_id
                 config.guild_name = guild_name
                 config.registered_at = datetime.now(timezone.utc)
 
-                # Create channel configs for all text channels
                 bulk_create_channel_configs(db, config.id, channels)
 
                 db.commit()
@@ -244,9 +218,7 @@ def get_text_channels(guild: discord.Guild) -> list[DiscordChannelView]:
     """Get all text channels from a guild as DiscordChannelView objects."""
     channels: list[DiscordChannelView] = []
     for channel in guild.channels:
-        # Include text channels and forum channels (where threads can be created)
         if isinstance(channel, (discord.TextChannel, discord.ForumChannel)):
-            # Check if channel is private (not visible to @everyone)
             everyone_perms = channel.permissions_for(guild.default_role)
             is_private = not everyone_perms.view_channel
 
@@ -270,11 +242,6 @@ def get_text_channels(guild: discord.Guild) -> list[DiscordChannelView]:
     return channels
 
 
-# -------------------------------------------------------------------------
-# Sync Channels
-# -------------------------------------------------------------------------
-
-
 async def handle_sync_channels_command(
     message: discord.Message,
     tenant_id: str | None,
@@ -283,7 +250,6 @@ async def handle_sync_channels_command(
     """Handle !sync-channels command. Returns True if command was handled."""
     content = message.content.strip()
 
-    # Check for !sync-channels command
     if not content.startswith(f"{DISCORD_BOT_INVOKE_CHAR}{SYNC_CHANNELS_COMMAND}"):
         return False
 
@@ -304,7 +270,6 @@ async def handle_sync_channels_command(
                 "This server is not registered. Please register it first."
             )
 
-        # Check permissions - require admin or manage_guild
         if not message.author or not isinstance(message.author, discord.Member):
             raise SyncChannelsError(
                 "You need to be a server administrator to sync channels."
@@ -316,7 +281,6 @@ async def handle_sync_channels_command(
                     "You need **Administrator** or **Manage Server** permissions to sync channels."
                 )
 
-        # Get guild config ID
         def _get_guild_config_id() -> int | None:
             with get_session_with_tenant(tenant_id=tenant_id) as db:
                 if not message.guild:
@@ -333,7 +297,6 @@ async def handle_sync_channels_command(
                 "Server config not found. This shouldn't happen. Please contact Onyx support."
             )
 
-        # Perform the sync
         added, removed, updated = await sync_guild_channels(
             guild_config_id, tenant_id, bot
         )
@@ -391,7 +354,7 @@ async def sync_guild_channels(
     """
     context_token = CURRENT_TENANT_ID_CONTEXTVAR.set(tenant_id)
     try:
-        # Get guild_id from config
+
         def _get_guild_id() -> int | None:
             with get_session_with_tenant(tenant_id=tenant_id) as db:
                 config = get_guild_config_by_internal_id(db, guild_config_id)
@@ -406,16 +369,13 @@ async def sync_guild_channels(
                 f"Guild config {guild_config_id} not found or not registered"
             )
 
-        # Get the guild from Discord
         guild = bot.get_guild(guild_id)
         if not guild:
             raise ValueError(f"Guild {guild_id} not found in Discord cache")
 
-        # Get current channels from Discord
         channels = get_text_channels(guild)
         logger.info("Syncing %s channels for guild '%s'", len(channels), guild.name)
 
-        # Sync with database
         def _sync() -> tuple[int, int, int]:
             with get_session_with_tenant(tenant_id=tenant_id) as db:
                 added, removed, updated = sync_channel_configs(

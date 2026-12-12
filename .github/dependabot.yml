@@ -1,4 +1,15 @@
 version: 2
+
+# Base image digests are NOT managed here. Dependabot's Docker parser rejects any
+# `FROM` line that interpolates a variable, and every Dockerfile in this repo
+# prefixes its base with the `${BASE_IMAGE_REGISTRY}` build arg, so a `docker`
+# entry finds no dependencies and opens no pull requests. The
+# .github/workflows/update-base-image-digests.yml job covers them instead, by
+# running `ods update-base-digests`.
+#
+# Assignees are NOT set here: Dependabot assigns every listed login. The
+# .github/workflows/dependabot-assignee.yml job assigns each PR to one random
+# person instead.
 updates:
   - package-ecosystem: "github-actions"
     directory: "/"
@@ -7,21 +18,19 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 3
-    assignees:
-      - "jmelahman"
     labels:
       - "dependabot:actions"
-  - package-ecosystem: "pip"
-    directory: "/backend"
+  - package-ecosystem: "uv"
+    directory: "/"
     schedule:
       interval: "weekly"
     cooldown:
       default-days: 7
     open-pull-requests-limit: 3
-    assignees:
-      - "jmelahman"
     labels:
       - "dependabot:python"
+    ignore:
+      - dependency-name: "types-*"
   - package-ecosystem: "bun"
     directory: "/"
     schedule:
@@ -29,8 +38,6 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 3
-    assignees:
-      - "jmelahman"
     labels:
       - "dependabot:javascript"
   - package-ecosystem: "bun"
@@ -40,31 +47,56 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 3
-    assignees:
-      - "jmelahman"
     labels:
       - "dependabot:javascript"
   - package-ecosystem: "bun"
-    directory: "/backend/onyx/server/features/build/sandbox/image/templates/outputs/web"
+    directory: "/mobile"
     schedule:
       interval: "weekly"
     cooldown:
       default-days: 7
     open-pull-requests-limit: 3
-    assignees:
-      - "wenxi-onyx"
+    labels:
+      - "dependabot:javascript"
+    # The major version of each Expo package is the Expo SDK version. A major
+    # bump of one package alone leaves it on a different SDK from `expo`.
+    # Upgrade the SDK for all packages together with
+    # `npx expo install expo@^<SDK> --fix`.
+    ignore:
+      - dependency-name: "expo"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "expo-*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "jest-expo"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "eslint-config-expo"
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: "bun"
+    directory: "/backend/onyx/server/features/sandbox/image/templates/outputs/web"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
     labels:
       - "dependabot:javascript"
       - "dependabot:sandbox"
-  - package-ecosystem: "docker"
-    directory: "/backend/onyx/server/features/build/sandbox/image"
+  # backend/requirements/*.txt are exports of uv.lock, written by the uv-export
+  # hooks. Security updates scan every manifest, so they treat these files as
+  # pip manifests and bump one of them alone, which leaves it out of sync with
+  # uv.lock. The uv entry above updates the same packages through uv.lock.
+  # `ignore` also applies to security updates; limit 0 turns off version updates.
+  - package-ecosystem: "pip"
+    directory: "/backend/requirements"
     schedule:
       interval: "weekly"
-    cooldown:
-      default-days: 7
-    open-pull-requests-limit: 3
-    assignees:
-      - "wenxi-onyx"
-    labels:
-      - "dependabot:docker"
-      - "dependabot:sandbox"
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "*"
+  # Security updates only (limit 0 turns off version updates). Each Go bump
+  # needs the Craft Firecracker KVM tests.
+  - package-ecosystem: "gomod"
+    directory: "/microvm"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0

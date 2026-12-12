@@ -20,7 +20,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import Modal from "@/refresh-components/Modal";
+import { Modal } from "@opal/components";
 import {
   createWorkspaceChat,
   createWorkspaceProject,
@@ -36,7 +36,7 @@ import {
   WorkspaceMemberRole,
   WorkspaceUserSearchResult,
 } from "@/lib/workspaces/svc";
-import { toast } from "@/hooks/useToast";
+import { toast } from "@opal/layouts";
 import { cn } from "@opal/utils";
 
 const DEFAULT_CATEGORY_STYLE = {

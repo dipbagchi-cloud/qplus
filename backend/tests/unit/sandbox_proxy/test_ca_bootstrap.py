@@ -4,14 +4,15 @@ from pathlib import Path
 
 import pytest
 from cryptography import x509
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
-from onyx.sandbox_proxy.ca import CABootstrap
-from onyx.sandbox_proxy.ca import CAStore
-from onyx.sandbox_proxy.ca import CAStoreConflictError
+from onyx.sandbox_proxy.certificate_authority.bootstrap import (
+    CABootstrap,
+    CAStore,
+    CAStoreConflictError,
+)
 
 
 class _InMemoryStore(CAStore):
@@ -100,7 +101,6 @@ def test_load_rejects_expired_cert(tmp_path: Path) -> None:
 
 def test_load_rejects_not_yet_valid_cert(tmp_path: Path) -> None:
     now = dt.datetime.now(dt.timezone.utc)
-    # 1 hour ahead is well outside the 5-minute skew tolerance.
     cert_pem, key_pem = _build_cert(
         not_valid_before=now + dt.timedelta(hours=1),
         not_valid_after=now + dt.timedelta(days=365),

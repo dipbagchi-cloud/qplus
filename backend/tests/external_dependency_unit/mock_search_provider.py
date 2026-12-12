@@ -1,7 +1,6 @@
 import abc
 from collections import defaultdict
-from collections.abc import Generator
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from unittest.mock import patch
 
@@ -10,8 +9,10 @@ from sqlalchemy.orm import Session
 
 from onyx.db.models import InternetSearchProvider
 from onyx.db.web_search import fetch_web_search_provider_by_name
-from onyx.tools.tool_implementations.web_search.models import WebSearchProvider
-from onyx.tools.tool_implementations.web_search.models import WebSearchResult
+from onyx.tools.tool_implementations.web_search.models import (
+    WebSearchProvider,
+    WebSearchResult,
+)
 from shared_configs.enums import WebSearchProviderType
 
 
@@ -44,16 +45,13 @@ class MockWebProvider(WebSearchProvider, WebProviderController):
         self._results[query] = results
 
     def search(self, query: str) -> Sequence[WebSearchResult]:
-        return list(
-            map(lambda result: result.to_web_search_result(), self._results[query])
-        )
+        return [result.to_web_search_result() for result in self._results[query]]
 
     def test_connection(self) -> dict[str, str]:
         return {}
 
 
 def add_web_provider_to_db(db_session: Session) -> None:
-    # Write a provider to the database
     if fetch_web_search_provider_by_name(name="Test Provider 2", db_session=db_session):
         return
 
@@ -84,10 +82,8 @@ def use_mock_web_provider(
 ) -> Generator[WebProviderController, None, None]:
     web_provider = MockWebProvider()
 
-    # Write the tool to the database
     add_web_provider_to_db(db_session)
 
-    # override the build function
     with patch(
         "onyx.tools.tool_implementations.web_search.web_search_tool.build_search_provider_from_config",
         return_value=web_provider,

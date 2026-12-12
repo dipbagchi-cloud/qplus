@@ -194,7 +194,6 @@ def summarize(results: list[Result], wall_time_s: float) -> None:
         print(f"Throughput (ok):    {len(oks) / wall_time_s:.3f} req/s")
         print(f"Round trip latency mean:       {statistics.mean(lats):.3f}s")
         if len(lats) >= 100:
-            # quantiles(n=100) returns 99 cut points: indices 0..98 => p1..p99.
             percentiles = statistics.quantiles(lats, n=100)
             print(f"Round trip latency p50:        {percentiles[49]:.3f}s")
             print(f"Round trip latency p90:        {percentiles[89]:.3f}s")
@@ -318,10 +317,8 @@ def run(args: argparse.Namespace) -> None:
     if args.num_hits:
         base_request.num_hits = args.num_hits
     stop_condition = StopCondition(
-        num_requests_to_make=(
-            args.requests_per_worker if args.requests_per_worker else None
-        ),
-        duration_s=args.duration_per_worker if args.duration_per_worker else None,
+        num_requests_to_make=(args.requests_per_worker or None),
+        duration_s=args.duration_per_worker or None,
     )
     print(str(stop_condition))
     results: list[Result] = []

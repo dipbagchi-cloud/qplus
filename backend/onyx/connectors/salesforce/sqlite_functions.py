@@ -5,17 +5,18 @@ import sqlite3
 import time
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
-from typing import cast
+from typing import Any, cast
 
 from onyx.connectors.models import BasicExpertInfo
-from onyx.connectors.salesforce.utils import ACCOUNT_OBJECT_TYPE
-from onyx.connectors.salesforce.utils import ID_FIELD
-from onyx.connectors.salesforce.utils import NAME_FIELD
-from onyx.connectors.salesforce.utils import remove_sqlite_db_files
-from onyx.connectors.salesforce.utils import SalesforceObject
-from onyx.connectors.salesforce.utils import USER_OBJECT_TYPE
-from onyx.connectors.salesforce.utils import validate_salesforce_id
+from onyx.connectors.salesforce.utils import (
+    ACCOUNT_OBJECT_TYPE,
+    ID_FIELD,
+    NAME_FIELD,
+    USER_OBJECT_TYPE,
+    SalesforceObject,
+    remove_sqlite_db_files,
+    validate_salesforce_id,
+)
 from onyx.utils.logger import setup_logger
 from shared_configs.utils import batch_list
 
@@ -67,7 +68,6 @@ class OnyxSalesforceSQLite:
 
         self._existing_db = os.path.exists(self.filename)
 
-        # make the path if it doesn't already exist
         os.makedirs(os.path.dirname(self.filename), exist_ok=True)
 
         conn = sqlite3.connect(self.filename, timeout=60.0)
@@ -122,13 +122,10 @@ class OnyxSalesforceSQLite:
         """Recover from SQLite corruption by removing all database files and reconnecting."""
         logger.info("Removing corrupted SQLite files: %s", self.filename)
 
-        # Close existing connection
         self.close()
 
-        # Remove all SQLite files (main db, WAL, SHM)
         remove_sqlite_db_files(self.filename)
 
-        # Reconnect - this will create a fresh database
         self.connect()
 
         logger.info("SQLite recovery complete, fresh database created")
@@ -149,14 +146,11 @@ class OnyxSalesforceSQLite:
                 logger.info("init_db - found existing sqlite db: len=%s", file_size)
             else:
                 # NOTE(rkuo): why is this only if the db doesn't exist?
-
-                # Enable WAL mode for better concurrent access and write performance
                 cursor.execute("PRAGMA journal_mode=WAL")
                 cursor.execute("PRAGMA synchronous=NORMAL")
                 cursor.execute("PRAGMA temp_store=MEMORY")
-                cursor.execute("PRAGMA cache_size=-2000000")  # Use 2GB memory for cache
+                cursor.execute("PRAGMA cache_size=-2000000")
 
-            # Main table for storing Salesforce objects
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS salesforce_objects (
                     id TEXT PRIMARY KEY,
@@ -166,8 +160,6 @@ class OnyxSalesforceSQLite:
                 ) WITHOUT ROWID  -- Optimize for primary key lookups
             """)
 
-            # NOTE(rkuo): this seems completely redundant with relationship_types
-            # Table for parent-child relationships with covering index
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS relationships (
                     child_id TEXT NOT NULL,
@@ -176,7 +168,6 @@ class OnyxSalesforceSQLite:
                 ) WITHOUT ROWID  -- Optimize for primary key lookups
             """)
 
-            # New table for caching parent-child relationships with object types
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS relationship_types (
                     child_id TEXT NOT NULL,
@@ -186,7 +177,6 @@ class OnyxSalesforceSQLite:
                 ) WITHOUT ROWID
             """)
 
-            # Create a table for User email to ID mapping if it doesn't exist
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS user_email_map (
                     email TEXT PRIMARY KEY,
@@ -256,7 +246,6 @@ class OnyxSalesforceSQLite:
             # cursor.execute("ANALYZE user_email_map")
             # elapsed = time.monotonic() - start
             # logger.info(f"init_db - analyze: elapsed={elapsed:.2f}")
-
             # If database already existed but user_email_map needs to be populated
             start = time.monotonic()
             cursor.execute("SELECT COUNT(*) FROM user_email_map")
@@ -329,7 +318,6 @@ class OnyxSalesforceSQLite:
                 cache_bytes,
             )
 
-    # get_changed_parent_ids_by_type_2 replaces this
     def get_changed_parent_ids_by_type(
         self,
         changed_ids: list[str],
@@ -348,9 +336,7 @@ class OnyxSalesforceSQLite:
         if self._conn is None:
             raise RuntimeError("Database connection is closed")
 
-        updated_parent_ids: set[str] = (
-            set()
-        )  # dedupes parent id's that have already been yielded
+        updated_parent_ids: set[str] = set()
 
         # SQLite typically has a limit of 999 variables
         num_examined = 0
@@ -396,11 +382,8 @@ class OnyxSalesforceSQLite:
                     )
                     affected_ids.update(row[0] for row in cursor.fetchall())
 
-                    # Remove any parent IDs that have already been processed
                     newly_affected_ids = affected_ids - updated_parent_ids
-                    # Add the new affected IDs to the set of updated parent IDs
                     if newly_affected_ids:
-                        # Yield each newly affected ID individually
                         for parent_id in newly_affected_ids:
                             yield parent_type, parent_id, num_examined
 
@@ -430,9 +413,7 @@ class OnyxSalesforceSQLite:
         TODO(rkuo): for common entities, the first 3 chars identify the object type
         see https://help.salesforce.com/s/articleView?id=000385203&type=1
         """
-        changed_parent_ids: set[str] = (
-            set()
-        )  # dedupes parent id's that have already been yielded
+        changed_parent_ids: set[str] = set()
 
         # SQLite typically has a limit of 999 variables
         num_examined = 0
@@ -440,11 +421,9 @@ class OnyxSalesforceSQLite:
         for changed_id, changed_type in changed_ids.items():
             num_examined += 1
 
-            # if we yielded this id already, continue
             if changed_id in changed_parent_ids:
                 continue
 
-            # if this id is a parent type, yield it directly
             if changed_type in parent_types:
                 yield changed_id, changed_type, num_examined
                 changed_parent_ids.add(changed_id)
@@ -456,16 +435,14 @@ class OnyxSalesforceSQLite:
             # type we're interested in, so the caller must be prepared
             # for the id to not be present
 
-            # get the child id record
             sf_object = self.get_record(changed_id, changed_type)
             if not sf_object:
                 continue
 
-            # get the fields that contain parent id's
             parent_relationship_fields = parent_relationship_fields_by_type[
                 changed_type
             ]
-            for field_name, _ in parent_relationship_fields.items():
+            for field_name in parent_relationship_fields:
                 if field_name not in sf_object.data:
                     logger.warning(
                         "field_name=%r not in data for changed_type=%r!",
@@ -540,7 +517,6 @@ class OnyxSalesforceSQLite:
                 fields_to_remove.add(field)
                 continue
 
-            # remove salesforce id's (and add to parent id set)
             if (
                 field != ID_FIELD
                 and isinstance(value, str)
@@ -551,9 +527,6 @@ class OnyxSalesforceSQLite:
                     fields_to_remove.add(field)
                 continue
 
-            # this field is real data, leave it alone
-
-        # Remove unwanted fields
         for field in fields_to_remove:
             if field != "LastModifiedById":
                 del record[field]
@@ -595,8 +568,6 @@ class OnyxSalesforceSQLite:
                     )
                     normalized_record_json_str = json.dumps(normalized_record)
 
-                    # Update main object data
-                    # NOTE(rkuo): looks like we take a list and dump it as json into the db
                     cursor.execute(
                         """
                         INSERT OR REPLACE INTO salesforce_objects (id, object_type, data)
@@ -605,7 +576,6 @@ class OnyxSalesforceSQLite:
                         (row_id, object_type, normalized_record_json_str),
                     )
 
-                    # Update relationships using the same connection
                     OnyxSalesforceSQLite._update_relationship_tables(
                         cursor, row_id, parent_ids
                     )
@@ -617,7 +587,6 @@ class OnyxSalesforceSQLite:
                         self._conn.commit()
                         uncommitted_rows = 0
 
-            # If we're updating User objects, update the email map
             if object_type == USER_OBJECT_TYPE:
                 OnyxSalesforceSQLite._update_user_email_map(cursor)
 
@@ -631,7 +600,6 @@ class OnyxSalesforceSQLite:
         with self._conn:
             cursor = self._conn.cursor()
 
-            # Force index usage with INDEXED BY
             cursor.execute(
                 "SELECT child_id FROM relationships INDEXED BY idx_parent_id WHERE parent_id = ?",
                 (parent_id,),
@@ -669,7 +637,6 @@ class OnyxSalesforceSQLite:
 
         with self._conn:
             cursor = self._conn.cursor()
-            # Get the object data and account data
             if object_type == ACCOUNT_OBJECT_TYPE or isChild:
                 cursor.execute(
                     "SELECT data FROM salesforce_objects WHERE id = ?", (object_id,)
@@ -690,9 +657,7 @@ class OnyxSalesforceSQLite:
             data = json.loads(result[0][0])
 
             if object_type != ACCOUNT_OBJECT_TYPE:
-                # convert any account ids of the relationships back into data fields, with name
                 for row in result:
-                    # the following skips Account objects.
                     if len(row) < 3:
                         continue
 
@@ -734,29 +699,24 @@ class OnyxSalesforceSQLite:
         """
 
         try:
-            # Get existing parent IDs
             cursor.execute(
                 "SELECT parent_id FROM relationships WHERE child_id = ?", (child_id,)
             )
             old_parent_ids = {row[0] for row in cursor.fetchall()}
 
-            # Calculate differences
             parent_ids_to_remove = old_parent_ids - parent_ids
             parent_ids_to_add = parent_ids - old_parent_ids
 
-            # Remove old relationships
             if parent_ids_to_remove:
                 cursor.executemany(
                     "DELETE FROM relationships WHERE child_id = ? AND parent_id = ?",
                     [(child_id, parent_id) for parent_id in parent_ids_to_remove],
                 )
-                # Also remove from relationship_types
                 cursor.executemany(
                     "DELETE FROM relationship_types WHERE child_id = ? AND parent_id = ?",
                     [(child_id, parent_id) for parent_id in parent_ids_to_remove],
                 )
 
-            # Add new relationships
             if parent_ids_to_add:
                 # First add to relationships table
                 cursor.executemany(
@@ -764,7 +724,6 @@ class OnyxSalesforceSQLite:
                     [(child_id, parent_id) for parent_id in parent_ids_to_add],
                 )
 
-                # Then get the types of the parent objects and add to relationship_types
                 for parent_id in parent_ids_to_add:
                     cursor.execute(
                         "SELECT object_type FROM salesforce_objects WHERE id = ?",

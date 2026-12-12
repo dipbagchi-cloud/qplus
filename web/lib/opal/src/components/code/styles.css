@@ -1,11 +1,8 @@
 @reference "#reference.css";
 
-/* ---------------------------------------------------------------------------
-   Code — inline code block with optional hover-to-reveal copy button.
-   --------------------------------------------------------------------------- */
-
 .opal-code-root {
   @apply relative w-full;
+  direction: ltr;
 }
 
 .opal-code {
@@ -15,6 +12,10 @@
   @apply font-secondary-mono text-text-03;
 }
 
+.opal-code[data-tint] {
+  @apply bg-background-tint-01 border-transparent;
+}
+
 .opal-code-copy {
-  @apply absolute top-2 right-2;
+  @apply absolute top-2 end-2;
 }

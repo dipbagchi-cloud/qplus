@@ -1,20 +1,28 @@
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from uuid import UUID
 
 from pydantic import BaseModel
-from sqlalchemy import delete
-from sqlalchemy import select
-from sqlalchemy import update
+from sqlalchemy import and_, delete, func, select, union, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from onyx.access.utils import build_ext_group_name_for_onyx
 from onyx.configs.constants import DocumentSource
-from onyx.db.models import PublicExternalUserGroup
-from onyx.db.models import User
-from onyx.db.models import User__ExternalUserGroupId
-from onyx.db.users import batch_add_ext_perm_user_if_not_exists
-from onyx.db.users import get_user_by_email
+from onyx.db.document import later_last_modified
+from onyx.db.models import (
+    ConnectorCredentialPair,
+    Document,
+    DocumentByConnectorCredentialPair,
+    HierarchyNode,
+    HierarchyNodeByConnectorCredentialPair,
+    PublicExternalUserGroup,
+    User,
+    User__ExternalUserGroupId,
+)
+from onyx.db.permission_sync_attempt import (
+    lock_external_group_sync_attempt_if_owned,
+)
+from onyx.db.users import batch_add_ext_perm_user_if_not_exists, get_user_by_email
 from onyx.utils.logger import setup_logger
 
 logger = setup_logger()
@@ -89,14 +97,51 @@ def mark_old_external_groups_as_stale(
 _UPSERT_BATCH_SIZE = 5000
 
 
+def _mark_group_documents_for_sync__no_commit(
+    db_session: Session,
+    cc_pair_id: int,
+    external_group_ids: Collection[str],
+) -> None:
+    """Marks the cc-pair's indexed documents that grant access to these groups
+    as modified. A group's public flag is part of each document's index access,
+    and a document permission sync sees no change when only the group changed."""
+    if not external_group_ids:
+        return
+    cc_pair_document_ids = (
+        select(DocumentByConnectorCredentialPair.id)
+        .join(
+            ConnectorCredentialPair,
+            and_(
+                DocumentByConnectorCredentialPair.connector_id
+                == ConnectorCredentialPair.connector_id,
+                DocumentByConnectorCredentialPair.credential_id
+                == ConnectorCredentialPair.credential_id,
+            ),
+        )
+        .where(ConnectorCredentialPair.id == cc_pair_id)
+    )
+    db_session.execute(
+        update(Document)
+        .where(
+            Document.id.in_(cc_pair_document_ids),
+            Document.chunk_count.is_not(None),
+            Document.external_user_group_ids.overlap(list(external_group_ids)),
+        )
+        .values(last_modified=later_last_modified())
+    )
+
+
 def upsert_external_groups(
     db_session: Session,
     cc_pair_id: int,
     external_groups: list[ExternalUserGroup],
     source: DocumentSource,
+    owning_attempt_id: int | None = None,
 ) -> None:
     """
     Batch upsert external user groups using INSERT ... ON CONFLICT DO UPDATE.
+    With owning_attempt_id, the write happens only while that group sync
+    attempt is IN_PROGRESS (see lock_external_group_sync_attempt_if_owned).
     - For existing rows (same user_id, external_user_group_id, cc_pair_id),
       sets stale=False
     - For new rows, inserts with stale=False
@@ -105,7 +150,6 @@ def upsert_external_groups(
     if not external_groups:
         return
 
-    # Collect all emails from all groups to batch-add users at once
     all_group_member_emails: set[str] = set()
     for external_group in external_groups:
         all_group_member_emails.update(external_group.user_emails)
@@ -118,7 +162,10 @@ def upsert_external_groups(
 
     email_id_map = {user.email.lower(): user.id for user in all_group_members}
 
-    # Build all user-group mappings and public-group mappings
+    # After the user insert, which commits, so the lock covers the group writes
+    if owning_attempt_id is not None:
+        lock_external_group_sync_attempt_if_owned(owning_attempt_id, db_session)
+
     user_group_mappings: list[dict] = []
     public_group_mappings: list[dict] = []
 
@@ -166,7 +213,6 @@ def upsert_external_groups(
         }.values()
     )
 
-    # Batch upsert user-group mappings
     for i in range(0, len(user_group_mappings_deduped), _UPSERT_BATCH_SIZE):
         chunk = user_group_mappings_deduped[i : i + _UPSERT_BATCH_SIZE]
         stmt = pg_insert(User__ExternalUserGroupId).values(chunk)
@@ -176,7 +222,6 @@ def upsert_external_groups(
         )
         db_session.execute(stmt)
 
-    # Deduplicate public group mappings as well
     public_group_mappings_deduped = list(
         {
             (m["external_user_group_id"], m["cc_pair_id"]): m
@@ -184,7 +229,19 @@ def upsert_external_groups(
         }.values()
     )
 
-    # Batch upsert public group mappings
+    public_group_ids = {m["external_user_group_id"] for m in public_group_mappings}
+    already_public_group_ids = set(
+        db_session.scalars(
+            select(PublicExternalUserGroup.external_user_group_id).where(
+                PublicExternalUserGroup.cc_pair_id == cc_pair_id,
+                PublicExternalUserGroup.external_user_group_id.in_(public_group_ids),
+            )
+        ).all()
+    )
+    _mark_group_documents_for_sync__no_commit(
+        db_session, cc_pair_id, public_group_ids - already_public_group_ids
+    )
+
     for i in range(0, len(public_group_mappings_deduped), _UPSERT_BATCH_SIZE):
         chunk = public_group_mappings_deduped[i : i + _UPSERT_BATCH_SIZE]
         stmt = pg_insert(PublicExternalUserGroup).values(chunk)
@@ -200,18 +257,28 @@ def upsert_external_groups(
 def remove_stale_external_groups(
     db_session: Session,
     cc_pair_id: int,
+    owning_attempt_id: int | None = None,
 ) -> None:
+    """Deletes the rows no sync cycle re-confirmed. With owning_attempt_id, the
+    delete happens only while that group sync attempt is IN_PROGRESS."""
+    if owning_attempt_id is not None:
+        lock_external_group_sync_attempt_if_owned(owning_attempt_id, db_session)
     db_session.execute(
         delete(User__ExternalUserGroupId).where(
             User__ExternalUserGroupId.cc_pair_id == cc_pair_id,
             User__ExternalUserGroupId.stale.is_(True),
         )
     )
-    db_session.execute(
-        delete(PublicExternalUserGroup).where(
+    no_longer_public_group_ids = db_session.scalars(
+        delete(PublicExternalUserGroup)
+        .where(
             PublicExternalUserGroup.cc_pair_id == cc_pair_id,
             PublicExternalUserGroup.stale.is_(True),
         )
+        .returning(PublicExternalUserGroup.external_user_group_id)
+    ).all()
+    _mark_group_documents_for_sync__no_commit(
+        db_session, cc_pair_id, no_longer_public_group_ids
     )
     db_session.commit()
 
@@ -250,4 +317,45 @@ def fetch_public_external_group_ids(
 ) -> list[str]:
     return list(
         db_session.scalars(select(PublicExternalUserGroup.external_user_group_id)).all()
+    )
+
+
+def fetch_referenced_external_group_ids_for_cc_pair(
+    db_session: Session,
+    cc_pair: ConnectorCredentialPair,
+    group_id_prefix: str,
+) -> set[str]:
+    """The stored group ids that start with ``group_id_prefix`` and that a
+    document or hierarchy node of the cc-pair grants access to."""
+    document_group_ids = (
+        select(func.unnest(Document.external_user_group_ids).label("group_id"))
+        .join(
+            DocumentByConnectorCredentialPair,
+            DocumentByConnectorCredentialPair.id == Document.id,
+        )
+        .where(
+            DocumentByConnectorCredentialPair.connector_id == cc_pair.connector_id,
+            DocumentByConnectorCredentialPair.credential_id == cc_pair.credential_id,
+        )
+    )
+    node_group_ids = (
+        select(func.unnest(HierarchyNode.external_user_group_ids).label("group_id"))
+        .join(
+            HierarchyNodeByConnectorCredentialPair,
+            HierarchyNodeByConnectorCredentialPair.hierarchy_node_id
+            == HierarchyNode.id,
+        )
+        .where(
+            HierarchyNodeByConnectorCredentialPair.connector_id == cc_pair.connector_id,
+            HierarchyNodeByConnectorCredentialPair.credential_id
+            == cc_pair.credential_id,
+        )
+    )
+    referenced = union(document_group_ids, node_group_ids).subquery()
+    return set(
+        db_session.scalars(
+            select(referenced.c.group_id).where(
+                referenced.c.group_id.startswith(group_id_prefix, autoescape=True)
+            )
+        ).all()
     )

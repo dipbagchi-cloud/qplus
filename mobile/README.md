@@ -1,29 +1,15 @@
 # Q.core Mobile (Expo)
 
-A standalone React Native app for **Q.core** (powered by arQuon), under `mobile/` — independent of `web/` (its own dependencies, lockfile, and tooling). Built with Expo SDK 56, Expo Router, NativeWind v4, TanStack Query (MMKV-persisted), and Zustand.
+Q.core (powered by arQuon) builds this app from Onyx's mobile app with Q.core branding. Cloud
+builds: see `eas.json` and `.github/workflows/build-mobile.yml`.
 
-## User Features
-
-- **Server Connect (`src/app/connect.tsx`)** — Connect to any Q.core instance (cloud or self-hosted) with live `/api/auth/type` verification
-- **Sign In (`src/app/login.tsx`)** — Email/password authentication via `/api/auth/mobile/login` with keychain token storage (`expo-secure-store`)
-- **Chat (`src/app/index.tsx`, `src/components/chat/ChatWorkspace.tsx`)** — Streaming responses, reasoning traces, source citations, model/agent picker, Deep Research toggle, and feedback
-- **Agents (`src/app/agents.tsx`)** — Browse and launch conversations with workspace agents
-- **Projects (`src/app/projects.tsx`)** — View and create projects and resume project chats
-- **Settings (`src/app/settings.tsx`)** — Manage account, switch server URL, or sign out
-
-## Cloud & CI Builds (Android `.apk`/`.aab` & iOS `.ipa`)
-
-See `eas.json` and `.github/workflows/build-mobile.yml`:
-
-- **EAS Build:** run `eas build --platform android --profile preview` (APK) or `eas build --platform ios --profile preview`
-- **GitHub Actions:** trigger **Build Mobile Apps (Android & iOS)** (`workflow_dispatch`) to produce Android APKs, unsigned iOS `.xcarchive`, or EAS cloud builds when `EXPO_TOKEN` is configured.
+A standalone React Native app for Onyx, under `mobile/` — independent of `web/` (its own
+dependencies, lockfile, and tooling). Scaffolded with `create-expo-app` (Expo Router template).
 
 ## Stack
 
-- **Expo SDK 56** (managed, New Architecture) · **Expo Router** · React 19.2 / RN 0.85 · **Bun**.
-- **NativeWind v4** for styling.
-  > No design system wired yet — tokens/theme will be imported from the `@onyx-ai/shared`
-  > package later (see the `Subash-Mohan/shared-package-mobile-web` branch).
+- **Expo SDK 57** (managed, New Architecture) · **Expo Router** · React 19.2 / RN 0.86 · **Bun**.
+- **NativeWind v4** for styling, with design tokens from `@onyx-ai/shared`.
 - **TanStack Query** (MMKV-persisted) · **Zustand** · **react-native-mmkv** · **@shopify/flash-list**.
 
 ## Prerequisites
@@ -31,7 +17,8 @@ See `eas.json` and `.github/workflows/build-mobile.yml`:
 > First-time machine setup (Xcode, Android Studio, JDK 17, NDK, simulator/emulator) is in
 > [`GETTING_STARTED.md`](./GETTING_STARTED.md). The list below is the short version.
 
-- Node LTS on PATH, **Bun**, Xcode + an iOS simulator, CocoaPods.
+- Node LTS on PATH, **Bun**, **Xcode 26.4+** (older versions fail to build — see
+  [`GETTING_STARTED.md`](./GETTING_STARTED.md#ios)) + an iOS simulator, CocoaPods.
 - Recommended: `brew install watchman` (faster, more reliable Metro file watching).
 - The project path must contain **no spaces** (RN/Xcode build scripts break otherwise).
 - Runs as a **development build** (not Expo Go) — `react-native-mmkv` v4 and FlashList are native
@@ -41,7 +28,7 @@ See `eas.json` and `.github/workflows/build-mobile.yml`:
 
 ```bash
 bun install
-bunx expo install --fix      # reconcile any deps to SDK 56
+bunx expo install --fix      # reconcile any deps to the installed SDK
 ```
 
 ## Run (iOS simulator)
@@ -51,8 +38,8 @@ bun run prebuild -- -p ios   # or: bunx expo prebuild --clean -p ios  (generates
 bun run run:ios              # or: bunx expo run:ios --port 8082
 ```
 
-> The first iOS build compiles React Native **from source (~15 min)** — RN 0.85 has no prebuilt
-> CocoaPods artifact; this is expected, not a hang. Subsequent builds are incremental.
+> The first iOS build compiles React Native **from source (~15 min)** because `app.json` sets
+> `buildReactNativeFromSource` to `true`; this is expected, not a hang. Subsequent builds are incremental.
 > Metro runs on **port 8082** (8081 is commonly taken by Docker).
 >
 > **Android** (`bun run run:android`): the build must compile with **JDK 17** — point `JAVA_HOME`
@@ -81,9 +68,9 @@ src/global.css  Tailwind entry stylesheet (NativeWind)
 
 ## Design system
 
-Not wired yet. Tokens, theme, and shared utilities will be imported from the `@onyx-ai/shared`
-package once it lands (see the `Subash-Mohan/shared-package-mobile-web` branch). Nothing is
-vendored locally — the package owns the Style Dictionary build and the design tokens.
+Tokens, theme, and shared utilities come from `@onyx-ai/shared` (`web/lib/shared`). Nothing is
+vendored locally — the package owns the Style Dictionary build and the design tokens. See the
+shared package notes in `AGENTS.md`.
 
 > The splash logo (`assets/images/splash-icon.png`) is a placeholder on the Onyx-blue background
 > (`#208AEF`) — replace it with the real Onyx logo art.

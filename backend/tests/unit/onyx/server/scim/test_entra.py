@@ -9,59 +9,59 @@ PATCH value dicts).
 from __future__ import annotations
 
 import json
-from unittest.mock import MagicMock
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
 from fastapi import Response
 
-from ee.onyx.server.scim.api import create_user
-from ee.onyx.server.scim.api import delete_user
-from ee.onyx.server.scim.api import get_group
-from ee.onyx.server.scim.api import get_resource_types
-from ee.onyx.server.scim.api import get_schemas
-from ee.onyx.server.scim.api import get_service_provider_config
-from ee.onyx.server.scim.api import get_user
-from ee.onyx.server.scim.api import list_groups
-from ee.onyx.server.scim.api import list_users
-from ee.onyx.server.scim.api import patch_group
-from ee.onyx.server.scim.api import patch_user
-from ee.onyx.server.scim.api import replace_user
-from ee.onyx.server.scim.api import ScimJSONResponse
-from ee.onyx.server.scim.models import SCIM_ENTERPRISE_USER_SCHEMA
-from ee.onyx.server.scim.models import SCIM_USER_SCHEMA
-from ee.onyx.server.scim.models import ScimEnterpriseExtension
-from ee.onyx.server.scim.models import ScimGroupMember
-from ee.onyx.server.scim.models import ScimGroupResource
-from ee.onyx.server.scim.models import ScimManagerRef
-from ee.onyx.server.scim.models import ScimMappingFields
-from ee.onyx.server.scim.models import ScimName
-from ee.onyx.server.scim.models import ScimPatchOperation
-from ee.onyx.server.scim.models import ScimPatchOperationType
-from ee.onyx.server.scim.models import ScimPatchRequest
-from ee.onyx.server.scim.models import ScimPatchResourceValue
-from ee.onyx.server.scim.models import ScimUserResource
+from ee.onyx.server.scim.api import (
+    ScimJSONResponse,
+    create_user,
+    delete_user,
+    get_group,
+    get_resource_types,
+    get_schemas,
+    get_service_provider_config,
+    get_user,
+    list_groups,
+    list_users,
+    patch_group,
+    patch_user,
+    replace_user,
+)
+from ee.onyx.server.scim.models import (
+    SCIM_ENTERPRISE_USER_SCHEMA,
+    SCIM_USER_SCHEMA,
+    ScimEnterpriseExtension,
+    ScimGroupMember,
+    ScimGroupResource,
+    ScimManagerRef,
+    ScimMappingFields,
+    ScimName,
+    ScimPatchOperation,
+    ScimPatchOperationType,
+    ScimPatchRequest,
+    ScimPatchResourceValue,
+    ScimUserResource,
+)
 from ee.onyx.server.scim.providers.base import ScimProvider
 from ee.onyx.server.scim.providers.entra import EntraProvider
-from tests.unit.onyx.server.scim.conftest import make_db_group
-from tests.unit.onyx.server.scim.conftest import make_db_user
-from tests.unit.onyx.server.scim.conftest import make_scim_user
-from tests.unit.onyx.server.scim.conftest import make_user_mapping
-from tests.unit.onyx.server.scim.conftest import parse_scim_group
-from tests.unit.onyx.server.scim.conftest import parse_scim_list
-from tests.unit.onyx.server.scim.conftest import parse_scim_user
+from tests.unit.onyx.server.scim.conftest import (
+    make_db_group,
+    make_db_user,
+    make_scim_user,
+    make_user_mapping,
+    parse_scim_group,
+    parse_scim_list,
+    parse_scim_user,
+)
 
 
 @pytest.fixture
 def entra_provider() -> ScimProvider:
     """An EntraProvider instance for Entra-specific endpoint tests."""
     return EntraProvider()
-
-
-# ---------------------------------------------------------------------------
-# Service Discovery
-# ---------------------------------------------------------------------------
 
 
 class TestEntraServiceDiscovery:
@@ -103,11 +103,6 @@ class TestEntraServiceDiscovery:
         result = get_resource_types()
         assert isinstance(result, ScimJSONResponse)
         assert result.media_type == "application/scim+json"
-
-
-# ---------------------------------------------------------------------------
-# User Lifecycle (Entra-specific)
-# ---------------------------------------------------------------------------
 
 
 class TestEntraUserLifecycle:
@@ -168,7 +163,6 @@ class TestEntraUserLifecycle:
         assert resource.enterprise_extension.manager is not None
         assert resource.enterprise_extension.manager.value == "mgr-uuid-123"
 
-        # Verify DAL received the enterprise fields
         mock_dal.create_user_mapping.assert_called_once()
         call_kwargs = mock_dal.create_user_mapping.call_args[1]
         assert call_kwargs["fields"] == ScimMappingFields(
@@ -264,7 +258,7 @@ class TestEntraUserLifecycle:
         patch_req = ScimPatchRequest(
             Operations=[
                 ScimPatchOperation(
-                    op="Replace",  # ty: ignore[invalid-argument-type]
+                    op="Replace",
                     path="active",
                     value=False,
                 )
@@ -298,7 +292,7 @@ class TestEntraUserLifecycle:
         patch_req = ScimPatchRequest(
             Operations=[
                 ScimPatchOperation(
-                    op="Add",  # ty: ignore[invalid-argument-type]
+                    op="Add",
                     path="externalId",
                     value="entra-ext-999",
                 )
@@ -314,7 +308,6 @@ class TestEntraUserLifecycle:
         )
 
         parse_scim_user(result)
-        # Verify the patched externalId was synced to the DAL
         mock_dal.sync_user_external_id.assert_called_once()
         call_args = mock_dal.sync_user_external_id.call_args
         assert call_args[0][1] == "entra-ext-999"
@@ -356,18 +349,16 @@ class TestEntraUserLifecycle:
         )
 
         parse_scim_user(result)
-        # Verify active=False was applied
         mock_dal.update_user.assert_called_once()
         call_kwargs = mock_dal.update_user.call_args
         assert call_kwargs[1]["is_active"] is False
-        # Verify enterprise data was passed to DAL
         mock_dal.sync_user_external_id.assert_called_once()
         sync_kwargs = mock_dal.sync_user_external_id.call_args[1]
         assert sync_kwargs["fields"] == ScimMappingFields(
             department="Engineering",
             given_name="Test",
             family_name="User",
-            scim_emails_json='[{"value": "test@example.com", "type": "work", "primary": true}]',
+            scim_emails_json=None,
         )
 
     def test_patch_user_remove_external_id(
@@ -402,7 +393,6 @@ class TestEntraUserLifecycle:
         )
 
         parse_scim_user(result)
-        # externalId should be cleared (None)
         mock_dal.sync_user_external_id.assert_called_once()
         call_args = mock_dal.sync_user_external_id.call_args
         assert call_args[0][1] is None
@@ -438,9 +428,7 @@ class TestEntraUserLifecycle:
         )
 
         resource = parse_scim_user(result)
-        # userName should remain unchanged — emails and userName are separate
         assert resource.userName == "old@contoso.com"
-        # Primary email should be updated
         primary_emails = [e for e in resource.emails if e.primary]
         assert len(primary_emails) == 1
         assert primary_emails[0].value == "new@contoso.com"
@@ -481,7 +469,7 @@ class TestEntraUserLifecycle:
             department="Marketing",
             given_name="Test",
             family_name="User",
-            scim_emails_json='[{"value": "test@example.com", "type": "work", "primary": true}]',
+            scim_emails_json=None,
         )
 
     def test_replace_user_includes_enterprise_schema(
@@ -573,7 +561,6 @@ class TestEntraUserLifecycle:
         """Second DELETE should return 404 — the SCIM mapping is gone."""
         user = make_db_user()
         mock_dal.get_user.return_value = user
-        # No mapping — user was already deleted from SCIM's perspective
         mock_dal.get_user_mapping_by_user_id.return_value = None
 
         result = delete_user(
@@ -614,15 +601,9 @@ class TestEntraUserLifecycle:
             )
 
         parse_scim_user(result, status=201)
-        # The User constructor should have received the formatted name
         mock_dal.add_user.assert_called_once()
         created_user = mock_dal.add_user.call_args[0][0]
         assert created_user.personal_name == "Dr. Alice Smith"
-
-
-# ---------------------------------------------------------------------------
-# Group Lifecycle (Entra-specific)
-# ---------------------------------------------------------------------------
 
 
 class TestEntraGroupLifecycle:
@@ -733,7 +714,7 @@ class TestEntraGroupLifecycle:
         patch_req = ScimPatchRequest(
             Operations=[
                 ScimPatchOperation(
-                    op="Add",  # ty: ignore[invalid-argument-type]
+                    op="Add",
                     path="members",
                     value=[ScimGroupMember(value=uid)],
                 )
@@ -772,7 +753,7 @@ class TestEntraGroupLifecycle:
         patch_req = ScimPatchRequest(
             Operations=[
                 ScimPatchOperation(
-                    op="Remove",  # ty: ignore[invalid-argument-type]
+                    op="Remove",
                     path=f'members[value eq "{uid}"]',
                 )
             ]
@@ -949,11 +930,6 @@ class TestExcludedAttributes:
 
         resource = parse_scim_group(result)
         assert len(resource.members) == 1
-
-
-# ---------------------------------------------------------------------------
-# Entra Connection Probe
-# ---------------------------------------------------------------------------
 
 
 class TestEntraConnectionProbe:

@@ -16,45 +16,36 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
-from dataclasses import field
-from typing import Any
+from typing import Any, TypeVar
 
-from ee.onyx.server.scim.models import SCIM_ENTERPRISE_USER_SCHEMA
-from ee.onyx.server.scim.models import ScimGroupMember
-from ee.onyx.server.scim.models import ScimGroupResource
-from ee.onyx.server.scim.models import ScimPatchOperation
-from ee.onyx.server.scim.models import ScimPatchOperationType
-from ee.onyx.server.scim.models import ScimPatchResourceValue
-from ee.onyx.server.scim.models import ScimPatchValue
-from ee.onyx.server.scim.models import ScimUserResource
+from pydantic import BaseModel, ConfigDict, Field, SkipValidation, ValidationError
+
+from ee.onyx.server.scim.models import (
+    SCIM_ENTERPRISE_USER_SCHEMA,
+    ScimGroupResource,
+    ScimPatchOperation,
+    ScimPatchOperationType,
+    ScimPatchResourceValue,
+    ScimPatchValue,
+    ScimUserResource,
+)
 
 logger = logging.getLogger(__name__)
 
-# Lowercased enterprise extension URN for case-insensitive matching
+_ResourceT = TypeVar("_ResourceT", bound=BaseModel)
+
 _ENTERPRISE_URN_LOWER = SCIM_ENTERPRISE_USER_SCHEMA.lower()
 
-# Pattern for email filter paths, e.g.:
-#   emails[primary eq true].value  (Okta)
-#   emails[type eq "work"].value   (Azure AD / Entra ID)
 _EMAIL_FILTER_RE = re.compile(
-    r"^emails\[.+\]\.value$",
+    r'^emails\[(\w+)\s+eq\s+"?([^"\]]+)"?\]\.value$',
     re.IGNORECASE,
 )
 
-# Pattern for member removal path: members[value eq "user-id"]
 _MEMBER_FILTER_RE = re.compile(
     r'^members\[value\s+eq\s+"([^"]+)"\]$',
     re.IGNORECASE,
 )
 
-# ---------------------------------------------------------------------------
-# Dispatch tables for user PATCH paths
-#
-# Maps lowercased SCIM path → (camelCase key, target dict name).
-# "data" writes to the top-level resource dict, "name" writes to the
-# name sub-object dict. This replaces the elif chains for simple fields.
-# ---------------------------------------------------------------------------
 
 _USER_REPLACE_PATHS: dict[str, tuple[str, str]] = {
     "active": ("active", "data"),
@@ -88,18 +79,26 @@ class ScimPatchError(Exception):
         super().__init__(detail)
 
 
-@dataclass
-class _UserPatchCtx:
+def _validate_patched(model: type[_ResourceT], data: dict[str, Any]) -> _ResourceT:
+    """Rebuild the patched resource, surfacing bad values as a 400.
+
+    A value the union mis-shapes (e.g. an emails entry with unknown keys)
+    only fails here, and the IdP sent it, so it is a client error.
+    """
+    try:
+        return model.model_validate(data)
+    except ValidationError as e:
+        raise ScimPatchError(f"Invalid PATCH value: {e.errors()[0]['msg']}") from e
+
+
+class _UserPatchCtx(BaseModel):
     """Bundles the mutable state for user PATCH operations."""
 
-    data: dict[str, Any]
-    name_data: dict[str, Any]
-    ent_data: dict[str, str | None] = field(default_factory=dict)
+    model_config = ConfigDict(strict=True, arbitrary_types_allowed=True)
 
-
-# ---------------------------------------------------------------------------
-# User PATCH
-# ---------------------------------------------------------------------------
+    data: SkipValidation[dict[str, Any]]
+    name_data: SkipValidation[dict[str, Any]]
+    ent_data: dict[str, str | None] = Field(default_factory=dict)
 
 
 def apply_user_patch(
@@ -136,7 +135,7 @@ def apply_user_patch(
             )
 
     ctx.data["name"] = ctx.name_data
-    return ScimUserResource.model_validate(ctx.data), ctx.ent_data
+    return _validate_patched(ScimUserResource, ctx.data), ctx.ent_data
 
 
 def _apply_user_replace(
@@ -148,7 +147,6 @@ def _apply_user_replace(
     path = (op.path or "").lower()
 
     if not path:
-        # No path — value is a resource dict of top-level attributes to set.
         if isinstance(op.value, ScimPatchResourceValue):
             for key, val in op.value.model_dump(exclude_unset=True).items():
                 _set_user_field(key.lower(), val, ctx, ignored_paths, strict=False)
@@ -199,7 +197,6 @@ def _set_user_field(
     if path in ignored_paths:
         return
 
-    # Simple field writes handled by the dispatch table
     entry = _USER_REPLACE_PATHS.get(path)
     if entry:
         key, target = entry
@@ -207,7 +204,6 @@ def _set_user_field(
         target_dict[key] = value
         return
 
-    # displayName sets both the top-level field and the name.formatted sub-field
     if path == "displayname":
         ctx.data["displayName"] = value
         ctx.name_data["formatted"] = value
@@ -218,8 +214,10 @@ def _set_user_field(
     elif path == "emails":
         if isinstance(value, list):
             ctx.data["emails"] = value
-    elif _EMAIL_FILTER_RE.match(path):
-        _update_primary_email(ctx.data, value)
+    elif email_filter := _EMAIL_FILTER_RE.match(path):
+        _update_filtered_email(
+            ctx.data, email_filter.group(1), email_filter.group(2), value
+        )
     elif path.startswith(_ENTERPRISE_URN_LOWER):
         _set_enterprise_field(path, value, ctx.ent_data)
     elif not strict:
@@ -228,15 +226,31 @@ def _set_user_field(
         raise ScimPatchError(f"Unsupported path '{path}' for User PATCH")
 
 
-def _update_primary_email(data: dict[str, Any], value: ScimPatchValue) -> None:
-    """Update the primary email entry via an email filter path."""
+def _update_filtered_email(
+    data: dict[str, Any], attr: str, literal: str, value: ScimPatchValue
+) -> None:
+    """Update the email entry an ``emails[<attr> eq <literal>].value`` path names.
+
+    A type filter targets the matching typed entry so it cannot move a
+    different primary entry. An unmatched filter appends: primary for a
+    primary filter, a non-primary typed entry otherwise (unless it is the
+    only entry, which must stay resolvable as the account email).
+    """
     emails: list[dict] = data.get("emails") or []
+    attr = attr.lower()
     for email_entry in emails:
-        if email_entry.get("primary"):
+        matches = (
+            str(email_entry.get("primary")).lower() == literal.lower()
+            if attr == "primary"
+            else str(email_entry.get(attr)).lower() == literal.lower()
+        )
+        if matches:
             email_entry["value"] = value
             break
     else:
-        emails.append({"value": value, "type": "work", "primary": True})
+        entry_type = literal if attr == "type" else "work"
+        primary = attr == "primary" or not emails
+        emails.append({"value": value, "type": entry_type, "primary": primary})
     data["emails"] = emails
 
 
@@ -253,44 +267,43 @@ def _to_dict(value: ScimPatchValue) -> dict | None:
     return None
 
 
+def _ent_str(value: Any, attr: str) -> str | None:
+    """Enterprise extension values must be strings, so anything else is a 400."""
+    if value is None or isinstance(value, str):
+        return value
+    raise ScimPatchError(f"Invalid value for enterprise attribute '{attr}'")
+
+
 def _set_enterprise_field(
     path: str,
     value: ScimPatchValue,
     ent_data: dict[str, str | None],
 ) -> None:
     """Handle enterprise extension URN paths or value dicts."""
-    # Full URN as key with dict value (path-less PATCH)
-    # e.g. key="urn:...:user", value={"department": "Eng", "manager": {...}}
     if path == _ENTERPRISE_URN_LOWER:
         d = _to_dict(value)
         if d is not None:
             if "department" in d:
-                ent_data["department"] = d["department"]
+                ent_data["department"] = _ent_str(d["department"], "department")
             if "manager" in d:
                 mgr = d["manager"]
                 if isinstance(mgr, dict):
-                    ent_data["manager"] = mgr.get("value")
+                    ent_data["manager"] = _ent_str(mgr.get("value"), "manager")
         return
 
-    # Dotted URN path, e.g. "urn:...:user:department"
     suffix = path[len(_ENTERPRISE_URN_LOWER) :].lstrip(":").lower()
     if suffix == "department":
         ent_data["department"] = str(value) if value is not None else None
     elif suffix == "manager":
         d = _to_dict(value)
         if d is not None:
-            ent_data["manager"] = d.get("value")
+            ent_data["manager"] = _ent_str(d.get("value"), "manager")
         elif isinstance(value, str):
             ent_data["manager"] = value
     else:
         # Unknown enterprise attributes are silently ignored rather than
         # rejected — IdPs may send attributes we don't model yet.
         logger.warning("Ignoring unknown enterprise extension attribute '%s'", suffix)
-
-
-# ---------------------------------------------------------------------------
-# Group PATCH
-# ---------------------------------------------------------------------------
 
 
 def apply_group_patch(
@@ -332,7 +345,7 @@ def apply_group_patch(
             )
 
     data["members"] = current_members
-    group = ScimGroupResource.model_validate(data)
+    group = _validate_patched(ScimGroupResource, data)
     return group, added_ids, removed_ids
 
 
@@ -368,9 +381,7 @@ def _apply_group_replace(
     _set_group_field(path, op.value, data, ignored_paths)
 
 
-def _members_to_dicts(
-    value: str | bool | list[ScimGroupMember] | ScimPatchResourceValue | None,
-) -> list[dict]:
+def _members_to_dicts(value: ScimPatchValue) -> list[dict]:
     """Convert a member list value to a list of dicts for internal processing."""
     if not isinstance(value, list):
         raise ScimPatchError("Replace members requires a list value")
@@ -442,19 +453,36 @@ def _apply_group_remove(
     members: list[dict],
     removed_ids: list[str],
 ) -> None:
-    """Remove members from a group."""
+    """Remove members from a group.
+
+    Supports both IdP encodings of a member removal:
+      - Okta:  path = ``members[value eq "user-id"]``
+      - Entra ID (Azure AD): path = ``members`` with the members to remove in a
+        ``value`` list — the same shape Entra uses for ``add``.
+    """
     if not op.path:
         raise ScimPatchError("Remove operation requires a path")
 
     match = _MEMBER_FILTER_RE.match(op.path)
-    if not match:
-        raise ScimPatchError(
-            f"Unsupported remove path '{op.path}'. Expected: members[value eq \"user-id\"]"
-        )
+    if match:
+        _remove_member_ids(members, [match.group(1)], removed_ids)
+        return
 
-    target_id = match.group(1)
-    original_len = len(members)
-    members[:] = [m for m in members if m.get("value") != target_id]
+    if op.path.lower() == "members" and isinstance(op.value, list):
+        _remove_member_ids(members, [m.value for m in op.value], removed_ids)
+        return
 
-    if len(members) < original_len:
-        removed_ids.append(target_id)
+    raise ScimPatchError(
+        f"Unsupported remove path '{op.path}'. Expected: members[value eq \"user-id\"]"
+    )
+
+
+def _remove_member_ids(
+    members: list[dict],
+    target_ids: list[str],
+    removed_ids: list[str],
+) -> None:
+    """Drop the given member IDs from the group, recording those present."""
+    targets = set(target_ids)
+    removed_ids.extend(m["value"] for m in members if m.get("value") in targets)
+    members[:] = [m for m in members if m.get("value") not in targets]

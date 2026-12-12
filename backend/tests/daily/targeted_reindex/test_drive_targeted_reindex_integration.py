@@ -33,13 +33,17 @@ from onyx.background.celery.tasks.docprocessing.targeted_reindex_task import (
 from onyx.db.enums import IndexingStatus
 from onyx.db.models import Document as DBDocument
 from onyx.db.models import IndexAttemptError
-from onyx.db.targeted_reindex import create_targeted_reindex_job
-from onyx.db.targeted_reindex import get_targeted_reindex_job
-from onyx.db.targeted_reindex import resolve_error_ids_to_targets
-from tests.daily.targeted_reindex.helpers import cleanup_targeted_reindex_state
-from tests.daily.targeted_reindex.helpers import make_drive_cc_pair
-from tests.daily.targeted_reindex.helpers import make_failed_index_attempt
-from tests.daily.targeted_reindex.helpers import make_index_attempt_error
+from onyx.db.targeted_reindex import (
+    create_targeted_reindex_job,
+    get_targeted_reindex_job,
+    resolve_error_ids_to_targets,
+)
+from tests.daily.targeted_reindex.helpers import (
+    cleanup_targeted_reindex_state,
+    make_drive_cc_pair,
+    make_failed_index_attempt,
+    make_index_attempt_error,
+)
 from tests.utils.secret_names import TestSecret
 
 _DRIVE_ID_MAPPING_PATH = os.path.join(
@@ -166,7 +170,6 @@ def test_targeted_reindex_marks_still_failing_for_nonexistent_doc(
         assert job.still_failing_count == 1
         assert job.resolved_summary == []
 
-        # No DB document row should have been written for the bogus link.
         doc_row = (
             db_session.query(DBDocument).filter(DBDocument.id == bogus_link).first()
         )

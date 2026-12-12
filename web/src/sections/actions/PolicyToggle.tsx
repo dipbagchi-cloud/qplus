@@ -1,0 +1,95 @@
+"use client";
+
+import { useTranslations } from "next-intl";
+import { Button, Card } from "@opal/components";
+import { Section } from "@opal/layouts";
+import {
+  SvgCheckCircle,
+  SvgHelpCircle,
+  SvgSlash,
+  SvgSparkle,
+} from "@opal/icons";
+import type { IconFunctionComponent } from "@opal/types";
+import type { PolicyValue } from "@/lib/integrations/types";
+import { cn } from "@opal/utils";
+
+interface PolicyToggleProps {
+  /** `null` presses no button, for a value that is not set. */
+  value: PolicyValue | null;
+  disabled?: boolean;
+  /** Values that stay unavailable while the other values can change. */
+  disabledValues?: readonly PolicyValue[];
+  label?: string;
+  onChange: (value: PolicyValue) => void;
+}
+
+export interface PolicyOption {
+  value: PolicyValue;
+  label: string;
+  icon: IconFunctionComponent;
+}
+
+export function usePolicyOptions(): PolicyOption[] {
+  const t = useTranslations("actions.policyToggle");
+  return [
+    { value: "allow", label: t("always.label"), icon: SvgCheckCircle },
+    { value: "auto", label: t("auto.label"), icon: SvgSparkle },
+    { value: "ask", label: t("ask.label"), icon: SvgHelpCircle },
+    { value: "blocked", label: t("deny.label"), icon: SvgSlash },
+  ];
+}
+
+export default function PolicyToggle({
+  value,
+  onChange,
+  disabled = false,
+  disabledValues = [],
+  label,
+}: PolicyToggleProps) {
+  const policyOptions = usePolicyOptions();
+
+  return (
+    <div className="shrink-0">
+      <Card padding={0.5} rounding={3} color="background-tint-02">
+        <Section
+          flexDirection="row"
+          width="auto"
+          height="auto"
+          gap={0.25}
+          role="group"
+          aria-label={label}
+        >
+          {policyOptions.map((option) => (
+            // The chosen option sits on a raised surface, like the selected
+            // tab of contained Tabs; the others keep a clear border so the
+            // row does not shift. Opal has no pressed-button group with this
+            // surface, so it is drawn here.
+            <span
+              key={option.value}
+              className={cn(
+                "rounded-08 border",
+                value === option.value
+                  ? "bg-background-neutral-00 border-border-01 shadow-box-00"
+                  : "border-transparent"
+              )}
+            >
+              <Button
+                icon={option.icon}
+                disabled={disabled || disabledValues.includes(option.value)}
+                aria-pressed={value === option.value}
+                aria-label={option.label}
+                tooltip={option.label}
+                size="sm"
+                // No hover fill, so the chosen option's surface stays
+                // white; hover only darkens the icon.
+                prominence="internal"
+                interaction={value === option.value ? "active" : undefined}
+                onClick={() => onChange(option.value)}
+              />
+            </span>
+          ))}
+        </Section>
+      </Card>
+    </div>
+  );
+}

@@ -1,4 +1,4 @@
-import Svg, { Rect } from "react-native-svg";
+import Svg, { Path } from "react-native-svg";
 
 import type { IconProps } from "@/icons/types";
 
@@ -7,10 +7,12 @@ const SvgStop = ({ size = 16, ...props }: IconProps) => (
     width={size}
     height={size}
     viewBox="0 0 16 16"
-    fill="currentColor"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={1.5}
     {...props}
   >
-    <Rect x={3.5} y={3.5} width={9} height={9} rx={2} />
+    <Path d="M12 4H4V12H12V4Z" strokeLinecap="round" strokeLinejoin="round" />
   </Svg>
 );
 

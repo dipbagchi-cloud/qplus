@@ -3,9 +3,7 @@ from io import BytesIO
 from typing import Tuple
 
 from onyx.configs.constants import FileOrigin
-from onyx.connectors.models import ImageSection
-from onyx.connectors.models import TabularSection
-from onyx.connectors.models import TextSection
+from onyx.connectors.models import ImageSection, TabularSection, TextSection
 from onyx.file_processing.file_types import OnyxMimeTypes
 from onyx.file_store.file_store import get_default_file_store
 from onyx.utils.b64 import get_image_type_from_bytes
@@ -79,7 +77,6 @@ def store_image_and_create_section(
         - ImageSection object with image reference
         - The file_id in FileStore or None if storage failed
     """
-    # Storage logic
     try:
         file_store = get_default_file_store()
         file_id = file_store.save_file(

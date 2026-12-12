@@ -62,6 +62,10 @@
                   },
                   {
                     "path": "./node_modules/@expo-google-fonts/hanken-grotesk/500Medium/HankenGrotesk_500Medium.ttf",
+                    "weight": 450
+                  },
+                  {
+                    "path": "./node_modules/@expo-google-fonts/hanken-grotesk/500Medium/HankenGrotesk_500Medium.ttf",
                     "weight": 500
                   },
                   {
@@ -100,7 +104,19 @@
             ]
           }
         }
-      ]
+      ],
+      "react-native-enriched-markdown",
+      "expo-image",
+      "expo-document-picker",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Q.core to access your photos so you can add them to a project.",
+          "microphonePermission": false,
+          "cameraPermission": false
+        }
+      ],
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true

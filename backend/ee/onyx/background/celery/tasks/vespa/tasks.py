@@ -1,12 +1,13 @@
 from sqlalchemy.orm import Session
 
-from ee.onyx.db.user_group import delete_user_group
-from ee.onyx.db.user_group import fetch_user_group
-from ee.onyx.db.user_group import mark_user_group_as_synced
-from ee.onyx.db.user_group import prepare_user_group_for_deletion
+from ee.onyx.db.user_group import (
+    delete_user_group,
+    fetch_user_group,
+    mark_user_group_as_synced,
+    prepare_user_group_for_deletion,
+)
 from onyx.background.celery.apps.app_base import task_logger
-from onyx.db.enums import SyncStatus
-from onyx.db.enums import SyncType
+from onyx.db.enums import SyncStatus, SyncType
 from onyx.db.sync_record import update_sync_record_status
 from onyx.redis.redis_usergroup import RedisUserGroup
 from onyx.redis.tenant_redis_client import TenantRedisClient
@@ -58,8 +59,6 @@ def monitor_usergroup_taskset(
         usergroup_name = user_group.name
         try:
             if user_group.is_up_for_deletion:
-                # this prepare should have been run when the deletion was scheduled,
-                # but run it again to be sure we're ready to go
                 mark_user_group_as_synced(db_session, user_group)
                 prepare_user_group_for_deletion(db_session, usergroup_id)
                 delete_user_group(db_session=db_session, user_group=user_group)

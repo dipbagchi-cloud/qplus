@@ -13,13 +13,10 @@ Output:
 import json
 import sys
 
-from sqlalchemy import func
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from onyx.db.engine.sql_engine import get_session_with_tenant
-from onyx.db.engine.sql_engine import SqlEngine
-from onyx.db.models import ConnectorCredentialPair
-from onyx.db.models import Document
+from onyx.db.engine.sql_engine import SqlEngine, get_session_with_tenant
+from onyx.db.models import ConnectorCredentialPair, Document
 
 
 def check_documents_deleted(tenant_id: str) -> dict:
@@ -39,19 +36,16 @@ def check_documents_deleted(tenant_id: str) -> dict:
         )
 
         with get_session_with_tenant(tenant_id=tenant_id) as db_session:
-            # Count ConnectorCredentialPairs
             cc_count = db_session.scalar(
                 select(func.count()).select_from(ConnectorCredentialPair)
             )
 
-            # Count Documents
             doc_count = db_session.scalar(select(func.count()).select_from(Document))
 
-        # Handle None values from scalar (should not happen but mypy needs it)
+        # Handle None values from scalar (should not happen but the type-checker needs it)
         cc_count = cc_count or 0
         doc_count = doc_count or 0
 
-        # If any records remain beyond acceptable thresholds, return error status
         is_deletable = cc_count == 0 or doc_count <= 5
         if not is_deletable:
             return {
@@ -65,7 +59,6 @@ def check_documents_deleted(tenant_id: str) -> dict:
                 "document_count": doc_count,
             }
 
-        # All clear
         return {
             "status": "success",
             "message": "No ConnectorCredentialPairs or Documents found - safe to proceed",
@@ -76,7 +69,6 @@ def check_documents_deleted(tenant_id: str) -> dict:
     except Exception as e:
         error_msg = str(e)
         print(f"Error checking documents: {error_msg}", file=sys.stderr)
-        # Check if it's a schema not found error
         if "does not exist" in error_msg:
             return {
                 "status": "not_found",

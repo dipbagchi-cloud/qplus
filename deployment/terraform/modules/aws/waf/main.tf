@@ -1,8 +1,9 @@
 locals {
-  name                  = var.name
-  tags                  = var.tags
-  ip_allowlist_enabled  = length(var.allowed_ip_cidrs) > 0
-  managed_rule_priority = local.ip_allowlist_enabled ? 1 : 0
+  name                      = var.name
+  tags                      = var.tags
+  ip_allowlist_enabled      = length(var.allowed_ip_cidrs) > 0
+  rate_limit_exempt_enabled = length(var.rate_limit_exempt_ip_cidrs) > 0
+  managed_rule_priority     = local.ip_allowlist_enabled ? 1 : 0
 }
 
 resource "aws_wafv2_ip_set" "allowed_ips" {
@@ -17,7 +18,18 @@ resource "aws_wafv2_ip_set" "allowed_ips" {
   tags = local.tags
 }
 
-# AWS WAFv2 Web ACL
+resource "aws_wafv2_ip_set" "rate_limit_exempt_ips" {
+  count = local.rate_limit_exempt_enabled ? 1 : 0
+
+  name               = "${local.name}-rate-limit-exempt-ips"
+  description        = "IPs exempt from rate limiting for ${local.name}"
+  scope              = "REGIONAL"
+  ip_address_version = "IPV4"
+  addresses          = var.rate_limit_exempt_ip_cidrs
+
+  tags = local.tags
+}
+
 resource "aws_wafv2_web_acl" "main" {
   name        = "${local.name}-web-acl"
   description = "WAF Web ACL for ${local.name}"
@@ -55,7 +67,6 @@ resource "aws_wafv2_web_acl" "main" {
     }
   }
 
-  # AWS Managed Rules - Core Rule Set
   rule {
     name     = "AWSManagedRulesCommonRuleSet"
     priority = 1 + local.managed_rule_priority
@@ -88,7 +99,6 @@ resource "aws_wafv2_web_acl" "main" {
     }
   }
 
-  # AWS Managed Rules - Known Bad Inputs
   rule {
     name     = "AWSManagedRulesKnownBadInputsRuleSet"
     priority = 2 + local.managed_rule_priority
@@ -124,6 +134,19 @@ resource "aws_wafv2_web_acl" "main" {
       rate_based_statement {
         limit              = var.rate_limit_requests_per_5_minutes
         aggregate_key_type = "IP"
+
+        dynamic "scope_down_statement" {
+          for_each = local.rate_limit_exempt_enabled ? [1] : []
+          content {
+            not_statement {
+              statement {
+                ip_set_reference_statement {
+                  arn = aws_wafv2_ip_set.rate_limit_exempt_ips[0].arn
+                }
+              }
+            }
+          }
+        }
       }
     }
 
@@ -134,7 +157,6 @@ resource "aws_wafv2_web_acl" "main" {
     }
   }
 
-  # Geo Restriction (if enabled)
   dynamic "rule" {
     for_each = length(var.geo_restriction_countries) > 0 ? [1] : []
     content {
@@ -172,6 +194,19 @@ resource "aws_wafv2_web_acl" "main" {
       rate_based_statement {
         limit              = var.api_rate_limit_requests_per_5_minutes
         aggregate_key_type = "IP"
+
+        dynamic "scope_down_statement" {
+          for_each = local.rate_limit_exempt_enabled ? [1] : []
+          content {
+            not_statement {
+              statement {
+                ip_set_reference_statement {
+                  arn = aws_wafv2_ip_set.rate_limit_exempt_ips[0].arn
+                }
+              }
+            }
+          }
+        }
       }
     }
 
@@ -205,13 +240,22 @@ resource "aws_wafv2_web_acl" "main" {
     }
   }
 
-  # Anonymous IP Protection
   rule {
     name     = "AWSManagedRulesAnonymousIpList"
     priority = 7 + local.managed_rule_priority
 
-    override_action {
-      none {}
+    dynamic "override_action" {
+      for_each = var.anonymous_ip_list_count_only ? [1] : []
+      content {
+        count {}
+      }
+    }
+
+    dynamic "override_action" {
+      for_each = var.anonymous_ip_list_count_only ? [] : [1]
+      content {
+        none {}
+      }
     }
 
     statement {
@@ -237,7 +281,6 @@ resource "aws_wafv2_web_acl" "main" {
   tags = local.tags
 }
 
-# WAF Logging Configuration (simplified - just CloudWatch)
 resource "aws_cloudwatch_log_group" "waf_logs" {
   count             = var.enable_logging ? 1 : 0
   name              = "/aws/waf/${local.name}"

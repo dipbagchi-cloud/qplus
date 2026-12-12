@@ -1,11 +1,12 @@
 "use client";
 
+import { Section } from "@opal/layouts";
 import { useField } from "formik";
+import { useTranslations } from "next-intl";
 import { InputTypeIn, type InputTypeInProps } from "@opal/components";
 import { Button } from "@opal/components";
 import { SvgMinusCircle } from "@opal/icons";
 import { useOnChangeEvent, useOnBlurEvent } from "@/hooks/formHooks";
-import { Section } from "@/layouts/general-layouts";
 
 export interface InputTypeInElementFieldProps extends Omit<
   InputTypeInProps,
@@ -15,7 +16,6 @@ export interface InputTypeInElementFieldProps extends Omit<
   onRemove?: () => void;
 }
 
-// This component should be used inside of a list in `formik`'s "Form" context.
 export default function InputTypeInElementField({
   name,
   onRemove,
@@ -23,6 +23,7 @@ export default function InputTypeInElementField({
   onBlur: onBlurProp,
   ...inputProps
 }: InputTypeInElementFieldProps) {
+  const t = useTranslations("common.inputElement");
   const [field, meta] = useField(name);
   const onChange = useOnChangeEvent(name, onChangeProp);
   const onBlur = useOnBlurEvent(name, onBlurProp);
@@ -32,8 +33,7 @@ export default function InputTypeInElementField({
     inputProps.variant === "disabled" || inputProps.variant === "readOnly";
 
   return (
-    <Section flexDirection="row" gap={0.25}>
-      {/* Input */}
+    <Section flexDirection="row" gap={1}>
       <InputTypeIn
         {...inputProps}
         id={name}
@@ -54,7 +54,7 @@ export default function InputTypeInElementField({
         icon={SvgMinusCircle}
         prominence="tertiary"
         onClick={onRemove}
-        tooltip="Remove"
+        tooltip={t("removeButton.tooltip")}
       />
     </Section>
   );

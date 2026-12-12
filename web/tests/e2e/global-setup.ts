@@ -6,6 +6,10 @@ import {
   workerUserCredentials,
 } from "@tests/e2e/constants";
 import { OnyxApiClient } from "@tests/e2e/utils/onyxApiClient";
+import {
+  putMockLlmDefaultScript,
+  waitForMockLlmServer,
+} from "@tests/e2e/utils/mockLlm";
 
 const PREFLIGHT_TIMEOUT_MS = 60_000;
 const PREFLIGHT_POLL_INTERVAL_MS = 2_000;
@@ -31,9 +35,7 @@ async function waitForServer(baseURL: string): Promise<void> {
         return;
       }
       console.log(`[global-setup] Server returned ${res.status}, retrying ...`);
-    } catch {
-      // Connection refused / DNS error — server not up yet.
-    }
+    } catch {}
 
     if (!warned && Date.now() - startTime >= PREFLIGHT_WARN_AFTER_MS) {
       warned = true;
@@ -77,7 +79,6 @@ async function ensureUserExists(
       console.log(`[global-setup] Registered user ${email}`);
     } else {
       const body = await res.text();
-      // "REGISTER_USER_ALREADY_EXISTS" is the standard FastAPI-Users error code
       if (
         res.status() === 400 &&
         body.includes("REGISTER_USER_ALREADY_EXISTS")
@@ -123,9 +124,10 @@ async function apiLoginAndSaveState(
 }
 
 /**
- * Set the user's display name via the personalization API. This dismisses the
- * first-time "What should Onyx call you?" prompt that otherwise covers the
- * chat UI and silently breaks tests that interact with the action popover.
+ * Set the user's display name via the personalization API. This dismisses
+ * first-time onboarding for members, while the later provider setup completes
+ * the admin prerequisite; otherwise onboarding covers the chat UI and silently
+ * breaks tests that interact with the action popover.
  */
 async function setDisplayName(
   baseURL: string,
@@ -151,6 +153,7 @@ async function setDisplayName(
 }
 
 /**
+ * Promote a user to admin by adding them to the Admin default group.
  * Promote a user to admin via the manage API.
  * Requires an authenticated context (admin storage state).
  */
@@ -164,28 +167,71 @@ async function promoteToAdmin(
     storageState: adminStorageState,
   });
   try {
-    const res = await ctx.patch("/api/manage/set-user-role", {
-      data: {
-        user_email: email,
-        new_role: "admin",
-      },
-    });
-    if (res.ok()) {
-      console.log(`[global-setup] Promoted ${email} to admin`);
-    } else if (res.status() === 403) {
+    const groupsRes = await ctx.get(
+      "/api/manage/admin/user-group?include_default=true"
+    );
+    if (!groupsRes.ok()) {
+      const body = await groupsRes.text();
       throw new Error(
-        `[global-setup] Cannot promote ${email} — the primary admin account ` +
-          `(${TEST_ADMIN_CREDENTIALS.email}) does not have the admin role.\n\n` +
+        `[global-setup] Cannot fetch user groups. The primary admin account ` +
+          `(${TEST_ADMIN_CREDENTIALS.email}) may not have admin privileges ` +
+          `(status ${groupsRes.status()}).\n\n` +
           `This usually happens when running tests against a non-fresh database ` +
           `where another user was registered first.\n\n` +
-          `To fix this, either:\n` +
-          `  1. Promote the user manually: ${baseURL}/admin/users\n` +
-          `  2. Reset to a seeded database: ods db restore --fetch-seeded\n`
+          `To fix this, reset to a seeded database: ods db restore --fetch-seeded\n` +
+          `Response body: ${body}`
       );
+    }
+    const groups = (await groupsRes.json()) as Array<{
+      id: number;
+      name: string;
+      is_default?: boolean;
+    }>;
+    const adminGroup = groups.find(
+      (g) => g.is_default === true && g.name === "Admin"
+    );
+    if (!adminGroup) {
+      throw new Error(
+        `[global-setup] Admin default group not found in response: ${JSON.stringify(
+          groups.map((g) => ({
+            id: g.id,
+            name: g.name,
+            is_default: g.is_default,
+          }))
+        )}`
+      );
+    }
+
+    const usersRes = await ctx.get("/api/manage/users/accepted/all");
+    if (!usersRes.ok()) {
+      const body = await usersRes.text();
+      throw new Error(
+        `[global-setup] Failed to list users (status ${usersRes.status()}): ${body}`
+      );
+    }
+    const users = (await usersRes.json()) as Array<{
+      id: string;
+      email: string;
+    }>;
+    const target = users.find(
+      (u) => u.email.toLowerCase() === email.toLowerCase()
+    );
+    if (!target) {
+      throw new Error(
+        `[global-setup] User ${email} not found. Cannot add to Admin group`
+      );
+    }
+
+    const res = await ctx.post(
+      `/api/manage/admin/user-group/${adminGroup.id}/add-users`,
+      { data: { user_ids: [target.id] } }
+    );
+    if (res.ok()) {
+      console.log(`[global-setup] Added ${email} to Admin group`);
     } else {
       const body = await res.text();
       console.warn(
-        `[global-setup] Failed to promote ${email}: ${res.status()} ${body}`
+        `[global-setup] Failed to add ${email} to Admin group: ${res.status()} ${body}`
       );
     }
   } finally {
@@ -194,10 +240,8 @@ async function promoteToAdmin(
 }
 
 async function globalSetup(config: FullConfig) {
-  // Get baseURL from config, fallback to localhost:3000
   const baseURL = config.projects[0]?.use?.baseURL || "http://localhost:3000";
 
-  // ── Preflight check ──────────────────────────────────────────────────
   await waitForServer(baseURL);
 
   // ── Provision test users via API ─────────────────────────────────────
@@ -219,7 +263,6 @@ async function globalSetup(config: FullConfig) {
     await ensureUserExists(baseURL, email, password);
   }
 
-  // ── Login via API and save storage state ───────────────────────────
   await apiLoginAndSaveState(
     baseURL,
     TEST_ADMIN_CREDENTIALS.email,
@@ -229,7 +272,6 @@ async function globalSetup(config: FullConfig) {
 
   await setDisplayName(baseURL, "admin_auth.json", "Admin");
 
-  // Promote admin2 now that we have an admin session
   await promoteToAdmin(
     baseURL,
     "admin_auth.json",
@@ -251,9 +293,8 @@ async function globalSetup(config: FullConfig) {
     await setDisplayName(baseURL, storageStatePath, "worker");
   }
 
-  // ── Ensure a public LLM provider exists ───────────────────────────
-  // Many tests depend on a default LLM being configured (file uploads,
-  // assistant creation, etc.).  Re-use the admin session we just saved.
+  await waitForMockLlmServer();
+  await putMockLlmDefaultScript();
   const adminCtx = await request.newContext({
     baseURL,
     storageState: "admin_auth.json",

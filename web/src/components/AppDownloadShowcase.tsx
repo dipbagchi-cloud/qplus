@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, Copy, Download, ExternalLink, Monitor, Smartphone } from "lucide-react";
 import { useUser } from "@/providers/UserProvider";
-import { getUserDisplayName } from "@/lib/user";
+import { getUserDisplayName } from "@/lib/users/svc";
 import { cn } from "@opal/utils";
 
 type PlatformId = "windows" | "android" | "ios";

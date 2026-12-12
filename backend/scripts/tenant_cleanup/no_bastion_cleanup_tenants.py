@@ -13,25 +13,33 @@ Usage:
 """
 
 import csv
+import fcntl
 import json
+import os
 import signal
 import subprocess
 import sys
-from concurrent.futures import as_completed
-from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
-from datetime import timezone
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
 
-from scripts.tenant_cleanup.no_bastion_cleanup_utils import confirm_step
-from scripts.tenant_cleanup.no_bastion_cleanup_utils import execute_control_plane_delete
-from scripts.tenant_cleanup.no_bastion_cleanup_utils import find_background_pod
-from scripts.tenant_cleanup.no_bastion_cleanup_utils import find_worker_pod
-from scripts.tenant_cleanup.no_bastion_cleanup_utils import get_tenant_status
-from scripts.tenant_cleanup.no_bastion_cleanup_utils import read_tenant_ids_from_csv
+from scripts.tenant_cleanup.activity_utils import (
+    DEFAULT_INACTIVE_DAYS,
+    get_last_activity_time,
+)
 from scripts.tenant_cleanup.no_bastion_cleanup_utils import (
     TenantNotFoundInControlPlaneError,
+    TenantRecentlyActiveError,
+    confirm_step,
+    execute_control_plane_delete,
+    find_background_pod,
+    find_worker_pod,
+    get_tenant_status,
+    parse_pod_overrides,
+    positional_tenant_id,
+    read_tenant_ids_from_csv,
+    validate_tenant_id,
 )
 
 # Global lock for thread-safe operations
@@ -62,6 +70,10 @@ def setup_scripts_on_pod(pod_name: str, context: str) -> None:
         ("on_pod_scripts/cleanup_tenant_schema.py", "/tmp/cleanup_tenant_schema.py"),
         ("on_pod_scripts/get_tenant_users.py", "/tmp/get_tenant_users.py"),
         ("on_pod_scripts/get_tenant_index_name.py", "/tmp/get_tenant_index_name.py"),
+        (
+            "on_pod_scripts/check_tenant_activity.py",
+            "/tmp/check_tenant_activity.py",
+        ),
     ]
 
     for local_path, remote_path in scripts_to_copy:
@@ -87,7 +99,6 @@ def get_tenant_index_name(pod_name: str, tenant_id: str, context: str) -> str:
     """
     print(f"Getting default index name for tenant: {tenant_id}")
 
-    # Get the path to the script
     script_dir = Path(__file__).parent
     index_name_script = script_dir / "on_pod_scripts" / "get_tenant_index_name.py"
 
@@ -97,7 +108,6 @@ def get_tenant_index_name(pod_name: str, tenant_id: str, context: str) -> str:
         )
 
     try:
-        # Copy script to pod
         print("  Copying script to pod...")
         cmd_cp = ["kubectl", "cp", "--context", context]
         cmd_cp.extend(
@@ -113,7 +123,6 @@ def get_tenant_index_name(pod_name: str, tenant_id: str, context: str) -> str:
             capture_output=True,
         )
 
-        # Execute script on pod
         print("  Executing script on pod...")
         cmd_exec = ["kubectl", "exec", "--context", context, pod_name]
         cmd_exec.extend(
@@ -132,11 +141,9 @@ def get_tenant_index_name(pod_name: str, tenant_id: str, context: str) -> str:
             check=True,
         )
 
-        # Show progress messages from stderr
         if result.stderr:
             print(f"  {result.stderr}", end="")
 
-        # Parse JSON result from stdout
         result_data = json.loads(result.stdout)
         status = result_data.get("status")
 
@@ -170,9 +177,7 @@ def get_tenant_users(pod_name: str, tenant_id: str, context: str) -> list[str]:
         tenant_id: Tenant ID to process
         context: kubectl context for data plane cluster
     """
-    # Script is already on pod from setup_scripts_on_pod()
     try:
-        # Execute script on pod
         cmd_exec = ["kubectl", "exec", "--context", context, pod_name]
         cmd_exec.extend(
             [
@@ -190,11 +195,9 @@ def get_tenant_users(pod_name: str, tenant_id: str, context: str) -> list[str]:
             check=True,
         )
 
-        # Show progress messages from stderr
         if result.stderr:
             print(f"  {result.stderr}", end="")
 
-        # Parse JSON result from stdout
         result_data = json.loads(result.stdout)
         status = result_data.get("status")
 
@@ -222,6 +225,58 @@ def get_tenant_users(pod_name: str, tenant_id: str, context: str) -> list[str]:
         return []
 
 
+def check_tenant_still_inactive(
+    pod_name: str, tenant_id: str, context: str, inactive_days: int
+) -> None:
+    """Re-read activity at deletion time and refuse a tenant that has become active.
+
+    The CSV comes from an analyze pass that may be days old, and the control plane
+    status check alone would not notice a tenant that started being used since.
+
+    Raises:
+        RuntimeError: if the tenant has chat or Craft activity inside the window.
+    """
+    result = subprocess.run(
+        [
+            "kubectl",
+            "exec",
+            "--context",
+            context,
+            pod_name,
+            "--",
+            "python",
+            "/tmp/check_tenant_activity.py",
+            tenant_id,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    data = json.loads(result.stdout)
+
+    if data.get("status") == "not_found":
+        print("✓ Schema no longer present; nothing to re-check")
+        return
+    if data.get("status") != "success":
+        raise RuntimeError(f"Activity check failed: {data.get('message')}")
+
+    last_activity = get_last_activity_time(data)
+    if last_activity is None:
+        print("✓ No chat or Craft activity on record")
+        return
+
+    age_days = (datetime.now(timezone.utc) - last_activity).days
+    if age_days < inactive_days:
+        raise TenantRecentlyActiveError(
+            f"Tenant was active {age_days} days ago "
+            f"({last_activity.isoformat()}), inside the {inactive_days} day window. "
+            "The CSV is stale; re-run the analyze step."
+        )
+    print(
+        f"✓ Last activity {age_days} days ago, outside the {inactive_days} day window"
+    )
+
+
 def check_documents_deleted(pod_name: str, tenant_id: str, context: str) -> None:
     """Check if all documents and connector credential pairs have been deleted.
 
@@ -230,9 +285,7 @@ def check_documents_deleted(pod_name: str, tenant_id: str, context: str) -> None
         tenant_id: Tenant ID to process
         context: kubectl context for data plane cluster
     """
-    # Script is already on pod from setup_scripts_on_pod()
     try:
-        # Execute script on pod
         cmd_exec = ["kubectl", "exec", "--context", context, pod_name]
         cmd_exec.extend(
             [
@@ -250,11 +303,9 @@ def check_documents_deleted(pod_name: str, tenant_id: str, context: str) -> None
             check=True,
         )
 
-        # Show progress messages from stderr
         if result.stderr:
             print(f"  {result.stderr}", end="")
 
-        # Parse JSON result from stdout
         result_data = json.loads(result.stdout)
         status = result_data.get("status")
 
@@ -297,9 +348,7 @@ def drop_data_plane_schema(pod_name: str, tenant_id: str, context: str) -> None:
         tenant_id: Tenant ID to process
         context: kubectl context for data plane cluster
     """
-    # Script is already on pod from setup_scripts_on_pod()
     try:
-        # Execute script on pod
         cmd_exec = ["kubectl", "exec", "--context", context, pod_name]
         cmd_exec.extend(
             [
@@ -317,11 +366,9 @@ def drop_data_plane_schema(pod_name: str, tenant_id: str, context: str) -> None:
             check=True,
         )
 
-        # Show progress messages from stderr
         if result.stderr:
             print(f"  {result.stderr}", end="")
 
-        # Parse JSON result from stdout
         result_data = json.loads(result.stdout)
         status = result_data.get("status")
         message = result_data.get("message")
@@ -346,7 +393,7 @@ def drop_data_plane_schema(pod_name: str, tenant_id: str, context: str) -> None:
 
 def cleanup_control_plane(
     pod_name: str, tenant_id: str, context: str, force: bool = False
-) -> None:
+) -> bool:
     """Clean up control plane data via pod queries.
 
     Args:
@@ -354,10 +401,14 @@ def cleanup_control_plane(
         tenant_id: Tenant ID to process
         context: kubectl context for control plane cluster
         force: Skip confirmations if True
+
+    Returns:
+        True if every delete succeeded, False if any table still holds rows
     """
     print(f"Cleaning up control plane data for tenant: {tenant_id}")
 
     # Delete in order respecting foreign key constraints
+    validate_tenant_id(tenant_id)
     delete_queries = [
         (
             "tenant_notification",
@@ -369,6 +420,7 @@ def cleanup_control_plane(
     ]
 
     try:
+        failed_tables = []
         for table_name, query in delete_queries:
             print(f"  Deleting from {table_name}...")
 
@@ -376,9 +428,19 @@ def cleanup_control_plane(
                 print(f"  Skipping deletion from {table_name}")
                 continue
 
-            execute_control_plane_delete(pod_name, query, context)
+            if not execute_control_plane_delete(pod_name, query, context):
+                failed_tables.append(table_name)
+
+        if failed_tables:
+            print(
+                f"✗ Failed to delete from {', '.join(failed_tables)} for tenant "
+                f"{tenant_id} - control plane rows remain",
+                file=sys.stderr,
+            )
+            return False
 
         print(f"✓ Successfully cleaned up control plane data for tenant: {tenant_id}")
+        return True
 
     except Exception as e:
         print(
@@ -395,6 +457,7 @@ def cleanup_tenant(
     data_plane_context: str,
     control_plane_context: str,
     force: bool = False,
+    inactive_days: int = DEFAULT_INACTIVE_DAYS,
 ) -> bool:
     """Main cleanup function that orchestrates all cleanup steps.
 
@@ -408,7 +471,6 @@ def cleanup_tenant(
     """
     print(f"Starting cleanup for tenant: {tenant_id}")
 
-    # Track if tenant was not found in control plane (for force mode)
     tenant_not_found_in_control_plane = False
 
     # Check tenant status first (from control plane)
@@ -418,7 +480,6 @@ def cleanup_tenant(
             control_plane_pod, tenant_id, control_plane_context
         )
 
-        # If tenant is not GATED_ACCESS, require explicit confirmation even in force mode
         if tenant_status and tenant_status != "GATED_ACCESS":
             print(
                 f"\n⚠️  WARNING: Tenant status is '{tenant_status}', not 'GATED_ACCESS'!"
@@ -432,7 +493,6 @@ def cleanup_tenant(
                 print(f"Skipping cleanup for tenant {tenant_id} in force mode")
                 return False
 
-            # Always ask for confirmation if not gated
             response = input(
                 "Are you ABSOLUTELY SURE you want to proceed? Type 'yes' to confirm: "
             )
@@ -453,7 +513,6 @@ def cleanup_tenant(
                 print("Cleanup aborted - could not verify tenant status")
                 return False
     except TenantNotFoundInControlPlaneError as e:
-        # Tenant/table not found in control plane
         error_str = str(e)
         print(f"⚠️  WARNING: Tenant not found in control plane: {error_str}")
         tenant_not_found_in_control_plane = True
@@ -468,7 +527,6 @@ def cleanup_tenant(
                 print("Cleanup aborted - tenant not found in control plane")
                 return False
     except Exception as e:
-        # Other errors (not "not found")
         error_str = str(e)
         print(f"⚠️  WARNING: Failed to check tenant status: {error_str}")
 
@@ -482,7 +540,6 @@ def cleanup_tenant(
             return False
     print(f"{'=' * 80}\n")
 
-    # Fetch tenant users for informational purposes (non-blocking) from data plane
     if not force:
         print(f"\n{'=' * 80}")
         try:
@@ -491,7 +548,6 @@ def cleanup_tenant(
             print(f"⚠ Could not fetch tenant users: {e}")
         print(f"{'=' * 80}\n")
 
-    # Step 1: Make sure all documents are deleted (data plane)
     print(f"\n{'=' * 80}")
     print("Step 1/3: Checking for remaining ConnectorCredentialPairs and Documents")
     print(f"{'=' * 80}")
@@ -513,21 +569,28 @@ def cleanup_tenant(
         f"Step 2/3: Drop data plane schema '{tenant_id}' (CASCADE - will delete all tables, functions, etc.)",
         force,
     ):
+        # Re-read activity as late as possible. The CSV comes from an analyze pass
+        # that may be days old, and tenant status alone does not show renewed use.
+        # Infrastructure failures propagate; only a genuinely active tenant is a skip.
+        try:
+            check_tenant_still_inactive(
+                data_plane_pod, tenant_id, data_plane_context, inactive_days
+            )
+        except TenantRecentlyActiveError as e:
+            print(f"✗ Skipping tenant {tenant_id}: {e}", file=sys.stderr)
+            return False
+
         try:
             drop_data_plane_schema(data_plane_pod, tenant_id, data_plane_context)
         except Exception as e:
+            # A control plane delete after a failed drop leaves a live schema
+            # with no billing or gating. Stop so a re-run can retry the drop.
             print(f"✗ Failed at schema cleanup step: {e}", file=sys.stderr)
-            if not force:
-                response = input("Continue with control plane cleanup? (y/n): ")
-                if response.lower() != "y":
-                    print("Cleanup aborted by user")
-                    return False
-            else:
-                print("[FORCE MODE] Continuing despite schema cleanup failure")
+            print(f"Skipping control plane cleanup for tenant {tenant_id}")
+            return False
     else:
         print("Step 2 skipped by user")
 
-    # Step 3: Clean up control plane (skip if tenant not found in control plane with --force)
     if tenant_not_found_in_control_plane:
         print(f"\n{'=' * 80}")
         print(
@@ -539,15 +602,20 @@ def cleanup_tenant(
         force,
     ):
         try:
-            cleanup_control_plane(
+            if not cleanup_control_plane(
                 control_plane_pod, tenant_id, control_plane_context, force
-            )
+            ):
+                # The schema is already gone at this point, so report the tenant as
+                # failed rather than cleaned - it needs a re-run to drop the leftover
+                # control plane rows.
+                return False
         except Exception as e:
             print(f"✗ Failed at control plane cleanup step: {e}", file=sys.stderr)
             if not force:
                 print("Control plane cleanup failed")
             else:
                 print("[FORCE MODE] Control plane cleanup failed but continuing")
+            return False
     else:
         print("Step 3 skipped by user")
         return False
@@ -594,14 +662,33 @@ def main() -> None:
         print(
             "  --control-plane-context CTX Kubectl context for control plane cluster (required)"
         )
+        print(
+            "  --data-plane-pod POD        Pin the data plane pod instead of picking one"
+        )
+        print(
+            "  --control-plane-pod POD     Pin the control plane pod instead of picking one"
+        )
         sys.exit(1)
 
-    # Parse arguments
     force = "--force" in sys.argv
     tenant_ids = []
 
-    # Parse concurrency
     concurrency: int = 1
+    inactive_days = DEFAULT_INACTIVE_DAYS
+    if "--inactive-days" in sys.argv:
+        idx = sys.argv.index("--inactive-days")
+        if idx + 1 >= len(sys.argv):
+            print("Error: --inactive-days requires a value", file=sys.stderr)
+            sys.exit(1)
+        try:
+            inactive_days = int(sys.argv[idx + 1])
+        except ValueError:
+            print("Error: --inactive-days must be an integer", file=sys.stderr)
+            sys.exit(1)
+        if inactive_days < 1:
+            print("Error: --inactive-days must be at least 1", file=sys.stderr)
+            sys.exit(1)
+
     if "--concurrency" in sys.argv:
         try:
             concurrency_index = sys.argv.index("--concurrency")
@@ -624,7 +711,6 @@ def main() -> None:
         )
         sys.exit(1)
 
-    # Parse contexts (required)
     data_plane_context: str | None = None
     control_plane_context: str | None = None
 
@@ -654,7 +740,10 @@ def main() -> None:
         except ValueError:
             pass
 
-    # Validate required contexts
+    # Pinning pods lets several batches run against different pods instead of all
+    # piling onto whichever one the random pick returns.
+    data_plane_pod_override, control_plane_pod_override = parse_pod_overrides(sys.argv)
+
     if not data_plane_context:
         print(
             "Error: --data-plane-context is required",
@@ -669,7 +758,6 @@ def main() -> None:
         )
         sys.exit(1)
 
-    # Check for CSV mode
     if "--csv" in sys.argv:
         try:
             csv_index = sys.argv.index("--csv")
@@ -690,8 +778,11 @@ def main() -> None:
             print(f"Error reading CSV file: {e}", file=sys.stderr)
             sys.exit(1)
     else:
-        # Single tenant mode
-        tenant_ids = [sys.argv[1]]
+        single_tenant_id = positional_tenant_id(sys.argv)
+        if not single_tenant_id:
+            print("Error: no tenant id given", file=sys.stderr)
+            sys.exit(1)
+        tenant_ids = [single_tenant_id]
 
     # Initial confirmation (unless --force is used)
     if not force:
@@ -726,15 +817,22 @@ def main() -> None:
 
     # Find pods in both clusters before processing
     try:
-        print("Finding data plane worker pod...")
-        data_plane_pod = find_worker_pod(data_plane_context)
-        print(f"✓ Using data plane worker pod: {data_plane_pod}")
+        if data_plane_pod_override is not None:
+            data_plane_pod = data_plane_pod_override
+            print(f"✓ Using pinned data plane worker pod: {data_plane_pod}")
+        else:
+            print("Finding data plane worker pod...")
+            data_plane_pod = find_worker_pod(data_plane_context)
+            print(f"✓ Using data plane worker pod: {data_plane_pod}")
 
-        print("Finding control plane pod...")
-        control_plane_pod = find_background_pod(control_plane_context)
-        print(f"✓ Using control plane pod: {control_plane_pod}\n")
+        if control_plane_pod_override is not None:
+            control_plane_pod = control_plane_pod_override
+            print(f"✓ Using pinned control plane pod: {control_plane_pod}\n")
+        else:
+            print("Finding control plane pod...")
+            control_plane_pod = find_background_pod(control_plane_context)
+            print(f"✓ Using control plane pod: {control_plane_pod}\n")
 
-        # Copy all scripts to data plane pod once
         setup_scripts_on_pod(data_plane_pod, data_plane_context)
         print()
     except Exception as e:
@@ -742,22 +840,30 @@ def main() -> None:
         print("Cannot proceed with cleanup")
         sys.exit(1)
 
-    # Run cleanup for each tenant
     failed_tenants = []
     successful_tenants = []
     skipped_tenants = []
 
-    # Open CSV file for writing successful cleanups in real-time
+    # Append rather than truncate: cleanup runs in batches, and this file is the only
+    # record of what was deleted. Opening it "w" silently erased prior batches.
     csv_output_path = "cleaned_tenants.csv"
-    with open(csv_output_path, "w", newline="") as csv_file:
+    with open(csv_output_path, "a", newline="") as csv_file:
         csv_writer = csv.writer(csv_file)
-        csv_writer.writerow(["tenant_id", "cleaned_at"])
-        csv_file.flush()
+
+        # Emit the header under an exclusive lock, and decide whether one is needed
+        # while holding it. Two runs starting together would otherwise both see an
+        # absent file and each write a header.
+        fcntl.flock(csv_file.fileno(), fcntl.LOCK_EX)
+        try:
+            if os.fstat(csv_file.fileno()).st_size == 0:
+                csv_writer.writerow(["tenant_id", "cleaned_at"])
+                csv_file.flush()
+        finally:
+            fcntl.flock(csv_file.fileno(), fcntl.LOCK_UN)
 
         print(f"Writing successful cleanups to: {csv_output_path}\n")
 
         if concurrency == 1:
-            # Sequential processing
             for idx, tenant_id in enumerate(tenant_ids, 1):
                 if len(tenant_ids) > 1:
                     print(f"\n{'=' * 80}")
@@ -772,6 +878,7 @@ def main() -> None:
                         data_plane_context,
                         control_plane_context,
                         force,
+                        inactive_days,
                     )
 
                     if was_cleaned:
@@ -792,7 +899,6 @@ def main() -> None:
                     )
                     failed_tenants.append((tenant_id, str(e)))
 
-                    # If not in force mode and there are more tenants, ask if we should continue
                     if not force and idx < len(tenant_ids):
                         response = input(
                             f"\nContinue with remaining {len(tenant_ids) - idx} tenant(s)? (y/n): "
@@ -801,7 +907,6 @@ def main() -> None:
                             print("Cleanup aborted by user")
                             break
         else:
-            # Parallel processing
             print(
                 f"Processing {len(tenant_ids)} tenant(s) with concurrency={concurrency}\n"
             )
@@ -816,19 +921,18 @@ def main() -> None:
                         data_plane_context,
                         control_plane_context,
                         force,
+                        inactive_days,
                     )
                     return (tenant_id, was_cleaned, None)
                 except Exception as e:
                     return (tenant_id, False, str(e))
 
             with ThreadPoolExecutor(max_workers=concurrency) as executor:
-                # Submit all tasks
                 future_to_tenant = {
                     executor.submit(process_tenant, tenant_id): tenant_id
                     for tenant_id in tenant_ids
                 }
 
-                # Process results as they complete
                 completed = 0
                 for future in as_completed(future_to_tenant):
                     completed += 1
@@ -858,7 +962,6 @@ def main() -> None:
                                 f"[{completed}/{len(tenant_ids)}] ⊘ Skipped: {tenant_id}"
                             )
 
-    # Print summary
     if len(tenant_ids) > 1:
         print(f"\n{'=' * 80}")
         print("CLEANUP SUMMARY")

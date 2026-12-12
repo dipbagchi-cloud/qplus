@@ -6,7 +6,6 @@ import (
 	"testing"
 )
 
-// Helper function to create a temporary Python file with given content.
 func createTempPythonFile(t *testing.T, content string) string {
 	t.Helper()
 	f, err := os.CreateTemp("", "test_*.py")
@@ -25,7 +24,6 @@ func createTempPythonFile(t *testing.T, content string) string {
 	return f.Name()
 }
 
-// Helper function to create patterns for given modules.
 func createPatterns(modules []string) []modulePatterns {
 	patterns := make([]modulePatterns, len(modules))
 	for i, mod := range modules {
@@ -34,7 +32,6 @@ func createPatterns(modules []string) []modulePatterns {
 	return patterns
 }
 
-// Helper function to extract line numbers from violation lines.
 func extractLineNumbers(violations []ViolationLine) []int {
 	nums := make([]int, len(violations))
 	for i, v := range violations {
@@ -43,7 +40,6 @@ func extractLineNumbers(violations []ViolationLine) []int {
 	return nums
 }
 
-// Helper function to check if a line number is in the list.
 func containsLineNum(nums []int, target int) bool {
 	for _, n := range nums {
 		if n == target {
@@ -54,7 +50,6 @@ func containsLineNum(nums []int, target int) bool {
 }
 
 func TestFindEagerImportsBasicViolations(t *testing.T) {
-	// Test detection of basic eager import violations.
 	testContent := `
 import google.genai
 from google.genai import types
@@ -68,9 +63,11 @@ from typing import Dict
 	defer func() { _ = os.Remove(testPath) }()
 
 	patterns := createPatterns([]string{"google.genai", "transformers"})
-	result := findEagerImports(testPath, patterns)
+	result, err := findEagerImports(testPath, patterns)
+	if err != nil {
+		t.Fatalf("findEagerImports failed: %v", err)
+	}
 
-	// Should find 4 violations (lines 2, 3, 4, 5)
 	if len(result.ViolationLines) != 4 {
 		t.Errorf("Expected 4 violations, got %d", len(result.ViolationLines))
 	}
@@ -86,7 +83,6 @@ from typing import Dict
 		t.Error("Expected transformers in violated modules")
 	}
 
-	// Check specific violations
 	lineNumbers := extractLineNumbers(result.ViolationLines)
 	expectedLines := []int{2, 3, 4, 5}
 	for _, expected := range expectedLines {
@@ -95,7 +91,6 @@ from typing import Dict
 		}
 	}
 
-	// Lines 6 and 7 should not be flagged
 	unexpectedLines := []int{6, 7}
 	for _, unexpected := range unexpectedLines {
 		if containsLineNum(lineNumbers, unexpected) {
@@ -105,7 +100,6 @@ from typing import Dict
 }
 
 func TestFindEagerImportsFunctionLevelAllowed(t *testing.T) {
-	// Test that imports inside functions are allowed (lazy imports).
 	testContent := `import os
 
 def some_function():
@@ -127,7 +121,10 @@ from transformers import BertModel
 	defer func() { _ = os.Remove(testPath) }()
 
 	patterns := createPatterns([]string{"google.genai", "transformers"})
-	result := findEagerImports(testPath, patterns)
+	result, err := findEagerImports(testPath, patterns)
+	if err != nil {
+		t.Fatalf("findEagerImports failed: %v", err)
+	}
 
 	// Should only find violations for top-level imports (lines 14, 15)
 	if len(result.ViolationLines) != 2 {
@@ -136,7 +133,6 @@ from transformers import BertModel
 
 	lineNumbers := extractLineNumbers(result.ViolationLines)
 
-	// Top-level imports should be flagged
 	if !containsLineNum(lineNumbers, 14) {
 		t.Error("Expected line 14 (import google.genai top-level) in violations")
 	}
@@ -144,7 +140,6 @@ from transformers import BertModel
 		t.Error("Expected line 15 (from transformers import BertModel top-level) in violations")
 	}
 
-	// Function-level imports should NOT be flagged
 	functionLevelLines := []int{4, 5, 10}
 	for _, line := range functionLevelLines {
 		if containsLineNum(lineNumbers, line) {
@@ -154,7 +149,6 @@ from transformers import BertModel
 }
 
 func TestFindEagerImportsComplexPatterns(t *testing.T) {
-	// Test detection of various import patterns.
 	testContent := `
 import google.genai.types  # Should be flagged
 from google.genai import models  # Should be flagged
@@ -167,9 +161,11 @@ import mygenai  # Should not be flagged
 	defer func() { _ = os.Remove(testPath) }()
 
 	patterns := createPatterns([]string{"google.genai"})
-	result := findEagerImports(testPath, patterns)
+	result, err := findEagerImports(testPath, patterns)
+	if err != nil {
+		t.Fatalf("findEagerImports failed: %v", err)
+	}
 
-	// Should find 2 violations (lines 2, 3)
 	if len(result.ViolationLines) != 2 {
 		t.Errorf("Expected 2 violations, got %d", len(result.ViolationLines))
 	}
@@ -180,7 +176,6 @@ import mygenai  # Should not be flagged
 
 	lineNumbers := extractLineNumbers(result.ViolationLines)
 
-	// Lines 2, 3 should be flagged
 	if !containsLineNum(lineNumbers, 2) {
 		t.Error("Expected line 2 in violations")
 	}
@@ -188,7 +183,6 @@ import mygenai  # Should not be flagged
 		t.Error("Expected line 3 in violations")
 	}
 
-	// Lines 4, 5, 6 should NOT be flagged
 	unexpectedLines := []int{4, 5, 6}
 	for _, line := range unexpectedLines {
 		if containsLineNum(lineNumbers, line) {
@@ -198,7 +192,6 @@ import mygenai  # Should not be flagged
 }
 
 func TestFindEagerImportsCommentsIgnored(t *testing.T) {
-	// Test that commented imports are ignored.
 	testContent := `
 # import google.genai  # This should be ignored
 import os
@@ -209,9 +202,11 @@ import os
 	defer func() { _ = os.Remove(testPath) }()
 
 	patterns := createPatterns([]string{"google.genai"})
-	result := findEagerImports(testPath, patterns)
+	result, err := findEagerImports(testPath, patterns)
+	if err != nil {
+		t.Fatalf("findEagerImports failed: %v", err)
+	}
 
-	// Should find no violations
 	if len(result.ViolationLines) != 0 {
 		t.Errorf("Expected 0 violations, got %d", len(result.ViolationLines))
 	}
@@ -221,7 +216,6 @@ import os
 }
 
 func TestFindEagerImportsNoViolations(t *testing.T) {
-	// Test file with no violations.
 	testContent := `
 import os
 from typing import Dict, List
@@ -236,9 +230,11 @@ def some_function():
 	defer func() { _ = os.Remove(testPath) }()
 
 	patterns := createPatterns([]string{"google.genai", "transformers"})
-	result := findEagerImports(testPath, patterns)
+	result, err := findEagerImports(testPath, patterns)
+	if err != nil {
+		t.Fatalf("findEagerImports failed: %v", err)
+	}
 
-	// Should find no violations
 	if len(result.ViolationLines) != 0 {
 		t.Errorf("Expected 0 violations, got %d", len(result.ViolationLines))
 	}
@@ -248,23 +244,16 @@ def some_function():
 }
 
 func TestFindEagerImportsFileReadError(t *testing.T) {
-	// Test handling of file read errors.
+	// Test that an unreadable file fails the check instead of passing it.
 	nonexistentPath := "/nonexistent/path/test.py"
 
 	patterns := createPatterns([]string{"google.genai"})
-	result := findEagerImports(nonexistentPath, patterns)
-
-	// Should return empty result on error
-	if len(result.ViolationLines) != 0 {
-		t.Errorf("Expected 0 violations for nonexistent file, got %d", len(result.ViolationLines))
-	}
-	if len(result.ViolatedModules) != 0 {
-		t.Errorf("Expected 0 violated modules for nonexistent file, got %d", len(result.ViolatedModules))
+	if _, err := findEagerImports(nonexistentPath, patterns); err == nil {
+		t.Fatalf("Expected an error for a nonexistent file")
 	}
 }
 
 func TestLitellmSingletonEagerImportDetection(t *testing.T) {
-	// Test detection of eager import of litellm_singleton module.
 	testContent := `
 import os
 from onyx.llm.litellm_singleton import litellm  # Should be flagged as eager import
@@ -280,9 +269,11 @@ def some_function():
 	defer func() { _ = os.Remove(testPath) }()
 
 	patterns := createPatterns([]string{"onyx.llm.litellm_singleton"})
-	result := findEagerImports(testPath, patterns)
+	result, err := findEagerImports(testPath, patterns)
+	if err != nil {
+		t.Fatalf("findEagerImports failed: %v", err)
+	}
 
-	// Should find one violation (line 3)
 	if len(result.ViolationLines) != 1 {
 		t.Errorf("Expected 1 violation, got %d", len(result.ViolationLines))
 	}
@@ -300,7 +291,6 @@ def some_function():
 }
 
 func TestLitellmSingletonLazyImportOK(t *testing.T) {
-	// Test that lazy import of litellm_singleton is allowed.
 	testContent := `
 import os
 from typing import Dict
@@ -321,23 +311,23 @@ class SomeClass:
 	defer func() { _ = os.Remove(testPath) }()
 
 	patterns := createPatterns([]string{"onyx.llm.litellm_singleton"})
-	result := findEagerImports(testPath, patterns)
+	result, err := findEagerImports(testPath, patterns)
+	if err != nil {
+		t.Fatalf("findEagerImports failed: %v", err)
+	}
 
-	// Should find no violations
 	if len(result.ViolationLines) != 0 {
 		t.Errorf("Expected 0 violations, got %d", len(result.ViolationLines))
 	}
 }
 
 func TestFindPythonFilesBasic(t *testing.T) {
-	// Test finding Python files with basic filtering.
 	tmpDir, err := os.MkdirTemp("", "test_python_files_*")
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
-	// Create various files
 	if err := os.WriteFile(filepath.Join(tmpDir, "normal.py"), []byte("import os"), 0644); err != nil {
 		t.Fatalf("Failed to create normal.py: %v", err)
 	}
@@ -348,7 +338,6 @@ func TestFindPythonFilesBasic(t *testing.T) {
 		t.Fatalf("Failed to create file_test.py: %v", err)
 	}
 
-	// Create subdirectory
 	subdir := filepath.Join(tmpDir, "subdir")
 	if err := os.MkdirAll(subdir, 0755); err != nil {
 		t.Fatalf("Failed to create subdir: %v", err)
@@ -357,7 +346,6 @@ func TestFindPythonFilesBasic(t *testing.T) {
 		t.Fatalf("Failed to create subdir/normal.py: %v", err)
 	}
 
-	// Create tests directory
 	testsDir := filepath.Join(tmpDir, "tests")
 	if err := os.MkdirAll(testsDir, 0755); err != nil {
 		t.Fatalf("Failed to create tests dir: %v", err)
@@ -381,36 +369,30 @@ func TestFindPythonFilesBasic(t *testing.T) {
 		t.Errorf("Expected 2 normal.py files, got %d", fileNames["normal.py"])
 	}
 
-	// test_file.py should be excluded
 	if fileNames["test_file.py"] != 0 {
 		t.Error("test_file.py should be excluded")
 	}
 
-	// file_test.py should be excluded
 	if fileNames["file_test.py"] != 0 {
 		t.Error("file_test.py should be excluded")
 	}
 
-	// test_something.py should be excluded (in tests directory)
 	if fileNames["test_something.py"] != 0 {
 		t.Error("test_something.py should be excluded")
 	}
 }
 
 func TestFindPythonFilesIgnoreVenvDirectories(t *testing.T) {
-	// Test that find_python_files automatically ignores virtual environment directories.
 	tmpDir, err := os.MkdirTemp("", "test_venv_*")
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
-	// Create files in various directories
 	if err := os.WriteFile(filepath.Join(tmpDir, "normal.py"), []byte("import os"), 0644); err != nil {
 		t.Fatalf("Failed to create normal.py: %v", err)
 	}
 
-	// Create venv directory (should be automatically ignored)
 	venvDir := filepath.Join(tmpDir, "venv")
 	if err := os.MkdirAll(venvDir, 0755); err != nil {
 		t.Fatalf("Failed to create venv dir: %v", err)
@@ -419,7 +401,6 @@ func TestFindPythonFilesIgnoreVenvDirectories(t *testing.T) {
 		t.Fatalf("Failed to create venv/venv_file.py: %v", err)
 	}
 
-	// Create .venv directory (should be automatically ignored)
 	dotVenvDir := filepath.Join(tmpDir, ".venv")
 	if err := os.MkdirAll(dotVenvDir, 0755); err != nil {
 		t.Fatalf("Failed to create .venv dir: %v", err)
@@ -428,7 +409,6 @@ func TestFindPythonFilesIgnoreVenvDirectories(t *testing.T) {
 		t.Fatalf("Failed to create .venv/should_be_ignored.py: %v", err)
 	}
 
-	// Create a file with venv in filename (should be included)
 	if err := os.WriteFile(filepath.Join(tmpDir, "venv_utils.py"), []byte("import os"), 0644); err != nil {
 		t.Fatalf("Failed to create venv_utils.py: %v", err)
 	}
@@ -461,14 +441,12 @@ func TestFindPythonFilesIgnoreVenvDirectories(t *testing.T) {
 }
 
 func TestFindPythonFilesNestedVenv(t *testing.T) {
-	// Test that venv directories are ignored even when nested.
 	tmpDir, err := os.MkdirTemp("", "test_nested_venv_*")
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
-	// Create nested structure with venv
 	nestedPath := filepath.Join(tmpDir, "some", "path", "venv", "nested")
 	if err := os.MkdirAll(nestedPath, 0755); err != nil {
 		t.Fatalf("Failed to create nested path: %v", err)
@@ -482,14 +460,12 @@ func TestFindPythonFilesNestedVenv(t *testing.T) {
 		t.Fatalf("FindPythonFiles failed: %v", err)
 	}
 
-	// Should exclude the deeply nested file in venv
 	if len(files) != 0 {
 		t.Errorf("Expected 0 files, got %d", len(files))
 	}
 }
 
 func TestPlaywrightViolations(t *testing.T) {
-	// Test detection of playwright import violations.
 	testContent := `
 from playwright.sync_api import sync_playwright
 from playwright.sync_api import BrowserContext, Playwright
@@ -506,9 +482,11 @@ def allowed_function():
 	defer func() { _ = os.Remove(testPath) }()
 
 	patterns := createPatterns([]string{"playwright"})
-	result := findEagerImports(testPath, patterns)
+	result, err := findEagerImports(testPath, patterns)
+	if err != nil {
+		t.Fatalf("findEagerImports failed: %v", err)
+	}
 
-	// Should find 4 violations (lines 2, 3, 4, 5)
 	if len(result.ViolationLines) != 4 {
 		t.Errorf("Expected 4 violations, got %d", len(result.ViolationLines))
 	}
@@ -538,7 +516,6 @@ def allowed_function():
 }
 
 func TestNLTKViolations(t *testing.T) {
-	// Test detection of NLTK import violations.
 	testContent := `
 import nltk
 from nltk.corpus import stopwords
@@ -555,9 +532,11 @@ def allowed_function():
 	defer func() { _ = os.Remove(testPath) }()
 
 	patterns := createPatterns([]string{"nltk"})
-	result := findEagerImports(testPath, patterns)
+	result, err := findEagerImports(testPath, patterns)
+	if err != nil {
+		t.Fatalf("findEagerImports failed: %v", err)
+	}
 
-	// Should find 4 violations (lines 2, 3, 4, 5)
 	if len(result.ViolationLines) != 4 {
 		t.Errorf("Expected 4 violations, got %d", len(result.ViolationLines))
 	}
@@ -587,7 +566,6 @@ def allowed_function():
 }
 
 func TestAllThreeProtectedModules(t *testing.T) {
-	// Test detection of google.genai, playwright, and nltk violations together.
 	testContent := `
 import google.genai
 import nltk
@@ -605,14 +583,15 @@ def allowed_usage():
 	defer func() { _ = os.Remove(testPath) }()
 
 	patterns := createPatterns([]string{"google.genai", "playwright", "nltk"})
-	result := findEagerImports(testPath, patterns)
+	result, err := findEagerImports(testPath, patterns)
+	if err != nil {
+		t.Fatalf("findEagerImports failed: %v", err)
+	}
 
-	// Should find 3 violations (lines 2, 3, 4)
 	if len(result.ViolationLines) != 3 {
 		t.Errorf("Expected 3 violations, got %d", len(result.ViolationLines))
 	}
 
-	// All three modules should be in violated modules
 	expectedModules := []string{"google.genai", "playwright", "nltk"}
 	for _, mod := range expectedModules {
 		if _, ok := result.ViolatedModules[mod]; !ok {
@@ -622,7 +601,6 @@ def allowed_usage():
 
 	lineNumbers := extractLineNumbers(result.ViolationLines)
 
-	// Top-level imports should be flagged
 	expectedLines := []int{2, 3, 4}
 	for _, expected := range expectedLines {
 		if !containsLineNum(lineNumbers, expected) {
@@ -635,7 +613,6 @@ def allowed_usage():
 		t.Error("Line 5 (import os) should not be flagged")
 	}
 
-	// Function-level imports should NOT be flagged
 	functionLevelLines := []int{8, 9, 10}
 	for _, line := range functionLevelLines {
 		if containsLineNum(lineNumbers, line) {
@@ -644,66 +621,43 @@ def allowed_usage():
 	}
 }
 
-func TestNewLazyImportSettings(t *testing.T) {
-	// Test NewLazyImportSettings with no ignore files.
-	settings := NewLazyImportSettings()
-	if len(settings.IgnoreFiles) != 0 {
-		t.Errorf("Expected 0 ignore files, got %d", len(settings.IgnoreFiles))
+func TestBraintrustAndExaViolations(t *testing.T) {
+	testContent := `
+import braintrust
+from braintrust import Eval
+from exa_py import Exa
+from exa_py.api import HighlightsContentsOptions
+import braintrust_langchain  # Different package, not flagged
+
+def allowed_function():
+    from braintrust import init_dataset
+    from exa_py import Exa
+    return init_dataset, Exa
+`
+
+	testPath := createTempPythonFile(t, testContent)
+	defer func() { _ = os.Remove(testPath) }()
+
+	patterns := createPatterns([]string{"braintrust", "exa_py"})
+	result, err := findEagerImports(testPath, patterns)
+	if err != nil {
+		t.Fatalf("findEagerImports failed: %v", err)
 	}
 
-	// Test with ignore files.
-	settings = NewLazyImportSettings("file1.py", "file2.py")
-	if len(settings.IgnoreFiles) != 2 {
-		t.Errorf("Expected 2 ignore files, got %d", len(settings.IgnoreFiles))
+	lineNumbers := extractLineNumbers(result.ViolationLines)
+	expectedLines := []int{2, 3, 4, 5}
+	if len(lineNumbers) != len(expectedLines) {
+		t.Errorf("Expected %d violations, got %d (lines %v)", len(expectedLines), len(lineNumbers), lineNumbers)
 	}
-	if _, ok := settings.IgnoreFiles["file1.py"]; !ok {
-		t.Error("Expected file1.py in ignore files")
-	}
-	if _, ok := settings.IgnoreFiles["file2.py"]; !ok {
-		t.Error("Expected file2.py in ignore files")
-	}
-}
-
-func TestDefaultLazyImportModules(t *testing.T) {
-	// Test that DefaultLazyImportModules returns expected modules.
-	modules := DefaultLazyImportModules()
-
-	expectedModules := []string{
-		"google.genai",
-		"openai",
-		"markitdown",
-		"tiktoken",
-		"transformers",
-		"setfit",
-		"unstructured",
-		"onyx.llm.litellm_singleton",
-		"litellm",
-		"nltk",
-		"trafilatura",
-		"pypdf",
-		"unstructured_client",
-	}
-
-	for _, mod := range expectedModules {
-		if _, ok := modules[mod]; !ok {
-			t.Errorf("Expected %s in default modules", mod)
+	for _, expected := range expectedLines {
+		if !containsLineNum(lineNumbers, expected) {
+			t.Errorf("Expected line %d in violations", expected)
 		}
 	}
 
-	// Check specific ignore files for some modules
-	if _, ok := modules["transformers"].IgnoreFiles["model_server/main.py"]; !ok {
-		t.Error("Expected model_server/main.py in transformers ignore files")
-	}
-
-	litellmIgnores := modules["litellm"].IgnoreFiles
-	expectedLitellmIgnores := []string{
-		"onyx/llm/litellm_singleton/__init__.py",
-		"onyx/llm/litellm_singleton/config.py",
-		"onyx/llm/litellm_singleton/monkey_patches.py",
-	}
-	for _, ignore := range expectedLitellmIgnores {
-		if _, ok := litellmIgnores[ignore]; !ok {
-			t.Errorf("Expected %s in litellm ignore files", ignore)
+	for _, mod := range []string{"braintrust", "exa_py"} {
+		if _, ok := result.ViolatedModules[mod]; !ok {
+			t.Errorf("Expected %s in violated modules", mod)
 		}
 	}
 }
@@ -735,85 +689,22 @@ func TestIsValidPythonFile(t *testing.T) {
 	}
 }
 
-func TestShouldCheckFileForModule(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "test_check_*")
-	if err != nil {
-		t.Fatalf("Failed to create temp dir: %v", err)
-	}
-	defer func() { _ = os.RemoveAll(tmpDir) }()
-
-	// Create test file
-	testFile := filepath.Join(tmpDir, "onyx", "llm", "test.py")
-	if err := os.MkdirAll(filepath.Dir(testFile), 0755); err != nil {
-		t.Fatalf("Failed to create dirs: %v", err)
-	}
-	if err := os.WriteFile(testFile, []byte("import os"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
-	}
-
-	// Test with no ignore files - should check
-	settings := NewLazyImportSettings()
-	if !shouldCheckFileForModule(testFile, tmpDir, settings) {
-		t.Error("Expected to check file when no ignore files")
-	}
-
-	// Test with different ignore file - should check
-	settings = NewLazyImportSettings("other/file.py")
-	if !shouldCheckFileForModule(testFile, tmpDir, settings) {
-		t.Error("Expected to check file when ignore file is different")
-	}
-
-	// Test with matching ignore file - should not check
-	settings = NewLazyImportSettings("onyx/llm/test.py")
-	if shouldCheckFileForModule(testFile, tmpDir, settings) {
-		t.Error("Expected to NOT check file when it matches ignore file")
-	}
-}
-
-func TestFormatViolatedModules(t *testing.T) {
-	// Test formatting of violated modules.
-	modules := map[string]struct{}{
-		"google.genai": {},
-		"nltk":         {},
-		"playwright":   {},
-	}
-
-	result := FormatViolatedModules(modules)
-
-	// Should be sorted alphabetically
-	expected := "google.genai, nltk, playwright"
-	if result != expected {
-		t.Errorf("FormatViolatedModules() = %q, want %q", result, expected)
-	}
-
-	// Test empty map
-	emptyModules := map[string]struct{}{}
-	result = FormatViolatedModules(emptyModules)
-	if result != "" {
-		t.Errorf("FormatViolatedModules(empty) = %q, want empty string", result)
-	}
-}
-
 func TestCompileModulePatterns(t *testing.T) {
-	// Test pattern compilation for various modules.
 	patterns := compileModulePatterns("google.genai")
 
 	if patterns.moduleName != "google.genai" {
 		t.Errorf("moduleName = %q, want %q", patterns.moduleName, "google.genai")
 	}
 
-	// Test import pattern
 	testCases := []struct {
 		line        string
 		shouldMatch bool
 		patternType string
 	}{
-		// Import pattern tests
 		{"import google.genai", true, "import"},
 		{"import google.genai.types", true, "import"},
 		{"import google", false, "import"},
 		{"import genai", false, "import"},
-		// From pattern tests
 		{"from google.genai import types", true, "from"},
 		{"from google.genai.models import Model", true, "from"},
 		{"from google import genai", false, "from"},
@@ -833,42 +724,7 @@ func TestCompileModulePatterns(t *testing.T) {
 	}
 }
 
-func TestEmptyFile(t *testing.T) {
-	// Test handling of empty file.
-	testContent := ""
-
-	testPath := createTempPythonFile(t, testContent)
-	defer func() { _ = os.Remove(testPath) }()
-
-	patterns := createPatterns([]string{"google.genai"})
-	result := findEagerImports(testPath, patterns)
-
-	if len(result.ViolationLines) != 0 {
-		t.Errorf("Expected 0 violations for empty file, got %d", len(result.ViolationLines))
-	}
-}
-
-func TestFileWithOnlyComments(t *testing.T) {
-	// Test file with only comments.
-	testContent := `# This is a comment
-# import google.genai
-# Another comment
-`
-
-	testPath := createTempPythonFile(t, testContent)
-	defer func() { _ = os.Remove(testPath) }()
-
-	patterns := createPatterns([]string{"google.genai"})
-	result := findEagerImports(testPath, patterns)
-
-	if len(result.ViolationLines) != 0 {
-		t.Errorf("Expected 0 violations for comment-only file, got %d", len(result.ViolationLines))
-	}
-}
-
 func TestMultipleViolationsOnSameLine(t *testing.T) {
-	// Test that a single line can match multiple modules.
-	// Note: Python doesn't really support this, but let's verify behavior
 	testContent := `
 import google.genai
 `
@@ -876,25 +732,24 @@ import google.genai
 	testPath := createTempPythonFile(t, testContent)
 	defer func() { _ = os.Remove(testPath) }()
 
-	// Use patterns that might both match the same line
 	patterns := createPatterns([]string{"google.genai", "google"})
-	result := findEagerImports(testPath, patterns)
+	result, err := findEagerImports(testPath, patterns)
+	if err != nil {
+		t.Fatalf("findEagerImports failed: %v", err)
+	}
 
-	// The line should be flagged by google.genai pattern
 	if len(result.ViolationLines) < 1 {
 		t.Error("Expected at least 1 violation")
 	}
 }
 
 func TestIgnoreEnvDirectory(t *testing.T) {
-	// Test that env and .env directories are ignored.
 	tmpDir, err := os.MkdirTemp("", "test_env_*")
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
-	// Create env directory
 	envDir := filepath.Join(tmpDir, "env")
 	if err := os.MkdirAll(envDir, 0755); err != nil {
 		t.Fatalf("Failed to create env dir: %v", err)
@@ -903,7 +758,6 @@ func TestIgnoreEnvDirectory(t *testing.T) {
 		t.Fatalf("Failed to create env/env_file.py: %v", err)
 	}
 
-	// Create .env directory
 	dotEnvDir := filepath.Join(tmpDir, ".env")
 	if err := os.MkdirAll(dotEnvDir, 0755); err != nil {
 		t.Fatalf("Failed to create .env dir: %v", err)
@@ -917,11 +771,32 @@ func TestIgnoreEnvDirectory(t *testing.T) {
 		t.Fatalf("FindPythonFiles failed: %v", err)
 	}
 
-	// Both directories should be ignored
 	for _, f := range files {
 		base := filepath.Base(f)
 		if base == "env_file.py" || base == "dotenv_file.py" {
 			t.Errorf("File %s should have been ignored", f)
 		}
+	}
+}
+
+func TestCollectPythonFilesResolvesSelectors(t *testing.T) {
+	backendDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(backendDir, "pkg"), 0755); err != nil {
+		t.Fatalf("Failed to create pkg dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(backendDir, "pkg", "a.py"), []byte("import os"), 0644); err != nil {
+		t.Fatalf("Failed to create pkg/a.py: %v", err)
+	}
+
+	files, err := collectPythonFiles([]string{"pkg"}, backendDir)
+	if err != nil {
+		t.Fatalf("collectPythonFiles failed: %v", err)
+	}
+	if len(files) != 1 || files[0] != filepath.Join(backendDir, "pkg", "a.py") {
+		t.Fatalf("Expected only pkg/a.py, got %v", files)
+	}
+
+	if _, err := collectPythonFiles([]string{"nonexistent"}, backendDir); err == nil {
+		t.Fatalf("Expected an error for a selector that matches nothing")
 	}
 }

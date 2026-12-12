@@ -1,61 +1,76 @@
 import httpx
-from fastapi import APIRouter
-from fastapi import Depends
-from fastapi import Query
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from onyx.auth.permissions import require_permission
 from onyx.auth.users import User
-from onyx.db.constants import UNSET
-from onyx.db.constants import UnsetType
-from onyx.db.engine.sql_engine import get_session
-from onyx.db.engine.sql_engine import get_session_with_current_tenant
+from onyx.db.constants import UNSET, UnsetType
+from onyx.db.engine.sql_engine import get_session, get_session_with_current_tenant
 from onyx.db.enums import Permission
-from onyx.db.hook import create_hook__no_commit
-from onyx.db.hook import delete_hook__no_commit
-from onyx.db.hook import get_hook_by_id
-from onyx.db.hook import get_hook_execution_logs
-from onyx.db.hook import get_hooks
-from onyx.db.hook import update_hook__no_commit
+from onyx.db.hook import (
+    create_hook__no_commit,
+    delete_hook__no_commit,
+    get_hook_by_id,
+    get_hook_execution_logs,
+    get_hooks,
+    update_hook__no_commit,
+)
 from onyx.db.models import Hook
 from onyx.error_handling.error_codes import OnyxErrorCode
 from onyx.error_handling.exceptions import OnyxError
 from onyx.hooks.api_dependencies import require_hook_enabled
-from onyx.hooks.models import HookCreateRequest
-from onyx.hooks.models import HookExecutionRecord
-from onyx.hooks.models import HookPointMetaResponse
-from onyx.hooks.models import HookResponse
-from onyx.hooks.models import HookUpdateRequest
-from onyx.hooks.models import HookValidateResponse
-from onyx.hooks.models import HookValidateStatus
-from onyx.hooks.registry import get_all_specs
-from onyx.hooks.registry import get_hook_point_spec
+from onyx.hooks.models import (
+    HookCreateRequest,
+    HookExecutionRecord,
+    HookPointMetaResponse,
+    HookResponse,
+    HookUpdateRequest,
+    HookValidateResponse,
+    HookValidateStatus,
+)
+from onyx.hooks.registry import get_all_specs, get_hook_point_spec
+from onyx.server.playground import PlaygroundRestrictedFeature, restrict_in_playground
+from onyx.server.security.models import outbound_ssrf_params
+from onyx.server.security.store import get_security_settings
 from onyx.utils.logger import setup_logger
-from onyx.utils.url import SSRFException
-from onyx.utils.url import validate_outbound_http_url
+from onyx.utils.url import (
+    OutboundSSRFParams,
+    SSRFException,
+    SSRFGuardClient,
+    validate_outbound_http_url,
+)
 
 logger = setup_logger()
 
-# ---------------------------------------------------------------------------
-# SSRF protection
-# ---------------------------------------------------------------------------
 
+def _check_ssrf_safety(endpoint_url: str) -> OutboundSSRFParams:
+    """Raise OnyxError if endpoint_url could be used for SSRF; return the policy
+    it was checked against.
 
-def _check_ssrf_safety(endpoint_url: str) -> None:
-    """Raise OnyxError if endpoint_url could be used for SSRF.
+    Strictness follows the admin ``SSRF Protection`` setting, matching how MCP
+    and OAuth endpoints treat it: at the VALIDATE_* levels private/internal
+    targets are blocked; ``allow_private_network`` opens RFC1918 LAN hosts
+    (self-hosted deployments calling a cluster-internal hook service) while
+    loopback and cloud-metadata stay blocked; ``disabled`` also opens loopback.
+    ``https_only`` is unconditional at every level.
 
-    Delegates to validate_outbound_http_url with https_only=True.
+    Delivery checks the address it connects to against the same policy (see
+    ``post_json_to_endpoint``), so a later DNS answer cannot move it.
+
     Uses BAD_GATEWAY so the frontend maps the error to the Endpoint URL field.
     """
+    params = outbound_ssrf_params(get_security_settings().ssrf_protection_level)
     try:
-        validate_outbound_http_url(endpoint_url, https_only=True)
+        validate_outbound_http_url(
+            endpoint_url,
+            https_only=True,
+            allow_private_network=params.allow_private_network,
+            block_loopback_and_link_local=params.block_loopback_and_link_local,
+            block_link_local_only=params.block_link_local_only,
+        )
     except (SSRFException, ValueError) as e:
         raise OnyxError(OnyxErrorCode.BAD_GATEWAY, str(e))
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
+    return params
 
 
 def _hook_to_response(hook: Hook, creator_email: str | None = None) -> HookResponse:
@@ -128,12 +143,14 @@ def _validate_endpoint(
       timeout (operator should consider increasing timeout_seconds).
     - All other exceptions → cannot_connect.
     """
-    _check_ssrf_safety(endpoint_url)
+    ssrf_policy = _check_ssrf_safety(endpoint_url)
     headers: dict[str, str] = {}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     try:
-        with httpx.Client(timeout=timeout_seconds, follow_redirects=False) as client:
+        with SSRFGuardClient(
+            ssrf_policy, timeout=timeout_seconds, follow_redirects=False
+        ) as client:
             response = client.post(endpoint_url, headers=headers)
         if response.status_code in (401, 403):
             return HookValidateResponse(
@@ -165,16 +182,10 @@ def _validate_endpoint(
         )
 
 
-# ---------------------------------------------------------------------------
-# Routers
-# ---------------------------------------------------------------------------
-
-router = APIRouter(prefix="/admin/hooks")
-
-
-# ---------------------------------------------------------------------------
-# Hook endpoints
-# ---------------------------------------------------------------------------
+router = APIRouter(
+    prefix="/admin/hooks",
+    dependencies=[Depends(restrict_in_playground(PlaygroundRestrictedFeature.HOOKS))],
+)
 
 
 @router.get("/specs")
@@ -271,7 +282,6 @@ def update_hook(
     Note: if an active hook's endpoint is currently down, even a timeout_seconds-only
     increase will be rejected. The recovery flow is: deactivate → update → reactivate.
     """
-    # api_key: UNSET = no change, None = clear, value = update
     api_key: str | None | UnsetType
     if "api_key" not in req.model_fields_set:
         api_key = UNSET
@@ -426,11 +436,6 @@ def deactivate_hook(
     )
     db_session.commit()
     return _hook_to_response(hook)
-
-
-# ---------------------------------------------------------------------------
-# Execution log endpoints
-# ---------------------------------------------------------------------------
 
 
 @router.get("/{hook_id}/execution-logs")

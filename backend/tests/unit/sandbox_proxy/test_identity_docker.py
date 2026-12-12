@@ -6,8 +6,10 @@ from unittest.mock import MagicMock
 import pytest
 from docker import DockerClient
 
-from onyx.sandbox_proxy.identity_docker import _identity_from_container
-from onyx.sandbox_proxy.identity_docker import DockerEventsLookup
+from onyx.sandbox_proxy.sandbox_identity.docker import (
+    DockerEventsLookup,
+    _identity_from_container,
+)
 
 _DEFAULT_NETWORK = "onyx_craft_sandbox"
 
@@ -21,6 +23,7 @@ def _make_container(
     component: str | None = "craft-sandbox",
     ip: str | None = "172.18.0.5",
     network: str = _DEFAULT_NETWORK,
+    kind: str | None = "harness",
 ) -> MagicMock:
     """Mock that quacks like ``docker.models.containers.Container``.
 
@@ -28,6 +31,8 @@ def _make_container(
     property; we need to assign to it to seed the test fixture.
     """
     labels: dict[str, str] = {}
+    if kind is not None:
+        labels["onyx.app/sandbox-kind"] = kind
     if component is not None:
         labels["onyx.app/component"] = component
     if sandbox_id is not None:
@@ -63,11 +68,6 @@ def _make_lookup() -> tuple[DockerEventsLookup, MagicMock]:
     return lookup, docker_client
 
 
-# ------------------------------------------------------------------------------
-# _identity_from_container parsing
-# ------------------------------------------------------------------------------
-
-
 def test_identity_from_container_happy_path() -> None:
     identity = _identity_from_container(_make_container(), _DEFAULT_NETWORK)
     assert identity is not None
@@ -75,6 +75,18 @@ def test_identity_from_container_happy_path() -> None:
     assert identity.tenant_id == "public"
     assert identity.sandbox_ip == "172.18.0.5"
     assert identity.sandbox_name == "sandbox-aaaa1111"
+
+
+@pytest.mark.parametrize("ipv4", ["", "172.18.0.5"])
+def test_identity_from_container_ipv6_fallback(ipv4: str) -> None:
+    container = _make_container()
+    container.attrs["NetworkSettings"]["Networks"][_DEFAULT_NETWORK] = {
+        "IPAddress": ipv4,
+        "GlobalIPv6Address": "fd42:6f6e:7978::5",
+    }
+    identity = _identity_from_container(container, _DEFAULT_NETWORK)
+    assert identity is not None
+    assert identity.sandbox_ip == (ipv4 or "fd42:6f6e:7978::5")
 
 
 def test_identity_from_container_rejects_wrong_component_label() -> None:
@@ -87,6 +99,11 @@ def test_identity_from_container_rejects_wrong_component_label() -> None:
         )
         is None
     )
+
+
+def test_identity_from_container_ignores_leftover_craft_containers() -> None:
+    container = _make_container(kind=None)
+    assert _identity_from_container(container, _DEFAULT_NETWORK) is None
 
 
 def test_identity_from_container_rejects_missing_sandbox_id() -> None:
@@ -123,11 +140,6 @@ def test_identity_from_container_returns_none_when_ip_on_wrong_network() -> None
     # the sandbox bridge -- IPs on other networks aren't reachable here.
     c = _make_container(ip="10.0.0.1", network="some-other-bridge")
     assert _identity_from_container(c, _DEFAULT_NETWORK) is None
-
-
-# ------------------------------------------------------------------------------
-# DockerEventsLookup._apply_event
-# ------------------------------------------------------------------------------
 
 
 def test_apply_event_start_populates_cache() -> None:
@@ -215,7 +227,6 @@ def test_apply_event_start_evicts_stale_by_id_on_ip_reclaim() -> None:
     lookup, client = _make_lookup()
     other_uuid = "22222222-2222-2222-2222-222222222222"
 
-    # Container A starts at IP X.
     client.containers.get.return_value = _make_container(
         container_id="cid-a", ip="172.18.0.5"
     )
@@ -223,7 +234,6 @@ def test_apply_event_start_evicts_stale_by_id_on_ip_reclaim() -> None:
     assert lookup.lookup("172.18.0.5") is not None
     assert lookup._by_id["cid-a"] == "172.18.0.5"
 
-    # Container B starts at the same IP (we missed A's die event).
     client.containers.get.return_value = _make_container(
         container_id="cid-b", sandbox_id=other_uuid, ip="172.18.0.5"
     )
@@ -254,14 +264,11 @@ def test_apply_event_start_evicts_stale_by_id_on_same_sandbox_id_restart() -> No
     the restarted container's cache entry.
     """
     lookup, client = _make_lookup()
-    # Both containers carry the SAME sandbox_id (default in _make_container).
-    # Different container_ids though -- that's the sandbox-restart shape.
     client.containers.get.return_value = _make_container(
         container_id="cid-a", ip="172.18.0.5"
     )
     lookup._apply_event({"Action": "start", "Actor": {"ID": "cid-a"}})
 
-    # Same sandbox_id, new container_id, same IP (we missed the die for A).
     client.containers.get.return_value = _make_container(
         container_id="cid-b", ip="172.18.0.5"
     )
@@ -273,11 +280,6 @@ def test_apply_event_start_evicts_stale_by_id_on_same_sandbox_id_restart() -> No
     # A's belated die must not wipe B.
     lookup._apply_event({"Action": "die", "Actor": {"ID": "cid-a"}})
     assert lookup.lookup("172.18.0.5") is not None
-
-
-# ------------------------------------------------------------------------------
-# Initial sync
-# ------------------------------------------------------------------------------
 
 
 def test_initial_sync_raises_on_duplicate_ip() -> None:
@@ -301,11 +303,6 @@ def test_initial_sync_skips_unidentifiable_containers() -> None:
 
     assert lookup.lookup("172.18.0.5") is not None
     assert lookup.lookup("172.18.0.6") is None
-
-
-# ------------------------------------------------------------------------------
-# Watch loop
-# ------------------------------------------------------------------------------
 
 
 def test_watch_loop_passes_since_to_events() -> None:

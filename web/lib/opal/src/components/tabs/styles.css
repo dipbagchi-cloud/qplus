@@ -1,17 +1,7 @@
 @reference "#reference.css";
 
-/* ---------------------------------------------------------------------------
-   Tabs
-
-   Three visual variants: contained (default), pill, underline.
-   Variant is propagated via data-variant attributes on both the list and
-   each trigger so CSS descendant selectors drive all variant-specific styles.
-   --------------------------------------------------------------------------- */
-
-/* ── List ───────────────────────────────────────────────────────────────────── */
-
 .opal-tabs-list {
-  @apply w-full rounded-08;
+  @apply relative w-full rounded-08;
 }
 
 .opal-tabs-list[data-variant="contained"] {
@@ -21,77 +11,99 @@
 
 .opal-tabs-list[data-variant="pill"],
 .opal-tabs-list[data-variant="underline"] {
-  @apply relative flex items-center overflow-hidden bg-background-tint-00 rounded-none;
+  @apply relative flex items-center overflow-hidden bg-transparent rounded-none;
+}
+
+.opal-tabs-row {
+  @apply relative flex items-center gap-2;
+}
+
+.opal-tabs-list[data-variant="pill"] .opal-tabs-row {
   padding-bottom: 5px;
 }
 
-/* ── Trigger ────────────────────────────────────────────────────────────────── */
-
 .opal-tabs-trigger {
-  @apply inline-flex items-center justify-center whitespace-nowrap rounded-08 cursor-pointer transition-all duration-200 ease-out;
+  @apply relative z-1 inline-flex items-center justify-center whitespace-nowrap rounded-08;
+}
+
+.opal-tabs-trigger.interactive {
+  @apply bg-transparent!;
 }
 
 .opal-tabs-trigger[data-variant="contained"] {
-  @apply px-3.5 py-1.5 gap-2 rounded-full;
+  @apply min-h-9 px-2 py-2 border border-transparent;
 }
 
-.opal-tabs-trigger[data-variant="pill"],
+.opal-tabs-trigger[data-variant="pill"] {
+  @apply min-h-7 px-1 py-1.5;
+}
+
 .opal-tabs-trigger[data-variant="underline"] {
-  @apply p-1 font-secondary-action;
+  @apply min-h-9 px-1;
 }
 
-/* contained · active */
-.opal-tabs-trigger[data-variant="contained"][data-state="active"] {
-  @apply bg-[var(--theme-primary-05)] text-text-light-05 border border-transparent;
-  box-shadow: 0 4px 12px -2px var(--shadow-02);
+.opal-tabs-list[data-variant="pill"]
+  .interactive.opal-tabs-trigger[data-state="active"]:not([data-disabled]) {
+  --interactive-foreground: var(--text-inverted-05);
+  --interactive-foreground-icon: var(--text-inverted-05);
 }
 
-/* contained · inactive */
-.opal-tabs-trigger[data-variant="contained"][data-state="inactive"] {
-  @apply text-text-03 border border-transparent;
+.opal-tabs-list:not([data-focus-ring])
+  .opal-tabs-trigger.interactive[data-variant][data-state="inactive"]:focus-visible:not(
+    :hover,
+    [data-disabled]
+  ) {
+  --interactive-foreground: var(--text-03);
+  --interactive-foreground-icon: var(--text-03);
 }
-
-/* pill · active */
-.opal-tabs-trigger[data-variant="pill"][data-state="active"] {
-  @apply bg-[var(--theme-primary-05)] text-text-light-05 rounded-full px-3;
+.opal-tabs-list[data-focus-ring]
+  .opal-tabs-trigger.interactive[data-variant][data-state="inactive"]:focus:not(
+    [data-disabled]
+  ) {
+  --interactive-foreground: var(--text-04);
+  --interactive-foreground-icon: var(--text-04);
 }
-
-/* pill · inactive */
-.opal-tabs-trigger[data-variant="pill"][data-state="inactive"] {
-  @apply bg-background-tint-00 text-text-03;
+.opal-tabs-list[data-focus-ring]
+  .opal-tabs-trigger.interactive[data-variant]:focus {
+  outline: 2px solid var(--border-04);
+  outline-offset: -2px;
 }
-
-/* underline · active */
-.opal-tabs-trigger[data-variant="underline"][data-state="active"] {
-  @apply text-text-05;
-}
-
-/* underline · inactive */
-.opal-tabs-trigger[data-variant="underline"][data-state="inactive"] {
-  @apply text-text-03;
-}
-
-/* ── Trigger icon ───────────────────────────────────────────────────────────── */
-
-.opal-tabs-trigger[data-variant="contained"] .opal-tabs-trigger-icon {
-  @apply stroke-text-03;
-}
-.opal-tabs-trigger[data-variant="contained"][data-state="active"] .opal-tabs-trigger-icon {
-  @apply stroke-text-light-05;
-}
-
-.opal-tabs-trigger[data-variant="pill"] .opal-tabs-trigger-icon,
-.opal-tabs-trigger[data-variant="underline"] .opal-tabs-trigger-icon {
-  @apply stroke-current;
-}
-
-/* ── Pill / underline indicator ─────────────────────────────────────────────── */
 
 .opal-tabs-pill-baseline {
-  @apply absolute bottom-0 left-0 h-px bg-border-02 pointer-events-none;
+  @apply absolute bottom-0 start-0 h-px bg-border-02 pointer-events-none;
+}
+.opal-tabs-pill-indicator {
+  @apply absolute bottom-0 left-0 z-10 pointer-events-none bg-background-tint-inverted-03;
+  height: 2px;
+  will-change: transform, width;
 }
 
+.opal-tabs-surface {
+  @apply absolute top-0 left-0 z-0 pointer-events-none rounded-08;
+  will-change: transform, width, height;
+}
+
+.opal-tabs-surface[data-variant="contained"] {
+  @apply bg-background-neutral-00 border border-border-01;
+  box-shadow: var(--shadow-box-00);
+}
+
+.opal-tabs-surface[data-variant="pill"] {
+  @apply bg-background-tint-inverted-03;
+}
+
+.opal-tabs-surface[data-measured],
+.opal-tabs-pill-indicator[data-measured] {
+  transition:
+    transform 200ms ease-out,
+    width 200ms ease-out,
+    height 200ms ease-out,
+    opacity 200ms ease-out;
+}
+
+.opal-tabs-surface,
 .opal-tabs-pill-indicator {
-  @apply absolute bottom-0 z-10 pointer-events-none bg-background-tint-inverted-03 transition-all duration-200 ease-out;
-  height: 2px;
+  @variant motion-reduce {
+    transition: none !important;
+  }
 }

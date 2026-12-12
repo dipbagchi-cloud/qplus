@@ -17,27 +17,19 @@ Coverage:
 """
 
 import asyncio
-from typing import Any
-from typing import cast
-from unittest.mock import AsyncMock
-from unittest.mock import MagicMock
-from unittest.mock import patch
-from urllib.parse import parse_qs
-from urllib.parse import urlparse
+from typing import Any, cast
+from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import parse_qs, urlparse
 
-import httpx
-from fastapi import FastAPI
-from fastapi import Response
+import httpx2
+from fastapi import FastAPI, Response
 from fastapi.testclient import TestClient
-from fastapi_users.authentication import AuthenticationBackend
-from fastapi_users.authentication import CookieTransport
+from fastapi_users.authentication import AuthenticationBackend, CookieTransport
 from fastapi_users.jwt import decode_jwt
 from httpx_oauth.oauth2 import BaseOAuth2
 
 from onyx.auth.mobile_sso.code_store import consume_sso_code
-from onyx.auth.users import generate_pkce_pair
-from onyx.auth.users import get_oauth_router
-from onyx.auth.users import STATE_TOKEN_AUDIENCE
+from onyx.auth.users import STATE_TOKEN_AUDIENCE, generate_pkce_pair, get_oauth_router
 from onyx.error_handling.exceptions import register_onyx_exception_handlers
 
 _STATE_SECRET = "test-secret"
@@ -111,7 +103,7 @@ def _build_test_client(
     login_response.headers["location"] = "/app"
     login_response.set_cookie("testsession", "session-token")
     login_mock = AsyncMock(return_value=login_response)
-    backend.login = login_mock  # ty: ignore[invalid-assignment]
+    backend.login = login_mock
 
     user = MagicMock()
     user.is_active = True
@@ -149,11 +141,11 @@ def _authorize_and_get_state(client: TestClient, params: dict[str, str]) -> str:
     return parse_qs(urlparse(auth_url).query)["state"][0]
 
 
-def _callback(client: TestClient, state: str) -> httpx.Response:
+def _callback(client: TestClient, state: str) -> httpx2.Response:
     # Every callback test resolves the tenant the same way; centralize the patch.
     with patch(
         "onyx.auth.users.fetch_ee_implementation_or_noop",
-        return_value=lambda _email: "tenant_1",
+        return_value=lambda *_args: "tenant_1",
     ):
         return client.get(
             "/auth/oauth/callback",
@@ -293,14 +285,9 @@ def test_authorize_pkce_provider_rejects_missing_challenge() -> None:
     login_mock.assert_not_awaited()
 
 
-# The mobile branch in the shared complete_login_flow also runs the success path
-# for PKCE providers (OIDC), which share this router and the same mobile branch.
-
-
 def test_mobile_callback_pkce_path_returns_deep_link_with_consumable_code() -> None:
     client, _, login_mock, _ = _build_test_client(enable_pkce=True)
     verifier, challenge = generate_pkce_pair()
-    # authorize sets the IdP-leg PKCE verifier cookie (carried by the client).
     state = _authorize_and_get_state(
         client,
         {

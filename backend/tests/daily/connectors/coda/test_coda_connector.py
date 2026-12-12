@@ -8,8 +8,7 @@ import pytest
 from onyx.configs.constants import DocumentSource
 from onyx.connectors.coda.connector import CodaConnector
 from onyx.connectors.exceptions import CredentialInvalidError
-from onyx.connectors.models import Document
-from onyx.connectors.models import HierarchyNode
+from onyx.connectors.models import Document, HierarchyNode
 
 
 def connector_doc_generator(
@@ -111,7 +110,6 @@ class TestCodaConnectorValidation:
         self, connector: CodaConnector
     ) -> None:
         """Test that validate_connector_settings succeeds with valid credentials."""
-        # Should not raise any exceptions
         connector.validate_connector_settings()
 
     def test_validate_workspace_scoped_connector(
@@ -238,14 +236,12 @@ class TestLoadFromState:
                 table_docs.append(doc)
                 assert "row_count" in doc.metadata
 
-        # Verify we found both types (if both exist in the workspace)
         if reference_data["total_pages"] > 0:
             assert len(page_docs) > 0, "Should have found page documents"
 
         if reference_data["total_tables"] > 0:
             assert len(table_docs) > 0, "Should have found table documents"
 
-        # Verify counts match
         assert len(page_docs) == reference_data["total_pages"], (
             f"Expected {reference_data['total_pages']} page documents, got {len(page_docs)}"
         )
@@ -259,9 +255,7 @@ class TestLoadFromState:
         reference_data: dict[str, Any],  # noqa: ARG002
     ) -> None:
         """Test that no documents are yielded twice."""
-        document_ids = []
-        for doc in connector_doc_generator(connector):
-            document_ids.append(doc.id)
+        document_ids = [doc.id for doc in connector_doc_generator(connector)]
 
         unique_ids = set(document_ids)
         assert len(document_ids) == len(unique_ids), (
@@ -307,11 +301,9 @@ class TestLoadFromState:
 
     def test_page_content_indexing(self, coda_credentials: dict[str, str]) -> None:
         """Test that index_page_content flag works correctly."""
-        # page indexing disabled
         conn_no_content = CodaConnector(batch_size=5, index_page_content=False)
         conn_no_content.load_credentials(coda_credentials)
 
-        # page indexing enabled
         conn_with_content = CodaConnector(batch_size=5, index_page_content=True)
         conn_with_content.load_credentials(coda_credentials)
 
@@ -372,7 +364,6 @@ class TestPollSource:
         for batch in gen:
             documents.extend(batch)
 
-        # All returned documents should be updated within the time range
         for doc in documents:
             if isinstance(doc, HierarchyNode):
                 continue
@@ -429,7 +420,6 @@ class TestWorkspaceScoping:
         for batch in workspace_scoped_connector.load_from_state():
             scoped_docs.extend(batch)
 
-        # Scoped should be <= all docs
         assert len(scoped_docs) <= len(all_docs), (
             "Workspace-scoped connector should return same or fewer documents"
         )

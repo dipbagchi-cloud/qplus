@@ -8,8 +8,7 @@ from psycopg2.extensions import connection
 from sqlalchemy import text  # NEW: for SQL large-object helpers
 from sqlalchemy.orm import Session
 
-from onyx.file_store.constants import MAX_IN_MEMORY_SIZE
-from onyx.file_store.constants import STANDARD_CHUNK_SIZE
+from onyx.file_store.constants import MAX_IN_MEMORY_SIZE, STANDARD_CHUNK_SIZE
 from onyx.utils.logger import setup_logger
 
 logger = setup_logger()
@@ -36,7 +35,6 @@ def create_populate_lobj(
     pg_conn = None
     try:
         pg_conn = get_pg_conn_from_session(db_session)
-        # ``AsyncAdapt_asyncpg_connection`` (asyncpg) has no ``lobject``
         if not hasattr(pg_conn, "lobject"):
             raise AttributeError  # will be handled by fallback below
 
@@ -107,7 +105,6 @@ def read_lobj(
             return BytesIO(large_object.read())
 
     except AttributeError:
-        # Fallback path using ``lo_get``
         result = db_session.execute(
             text("SELECT lo_get(:oid) AS data"),
             {"oid": lobj_oid},
@@ -139,4 +136,3 @@ def delete_lobj_by_id(
     except AttributeError:
         # Fallback for drivers without ``lobject`` support
         db_session.execute(text("SELECT lo_unlink(:oid)"), {"oid": lobj_oid})
-        # No explicit result expected

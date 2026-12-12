@@ -1,37 +1,37 @@
 import os
 import uuid
-from datetime import datetime
-from datetime import timezone
+from datetime import datetime, timezone
 
-import httpx
+import httpx2
 import pytest
 from sqlalchemy import select
 
+from onyx.access.utils import build_ext_group_name_for_onyx
 from onyx.configs.constants import DocumentSource
-from onyx.connectors.mock_connector.connector import EXTERNAL_USER_EMAILS
-from onyx.connectors.mock_connector.connector import EXTERNAL_USER_GROUP_IDS
-from onyx.connectors.mock_connector.connector import MockConnectorCheckpoint
-from onyx.connectors.models import Document
-from onyx.connectors.models import InputType
+from onyx.connectors.mock_connector.connector import (
+    EXTERNAL_USER_EMAILS,
+    EXTERNAL_USER_GROUP_IDS,
+    MockConnectorCheckpoint,
+)
+from onyx.connectors.models import Document, InputType
 from onyx.db.document import get_documents_by_ids
 from onyx.db.engine.sql_engine import get_session_with_current_tenant
-from onyx.db.enums import AccessType
-from onyx.db.enums import IndexingStatus
-from onyx.db.enums import PermissionSyncStatus
+from onyx.db.enums import AccessType, IndexingStatus, PermissionSyncStatus
 from onyx.db.models import DocPermissionSyncAttempt
-from tests.integration.common_utils.constants import MOCK_CONNECTOR_SERVER_HOST
-from tests.integration.common_utils.constants import MOCK_CONNECTOR_SERVER_PORT
+from tests.integration.common_utils.constants import (
+    MOCK_CONNECTOR_SERVER_HOST,
+    MOCK_CONNECTOR_SERVER_PORT,
+)
+from tests.integration.common_utils.document_index import DocumentIndexClient
 from tests.integration.common_utils.managers.cc_pair import CCPairManager
 from tests.integration.common_utils.managers.document import DocumentManager
 from tests.integration.common_utils.managers.index_attempt import IndexAttemptManager
 from tests.integration.common_utils.test_document_utils import create_test_document
-from tests.integration.common_utils.test_models import DATestCCPair
-from tests.integration.common_utils.test_models import DATestUser
-from tests.integration.common_utils.vespa import vespa_fixture
+from tests.integration.common_utils.test_models import DATestCCPair, DATestUser
 
 
 def _setup_mock_connector(
-    mock_server_client: httpx.Client,
+    mock_server_client: httpx2.Client,
     admin_user: DATestUser,
 ) -> tuple[DATestCCPair, Document]:
     """Common setup: create a test doc, configure mock server, create cc_pair, wait for indexing."""
@@ -85,12 +85,12 @@ def _setup_mock_connector(
 
 
 @pytest.mark.skipif(
-    os.environ.get("ENABLE_PAID_ENTERPRISE_EDITION_FEATURES", "").lower() != "true",
+    os.environ.get("RUN_EE_TESTS", "").lower() != "true",
     reason="Permission sync is enterprise only",
 )
 def test_mock_connector_initial_permission_sync(
-    mock_server_client: httpx.Client,
-    vespa_client: vespa_fixture,
+    mock_server_client: httpx2.Client,
+    document_index_client: DocumentIndexClient,
     admin_user: DATestUser,
 ) -> None:
     """Test that the MockConnector fetches and sets permissions during initial indexing
@@ -102,7 +102,7 @@ def test_mock_connector_initial_permission_sync(
         documents = DocumentManager.fetch_documents_for_cc_pair(
             cc_pair_id=cc_pair.id,
             db_session=db_session,
-            vespa_client=vespa_client,
+            document_index_client=document_index_client,
         )
     assert len(documents) == 1
     assert documents[0].id == test_doc.id
@@ -124,7 +124,10 @@ def test_mock_connector_initial_permission_sync(
         assert db_doc.external_user_emails is not None
         assert db_doc.external_user_group_ids is not None
         assert set(db_doc.external_user_emails) == EXTERNAL_USER_EMAILS
-        assert set(db_doc.external_user_group_ids) == EXTERNAL_USER_GROUP_IDS
+        assert set(db_doc.external_user_group_ids) == {
+            build_ext_group_name_for_onyx(group_id, DocumentSource.MOCK_CONNECTOR)
+            for group_id in EXTERNAL_USER_GROUP_IDS
+        }
         assert db_doc.is_public is False
 
     # After initial indexing, the beat task detects last_time_perm_sync is None
@@ -141,7 +144,7 @@ def test_mock_connector_initial_permission_sync(
         number_of_updated_docs=1,
         user_performing_action=admin_user,
         should_wait_for_group_sync=False,
-        should_wait_for_vespa_sync=False,
+        should_wait_for_index_sync=False,
     )
 
     updated_cc_pair_info = CCPairManager.get_single(
@@ -152,12 +155,11 @@ def test_mock_connector_initial_permission_sync(
 
 
 @pytest.mark.skipif(
-    os.environ.get("ENABLE_PAID_ENTERPRISE_EDITION_FEATURES", "").lower() != "true",
+    os.environ.get("RUN_EE_TESTS", "").lower() != "true",
     reason="Permission sync attempt tracking is enterprise only",
 )
 def test_permission_sync_attempt_tracking_integration(
-    mock_server_client: httpx.Client,
-    vespa_client: vespa_fixture,  # noqa: ARG001
+    mock_server_client: httpx2.Client,
     admin_user: DATestUser,
 ) -> None:
     """Test that permission sync attempts are properly tracked during real sync workflows."""
@@ -176,14 +178,18 @@ def test_permission_sync_attempt_tracking_integration(
         number_of_updated_docs=1,
         user_performing_action=admin_user,
         should_wait_for_group_sync=False,
-        should_wait_for_vespa_sync=False,
+        should_wait_for_index_sync=False,
     )
 
     with get_session_with_current_tenant() as db_session:
         attempt = db_session.execute(
-            select(DocPermissionSyncAttempt).where(
-                DocPermissionSyncAttempt.connector_credential_pair_id == cc_pair.id
+            select(DocPermissionSyncAttempt)
+            .where(DocPermissionSyncAttempt.connector_credential_pair_id == cc_pair.id)
+            .order_by(
+                DocPermissionSyncAttempt.time_created.desc(),
+                DocPermissionSyncAttempt.id.desc(),
             )
+            .limit(1)
         ).scalar_one()
 
         assert attempt.status in [
@@ -199,12 +205,11 @@ def test_permission_sync_attempt_tracking_integration(
 
 
 @pytest.mark.skipif(
-    os.environ.get("ENABLE_PAID_ENTERPRISE_EDITION_FEATURES", "").lower() != "true",
+    os.environ.get("RUN_EE_TESTS", "").lower() != "true",
     reason="Permission sync attempt tracking is enterprise only",
 )
 def test_permission_sync_attempt_status_success(
-    mock_server_client: httpx.Client,
-    vespa_client: vespa_fixture,  # noqa: ARG001
+    mock_server_client: httpx2.Client,
     admin_user: DATestUser,
 ) -> None:
     """Test that permission sync attempts are marked as SUCCESS when sync completes without errors."""
@@ -223,14 +228,18 @@ def test_permission_sync_attempt_status_success(
         number_of_updated_docs=1,
         user_performing_action=admin_user,
         should_wait_for_group_sync=False,
-        should_wait_for_vespa_sync=False,
+        should_wait_for_index_sync=False,
     )
 
     with get_session_with_current_tenant() as db_session:
         attempt = db_session.execute(
-            select(DocPermissionSyncAttempt).where(
-                DocPermissionSyncAttempt.connector_credential_pair_id == cc_pair.id
+            select(DocPermissionSyncAttempt)
+            .where(DocPermissionSyncAttempt.connector_credential_pair_id == cc_pair.id)
+            .order_by(
+                DocPermissionSyncAttempt.time_created.desc(),
+                DocPermissionSyncAttempt.id.desc(),
             )
+            .limit(1)
         ).scalar_one()
 
         assert attempt.status == PermissionSyncStatus.SUCCESS

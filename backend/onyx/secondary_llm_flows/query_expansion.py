@@ -1,20 +1,25 @@
 from onyx.configs.constants import MessageType
-from onyx.llm.interfaces import LLM
-from onyx.llm.models import AssistantMessage
-from onyx.llm.models import ChatCompletionMessage
-from onyx.llm.models import ReasoningEffort
-from onyx.llm.models import SystemMessage
-from onyx.llm.models import UserMessage
+from onyx.llm.interfaces import LLM, GenerationContext
+from onyx.llm.models import (
+    AssistantMessage,
+    GenerationOptions,
+    GenerationRequest,
+    Message,
+    ReasoningEffort,
+    SystemMessage,
+    TextContent,
+    UserMessage,
+)
 from onyx.prompts.prompt_utils import get_current_llm_day_time
-from onyx.prompts.search_prompts import KEYWORD_REPHRASE_SYSTEM_PROMPT
-from onyx.prompts.search_prompts import KEYWORD_REPHRASE_USER_PROMPT
-from onyx.prompts.search_prompts import REPHRASE_CONTEXT_PROMPT
-from onyx.prompts.search_prompts import SEMANTIC_QUERY_REPHRASE_SYSTEM_PROMPT
-from onyx.prompts.search_prompts import SEMANTIC_QUERY_REPHRASE_USER_PROMPT
+from onyx.prompts.search_prompts import (
+    KEYWORD_REPHRASE_SYSTEM_PROMPT,
+    KEYWORD_REPHRASE_USER_PROMPT,
+    REPHRASE_CONTEXT_PROMPT,
+    SEMANTIC_QUERY_REPHRASE_SYSTEM_PROMPT,
+    SEMANTIC_QUERY_REPHRASE_USER_PROMPT,
+)
 from onyx.tools.models import ChatMinimalTextMessage
 from onyx.tracing.flows import LLMFlow
-from onyx.tracing.llm_utils import llm_generation_span
-from onyx.tracing.llm_utils import record_llm_response
 from onyx.utils.logger import setup_logger
 
 logger = setup_logger()
@@ -50,16 +55,16 @@ def _build_additional_context(
 
 def _build_message_history(
     history: list[ChatMinimalTextMessage],
-) -> list[ChatCompletionMessage]:
-    """Convert ChatMinimalTextMessage list to ChatCompletionMessage list."""
-    messages: list[ChatCompletionMessage] = []
+) -> list[Message]:
+    """Convert stored chat text to canonical model messages."""
+    messages: list[Message] = []
 
     for msg in history:
         if msg.message_type == MessageType.USER:
             user_msg = UserMessage(content=msg.message)
             messages.append(user_msg)
         elif msg.message_type == MessageType.ASSISTANT:
-            assistant_msg = AssistantMessage(content=msg.message)
+            assistant_msg = AssistantMessage(content=[TextContent(text=msg.message)])
             messages.append(assistant_msg)
 
     return messages
@@ -92,7 +97,6 @@ def semantic_query_rephrase(
     if not history:
         raise ValueError("History cannot be empty for query rephrasing")
 
-    # Find the last user message in the history
     last_user_message_idx = None
     for i in range(len(history) - 1, -1, -1):
         if history[i].message_type == MessageType.USER:
@@ -102,17 +106,14 @@ def semantic_query_rephrase(
     if last_user_message_idx is None:
         raise ValueError("History must contain at least one user message")
 
-    # Extract the last user query
     user_query = history[last_user_message_idx].message
 
-    # Build additional context section
     additional_context = _build_additional_context(user_info, memories)
 
     current_datetime_str = get_current_llm_day_time(
         include_day_of_week=True, full_sentence=False
     )
 
-    # Build system message with current date
     system_msg = SystemMessage(
         content=SEMANTIC_QUERY_REPHRASE_SYSTEM_PROMPT.format(
             current_date=current_datetime_str
@@ -120,10 +121,9 @@ def semantic_query_rephrase(
     )
 
     # Convert chat history to message format (excluding the last user message and everything after it)
-    messages: list[ChatCompletionMessage] = [system_msg]
+    messages: list[Message] = [system_msg]
     messages.extend(_build_message_history(history[:last_user_message_idx]))
 
-    # Add the last message as the user prompt with instructions
     final_user_msg = UserMessage(
         content=SEMANTIC_QUERY_REPHRASE_USER_PROMPT.format(
             additional_context=additional_context, user_query=user_query
@@ -131,13 +131,14 @@ def semantic_query_rephrase(
     )
     messages.append(final_user_msg)
 
-    # Call LLM and return result with Braintrust tracing
-    with llm_generation_span(
-        llm=llm, flow=LLMFlow.SEMANTIC_QUERY_REPHRASE, input_messages=messages
-    ) as span_generation:
-        response = llm.invoke(prompt=messages, reasoning_effort=ReasoningEffort.OFF)
-        record_llm_response(span_generation, response)
-        final_query = response.choice.message.content
+    response = llm.invoke(
+        GenerationRequest(
+            messages=messages,
+            options=GenerationOptions(reasoning_effort=ReasoningEffort.OFF),
+        ),
+        context=GenerationContext(flow=LLMFlow.SEMANTIC_QUERY_REPHRASE),
+    )
+    final_query = response.text
 
     if not final_query:
         # It's ok if some other queries fail, this one is likely the best one
@@ -174,7 +175,6 @@ def keyword_query_expansion(
     if not history:
         raise ValueError("History cannot be empty for keyword query expansion")
 
-    # Find the last user message in the history
     last_user_message_idx = None
     for i in range(len(history) - 1, -1, -1):
         if history[i].message_type == MessageType.USER:
@@ -184,26 +184,22 @@ def keyword_query_expansion(
     if last_user_message_idx is None:
         raise ValueError("History must contain at least one user message")
 
-    # Extract the last user query
     user_query = history[last_user_message_idx].message
 
-    # Build additional context section
     additional_context = _build_additional_context(user_info, memories)
 
     current_datetime_str = get_current_llm_day_time(
         include_day_of_week=True, full_sentence=False
     )
 
-    # Build system message with current date
     system_msg = SystemMessage(
         content=KEYWORD_REPHRASE_SYSTEM_PROMPT.format(current_date=current_datetime_str)
     )
 
     # Convert chat history to message format (excluding the last user message and everything after it)
-    messages: list[ChatCompletionMessage] = [system_msg]
+    messages: list[Message] = [system_msg]
     messages.extend(_build_message_history(history[:last_user_message_idx]))
 
-    # Add the last message as the user prompt with instructions
     final_user_msg = UserMessage(
         content=KEYWORD_REPHRASE_USER_PROMPT.format(
             additional_context=additional_context, user_query=user_query
@@ -211,15 +207,15 @@ def keyword_query_expansion(
     )
     messages.append(final_user_msg)
 
-    # Call LLM and return result with Braintrust tracing
-    with llm_generation_span(
-        llm=llm, flow=LLMFlow.KEYWORD_QUERY_EXPANSION, input_messages=messages
-    ) as span_generation:
-        response = llm.invoke(prompt=messages, reasoning_effort=ReasoningEffort.OFF)
-        record_llm_response(span_generation, response)
-        content = response.choice.message.content
+    response = llm.invoke(
+        GenerationRequest(
+            messages=messages,
+            options=GenerationOptions(reasoning_effort=ReasoningEffort.OFF),
+        ),
+        context=GenerationContext(flow=LLMFlow.KEYWORD_QUERY_EXPANSION),
+    )
+    content = response.text
 
-    # Parse the response - each line is a separate keyword query
     if not content:
         return []
 

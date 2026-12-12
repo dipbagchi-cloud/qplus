@@ -6,36 +6,29 @@ import time
 import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
-from typing import Any
-from typing import cast
+from typing import Any, cast
 
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
-from slack_sdk.models.blocks import Block
-from slack_sdk.models.blocks import SectionBlock
+from slack_sdk.models.blocks import Block, SectionBlock
 from slack_sdk.models.metadata import Metadata
 from slack_sdk.socket_mode import SocketModeClient
 
-from onyx.configs.app_configs import DISABLE_TELEMETRY
-from onyx.configs.constants import ID_SEPARATOR
-from onyx.configs.constants import MessageType
-from onyx.configs.onyxbot_configs import ONYX_BOT_FEEDBACK_VISIBILITY
-from onyx.configs.onyxbot_configs import ONYX_BOT_MAX_QPM
-from onyx.configs.onyxbot_configs import ONYX_BOT_MAX_WAIT_TIME
-from onyx.configs.onyxbot_configs import ONYX_BOT_NUM_RETRIES
-from onyx.configs.onyxbot_configs import ONYX_BOT_RESPONSE_LIMIT_PER_TIME_PERIOD
-from onyx.configs.onyxbot_configs import ONYX_BOT_RESPONSE_LIMIT_TIME_PERIOD_SECONDS
-from onyx.connectors.slack.utils import SlackTextCleaner
-from onyx.db.engine.sql_engine import get_session_with_current_tenant
-from onyx.db.users import get_user_by_email
+from onyx.configs.constants import ID_SEPARATOR, MessageType
+from onyx.configs.onyxbot_configs import (
+    ONYX_BOT_FEEDBACK_VISIBILITY,
+    ONYX_BOT_MAX_QPM,
+    ONYX_BOT_MAX_WAIT_TIME,
+    ONYX_BOT_NUM_RETRIES,
+    ONYX_BOT_RESPONSE_LIMIT_PER_TIME_PERIOD,
+    ONYX_BOT_RESPONSE_LIMIT_TIME_PERIOD_SECONDS,
+)
+from onyx.connectors.slack.source_operations import SlackUserInfoResponse
+from onyx.connectors.slack.utils import FetchUserInfo, SlackTextCleaner
 from onyx.onyxbot.slack.constants import FeedbackVisibility
-from onyx.onyxbot.slack.models import ChannelType
-from onyx.onyxbot.slack.models import ThreadMessage
+from onyx.onyxbot.slack.models import ChannelType, ThreadMessage
 from onyx.utils.logger import setup_logger
 from onyx.utils.retry_wrapper import retry_builder
-from onyx.utils.telemetry import optional_telemetry
-from onyx.utils.telemetry import RecordType
-from onyx.utils.text_processing import replace_whitespaces_w_space
 from shared_configs.contextvars import CURRENT_TENANT_ID_CONTEXTVAR
 
 logger = setup_logger()
@@ -46,6 +39,16 @@ slack_token_lock = threading.Lock()
 
 _ONYX_BOT_MESSAGE_COUNT: int = 0
 _ONYX_BOT_COUNT_START_TIME: float = time.time()
+
+
+def bot_user_info_fetcher(client: WebClient) -> FetchUserInfo:
+    """
+    Adapts a bot WebClient to the ``FetchUserInfo`` contract of the shared slack
+    helpers (the connector satisfies it via its gateway operation).
+    """
+    return lambda user_id: SlackUserInfoResponse.model_validate(
+        client.users_info(user=user_id).data
+    )
 
 
 def get_onyx_bot_auth_ids(
@@ -384,7 +387,7 @@ def decompose_action_id(feedback_id: str) -> tuple[int, str | None, int | None]:
         raise ValueError("Received invalid Feedback Identifier")
 
 
-def get_view_values(state_values: dict[str, Any]) -> dict[str, str]:
+def get_view_values(state_values: dict[str, Any]) -> dict[str, Any]:
     """Extract view values
 
     Args:
@@ -394,7 +397,7 @@ def get_view_values(state_values: dict[str, Any]) -> dict[str, str]:
         dict: keys/values of the view state content
     """
     view_values = {}
-    for _, view_data in state_values.items():
+    for view_data in state_values.values():
         for k, v in view_data.items():
             if (
                 "selected_option" in v
@@ -411,28 +414,6 @@ def get_view_values(state_values: dict[str, Any]) -> dict[str, str]:
             elif "value" in v:
                 view_values[k] = v["value"]
     return view_values
-
-
-def translate_vespa_highlight_to_slack(match_strs: list[str], used_chars: int) -> str:
-    def _replace_highlight(s: str) -> str:
-        s = re.sub(r"(?<=[^\s])<hi>(.*?)</hi>", r"\1", s)
-        s = s.replace("</hi>", "*").replace("<hi>", "*")
-        return s
-
-    final_matches = [
-        replace_whitespaces_w_space(_replace_highlight(match_str)).strip()
-        for match_str in match_strs
-        if match_str
-    ]
-    combined = "... ".join(final_matches)
-
-    # Slack introduces "Show More" after 300 on desktop which is ugly
-    # But don't trim the message if there is still a highlight after 300 chars
-    remaining = 300 - used_chars
-    if len(combined) > remaining and "*" not in combined[remaining:]:
-        combined = combined[: remaining - 3] + "..."
-
-    return combined
 
 
 def remove_slack_text_interactions(slack_str: str) -> str:
@@ -603,7 +584,6 @@ def read_slack_thread(
                 is_onyx_bot_response = True
 
             if is_onyx_bot_response:
-                # OnyxBot response
                 message_type = MessageType.ASSISTANT
                 user_sem_id = "Assistant"
 
@@ -634,8 +614,6 @@ def read_slack_thread(
                 )
                 user_sem_id = bot_user_name or "Unknown" + " Bot"
 
-                # For other bots, just use the text as we have no way of knowing that the
-                # useful portion is
                 message = reply.get("text")
                 if not message:
                     message = (
@@ -656,29 +634,6 @@ def read_slack_thread(
     return thread_messages
 
 
-def slack_usage_report(action: str, sender_id: str | None, client: WebClient) -> None:
-    if DISABLE_TELEMETRY:
-        return
-
-    onyx_user = None
-    sender_email = None
-    try:
-        resp = client.users_info(user=sender_id)  # ty: ignore[invalid-argument-type]
-        sender_email = resp.data["user"]["profile"]["email"]  # type: ignore
-    except Exception:
-        logger.warning("Unable to find sender email")
-
-    if sender_email is not None:
-        with get_session_with_current_tenant() as db_session:
-            onyx_user = get_user_by_email(email=sender_email, db_session=db_session)
-
-    optional_telemetry(
-        record_type=RecordType.USAGE,
-        data={"action": action},
-        user_id=str(onyx_user.id) if onyx_user else "Non-Onyx-Or-No-Auth-User",
-    )
-
-
 class SlackRateLimiter:
     def __init__(self) -> None:
         self.max_qpm: int | None = ONYX_BOT_MAX_QPM
@@ -688,7 +643,6 @@ class SlackRateLimiter:
         self.waiting_questions: list[int] = []
 
     def refill(self) -> None:
-        # If elapsed time is greater than the period, reset the active question count
         if (time.time() - self.last_reset_time) > 60:
             self.active_question = 0
             self.last_reset_time = time.time()

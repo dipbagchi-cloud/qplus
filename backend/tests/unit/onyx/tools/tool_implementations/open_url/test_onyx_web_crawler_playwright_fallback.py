@@ -8,20 +8,19 @@ one-shot headless render and re-parse.
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import onyx.tools.tool_implementations.open_url.onyx_web_crawler as crawler_module
-from onyx.tools.tool_implementations.open_url.onyx_web_crawler import FailureReason
-from onyx.tools.tool_implementations.open_url.onyx_web_crawler import OnyxWebCrawler
+from onyx.tools.tool_implementations.open_url.onyx_web_crawler import (
+    FailureReason,
+    OnyxWebCrawler,
+)
 from onyx.utils.playwright_fetch import RenderedPage
 
 SUCCESS_HTML = "<html><head><title>Real Page</title></head><body><p>Hello world, this is real content from the page after rendering.</p></body></html>"
 # Empty rendered page — what we'd get if Playwright navigation produced nothing
 # parseable (e.g. CF challenge hung past our grace period and was never replaced).
 EMPTY_HTML = "<html><body></body></html>"
-# Realistic-ish CF challenge interstitial. The marker that triggers detection
-# is the script src referencing `challenges.cloudflare.com`.
 CF_CHALLENGE_HTML = """<html>
 <head><title>Just a moment...</title></head>
 <body>
@@ -42,6 +41,7 @@ def _mock_response(
     merged_headers = {"Content-Type": content_type, **(headers or {})}
     resp.headers = merged_headers
     resp.content = content
+    resp.raw.read1.side_effect = [content, b""]
     resp.apparent_encoding = None
     resp.encoding = None
     return resp
@@ -54,11 +54,6 @@ def _ok_rendered() -> RenderedPage:
         last_modified=None,
         status=200,
     )
-
-
-# ---------------------------------------------------------------------------
-# Fallback-trigger tests: which responses cause us to invoke Playwright?
-# ---------------------------------------------------------------------------
 
 
 @patch("onyx.tools.tool_implementations.open_url.onyx_web_crawler.fetch_rendered_html")
@@ -180,11 +175,6 @@ def test_500_without_cloudflare_signals_skips_playwright_fallback(
     OnyxWebCrawler()._fetch_url("https://example.com/")
 
     mock_render.assert_not_called()
-
-
-# ---------------------------------------------------------------------------
-# Feature flag and fallback failure behavior.
-# ---------------------------------------------------------------------------
 
 
 @patch("onyx.tools.tool_implementations.open_url.onyx_web_crawler.fetch_rendered_html")

@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "@tests/e2e/fixtures/base";
 import {
   TEST_ADMIN_CREDENTIALS,
   workerUserCredentials,
@@ -21,7 +21,6 @@ test.describe("Login flow", () => {
     await expect(page.getByTestId("password")).toBeVisible();
     await expect(page.getByRole("button", { name: "Sign In" })).toBeVisible();
 
-    // Capture the login page UI
     await expectScreenshot(page, { name: "login-page-initial" });
   });
 
@@ -37,7 +36,6 @@ test.describe("Login flow", () => {
 
     await expect(page).toHaveURL(/\/app/);
 
-    // Verify the session is valid
     const me = await page.request.get("/api/me");
     expect(me.ok()).toBe(true);
     const body = await me.json();
@@ -57,15 +55,38 @@ test.describe("Login flow", () => {
       page.getByText("Invalid email or password", { exact: true })
     ).toBeVisible();
 
-    // Capture the error state
     await expectScreenshot(page, { name: "login-invalid-password-error" });
 
-    // Should stay on the login page
     await expect(page).toHaveURL(/\/auth\/login/);
 
-    // Should not be authenticated
     const me = await page.request.get("/api/me");
     expect(me.ok()).toBe(false);
+  });
+
+  test("Login button is enabled for a password that fails signup constraints", async ({
+    page,
+  }) => {
+    await page.goto("/auth/login");
+    await page.waitForLoadState("networkidle");
+
+    await page.getByTestId("email").fill("test@example.com");
+    await page.getByTestId("password").fill("weak");
+
+    // Login must not enforce password policy — the submit button must remain enabled.
+    await expect(page.getByRole("button", { name: "Sign In" })).toBeEnabled();
+  });
+
+  test("Login button is enabled for a password that meets signup constraints", async ({
+    page,
+  }) => {
+    await page.goto("/auth/login");
+    await page.waitForLoadState("networkidle");
+
+    await page.getByTestId("email").fill("test@example.com");
+    await page.getByTestId("password").fill("ValidPassword123!");
+
+    // Compliant and non-compliant passwords must behave identically on login.
+    await expect(page.getByRole("button", { name: "Sign In" })).toBeEnabled();
   });
 
   test("Login fails with non-existent user", async ({ page }) => {
@@ -81,10 +102,8 @@ test.describe("Login flow", () => {
       page.getByText("Invalid email or password", { exact: true })
     ).toBeVisible();
 
-    // Capture the error state
     await expectScreenshot(page, { name: "login-nonexistent-user-error" });
 
-    // Should stay on the login page
     await expect(page).toHaveURL(/\/auth\/login/);
   });
 });

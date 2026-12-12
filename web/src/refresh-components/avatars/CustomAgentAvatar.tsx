@@ -2,8 +2,8 @@
 
 import { cn } from "@opal/utils";
 import type { IconProps } from "@opal/types";
-import Text from "@/refresh-components/texts/Text";
 import Image from "next/image";
+import { useTranslations } from "next-intl";
 import { DEFAULT_AVATAR_SIZE_PX } from "@/lib/constants";
 import {
   SvgActivitySmall,
@@ -40,29 +40,24 @@ export const agentAvatarIconMap: Record<string, IconConfig> = {
     className: "stroke-theme-primary-05",
   },
 
-  // blue
   TextLines: { Icon: SvgTextLinesSmall, className: "stroke-theme-blue-05" },
   Pen: { Icon: SvgPenSmall, className: "stroke-theme-blue-05" },
   ClockHands: { Icon: SvgClockHandsSmall, className: "stroke-theme-blue-05" },
   Hash: { Icon: SvgHashSmall, className: "stroke-theme-blue-05" },
 
-  // green
   Search: { Icon: SvgSearchSmall, className: "stroke-theme-green-05" },
   Check: { Icon: SvgCheckSmall, className: "stroke-theme-green-05" },
   BarChart: { Icon: SvgBarChartSmall, className: "stroke-theme-green-05" },
   Activity: { Icon: SvgActivitySmall, className: "stroke-theme-green-05" },
 
-  // purple
   File: { Icon: SvgFileSmall, className: "stroke-theme-purple-05" },
   Image: { Icon: SvgImageSmall, className: "stroke-theme-purple-05" },
   BooksStack: { Icon: SvgBooksStackSmall, className: "stroke-theme-purple-05" },
   BooksLine: { Icon: SvgBooksLineSmall, className: "stroke-theme-purple-05" },
 
-  // orange
   Terminal: { Icon: SvgTerminalSmall, className: "stroke-theme-orange-04" },
   Sliders: { Icon: SvgSlidersSmall, className: "stroke-theme-orange-04" },
 
-  // amber
   AudioEq: { Icon: SvgAudioEqSmall, className: "stroke-theme-amber-04" },
   Music: { Icon: SvgMusicSmall, className: "stroke-theme-amber-04" },
 };
@@ -98,6 +93,7 @@ export default function CustomAgentAvatar({
 
   size = DEFAULT_AVATAR_SIZE_PX,
 }: CustomAgentAvatarProps) {
+  const t = useTranslations("common.agentAvatar");
   if (src) {
     return (
       <div
@@ -105,7 +101,7 @@ export default function CustomAgentAvatar({
         style={{ height: size, width: size }}
       >
         <Image
-          alt={name || "Agent avatar"}
+          alt={name || t("image.altFallback")}
           src={src}
           fill
           className="object-cover object-center"
@@ -139,7 +135,13 @@ export default function CustomAgentAvatar({
   if (validFirstLetter) {
     return (
       <SvgOctagonWrapper size={size}>
-        <Text style={{ fontSize: size * 0.5 }}>{firstLetter}</Text>
+        {/* Raw span: the font size scales with the avatar, which Opal Text cannot do. */}
+        <span
+          className="font-main-ui-body text-text-05"
+          style={{ fontSize: size * 0.5 }}
+        >
+          {firstLetter}
+        </span>
       </SvgOctagonWrapper>
     );
   }

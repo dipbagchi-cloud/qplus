@@ -10,60 +10,178 @@ This module provides a citation processor that can:
 - Maintain a list of cited documents in order of first citation
 """
 
+import dataclasses
 import re
-from collections.abc import Generator
-from enum import Enum
+from bisect import bisect_right
+from collections.abc import Generator, Mapping
 from typing import TypeAlias
 
+from onyx.chat.models import CitationMode
 from onyx.configs.chat_configs import STOP_STREAM_PAT
 from onyx.context.search.models import SearchDoc
-from onyx.prompts.constants import TRIPLE_BACKTICK
 from onyx.server.query_and_chat.streaming_models import CitationInfo
 from onyx.utils.logger import setup_logger
 
 logger = setup_logger()
 
 
-class CitationMode(Enum):
-    """Defines how citations should be handled in the output.
-
-    REMOVE: Citations are completely removed from output text.
-            No CitationInfo objects are emitted.
-            Use case: When you need to remove citations from the output if they are not shared with the user
-            (e.g. in discord bot, public slack bot).
-
-    KEEP_MARKERS: Original citation markers like [1], [2] are preserved unchanged.
-                  No CitationInfo objects are emitted.
-                  Use case: When you need to track citations in research agent and later process
-                  them with collapse_citations() to renumber.
-
-    HYPERLINK: Citations are replaced with markdown links like [[1]](url).
-               CitationInfo objects are emitted for UI tracking.
-               Use case: Final reports shown to users with clickable links.
-    """
-
-    REMOVE = "remove"
-    KEEP_MARKERS = "keep_markers"
-    HYPERLINK = "hyperlink"
-
-
 CitationMapping: TypeAlias = dict[int, SearchDoc]
 
 
-# ============================================================================
-# Utility functions
-# ============================================================================
+def cited_documents(
+    citation_mapping: Mapping[int, str], documents: Mapping[str, SearchDoc]
+) -> CitationMapping:
+    """The document of each citation number, for the numbers whose document is known."""
+    return {
+        number: documents[document_id]
+        for number, document_id in citation_mapping.items()
+        if document_id in documents
+    }
 
 
-def in_code_block(llm_text: str) -> bool:
-    """Check if we're currently inside a code block by counting triple backticks."""
-    count = llm_text.count(TRIPLE_BACKTICK)
-    return count % 2 != 0
+_QUOTE_MARKER = re.compile(r" {0,3}> ?")
+_LIST_MARKER = re.compile(r"[ \t]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$)")
+_FENCE = re.compile(r"([ \t]*)(`{3,}|~{3,})(.*)$")
 
 
-# ============================================================================
-# Main Citation Processor with Dynamic Mapping
-# ============================================================================
+def _strip_quotes(line: str, max_depth: int | None = None) -> tuple[int, str]:
+    depth = 0
+    while max_depth is None or depth < max_depth:
+        match = _QUOTE_MARKER.match(line)
+        if not match:
+            break
+        line = line[match.end() :]
+        depth += 1
+    return depth, line
+
+
+def _width(text: str) -> int:
+    """Column width with CommonMark tab stops (multiples of 4)."""
+    column = 0
+    for char in text:
+        column = column + 4 - column % 4 if char == "\t" else column + 1
+    return column
+
+
+def _indent(text: str) -> int:
+    return _width(text[: len(text) - len(text.lstrip(" \t"))])
+
+
+@dataclasses.dataclass(frozen=True)  # noqa: TID251 - Created while scanning streamed text.
+class _OpenFence:
+    fence: str
+    quote_depth: int
+    base: int
+
+
+class CodeFenceTracker:
+    """Line-aware tracker of fenced code blocks in streamed markdown. Unlike
+    counting backticks, it ignores inline ``` in prose and respects fence char
+    and length (e.g. a ```` fence wrapping ``` lines). Simplified CommonMark:
+    handles blockquote and list containers, and closes a block when its
+    container ends."""
+
+    def __init__(self) -> None:
+        self._open: _OpenFence | None = None
+        self._partial_line = ""
+        self._line_start = 0
+        self._list_column = 0
+        # Offsets of lines that open or close a block, in order.
+        self._transitions: list[int] = []
+
+    def feed(self, text: str) -> None:
+        lines = (self._partial_line + text).split("\n")
+        self._partial_line = lines.pop()
+        for line in lines:
+            self._process_line(line)
+            self._line_start += len(line) + 1
+
+    def flush(self) -> None:
+        """End of an LLM step: finish the pending line and close any open
+        block, since the next step is a new response."""
+        self._process_line(self._partial_line)
+        self._line_start += len(self._partial_line)
+        self._partial_line = ""
+        self._list_column = 0
+        if self._open is not None:
+            self._set_open(None)
+
+    def in_code_block_at(self, offset: int) -> bool:
+        if offset >= self._line_start and self._container_ended(self._partial_line):
+            return False
+        return bisect_right(self._transitions, offset) % 2 == 1
+
+    def may_open_at(self, offset: int) -> bool:
+        """Whether `offset` is in the unfinished line and that line may open a
+        block, so its code state is known only when the line ends."""
+        line = self._partial_line
+        return (
+            offset >= self._line_start
+            and (self._open is None or self._container_ended(line))
+            and self._opening(line)[0] is not None
+        )
+
+    def _container_ended(self, line: str) -> bool:
+        if self._open is None:
+            return False
+        depth, rest = _strip_quotes(line, self._open.quote_depth)
+        if not rest.strip():
+            return depth < self._open.quote_depth
+        return depth < self._open.quote_depth or _indent(rest) < self._open.base
+
+    def _process_line(self, line: str) -> None:
+        if self._open is not None:
+            if self._container_ended(line):
+                # The container ended, which ends the code block too.
+                self._set_open(None)
+            else:
+                _, rest = _strip_quotes(line, self._open.quote_depth)
+                match = _FENCE.match(rest)
+                if (
+                    match
+                    and _indent(rest) <= self._open.base + 3
+                    and match.group(2)[0] == self._open.fence[0]
+                    and len(match.group(2)) >= len(self._open.fence)
+                    and not match.group(3).strip()
+                ):
+                    self._set_open(None)
+                return
+
+        opened, self._list_column = self._opening(line)
+        if opened is not None:
+            self._set_open(opened)
+
+    def _opening(self, line: str) -> tuple[_OpenFence | None, int]:
+        """The block that `line` opens outside a block, if any, and the list
+        content column after it."""
+        list_column = self._list_column
+        depth, rest = _strip_quotes(line)
+        if not rest.strip():
+            return None, list_column
+        marker = _LIST_MARKER.match(rest)
+        if marker:
+            list_column = _width(marker.group())
+            match = _FENCE.match(rest, marker.end())
+            if match and match.group(1):
+                return None, list_column
+        else:
+            if _indent(rest) < list_column:
+                list_column = 0
+            match = _FENCE.match(rest)
+            # 4+ spaces past the container column is an indented code block.
+            if match and _width(match.group(1)) > list_column + 3:
+                return None, list_column
+        if not match:
+            return None, list_column
+        fence, info = match.group(2), match.group(3)
+        # Backtick fences cannot have backticks in the info string.
+        if fence[0] == "`" and "`" in info:
+            return None, list_column
+        return _OpenFence(fence, depth, list_column), list_column
+
+    def _set_open(self, open_fence: _OpenFence | None) -> None:
+        self._open = open_fence
+        self._transitions.append(self._line_start)
 
 
 class DynamicCitationProcessor:
@@ -167,26 +285,21 @@ class DynamicCitationProcessor:
                 Defaults to STOP_STREAM_PAT from chat configs.
         """
 
-        # Citation mapping from citation number to SearchDoc
         self.citation_to_doc: CitationMapping = {}
-        self.seen_citations: CitationMapping = {}  # citation num -> SearchDoc
+        self.seen_citations: CitationMapping = {}
 
-        # Token processing state
-        self.llm_out = ""  # entire output so far
-        self.curr_segment = ""  # tokens held for citation processing
-        self.hold = ""  # tokens held for stop token processing
+        self.llm_out = ""
+        self.code_fence_tracker = CodeFenceTracker()
+        self.curr_segment = ""
+        self.hold = ""
         self.stop_stream = stop_stream
         self.citation_mode = citation_mode
 
-        # Citation tracking
-        self.cited_documents_in_order: list[
-            SearchDoc
-        ] = []  # SearchDocs in citation order
-        self.cited_document_ids: set[str] = set()  # all cited document_ids
-        self.recent_cited_documents: set[str] = (
-            set()
-        )  # recently cited (for deduplication)
+        self.cited_documents_in_order: list[SearchDoc] = []
+        self.cited_document_ids: set[str] = set()
+        self.recent_cited_documents: set[str] = set()
         self.non_citation_count = 0
+        self.last_citation_end = -1
 
         # Citation patterns
         # Matches potential incomplete citations: '[', '[[', '[1', '[[1', '[1,', '[1, ', etc.
@@ -231,7 +344,6 @@ class DynamicCitationProcessor:
                 Web Search result - in those cases, we keep the web search citation and snippet etc.
         """
         if update_duplicate_keys:
-            # Update all mappings, including duplicates
             self.citation_to_doc.update(citation_mapping)
         else:
             # Filter out duplicate keys and only add non-duplicates
@@ -275,13 +387,11 @@ class DynamicCitationProcessor:
             str: Text chunks to display. Citation format depends on citation_mode.
             CitationInfo: Citation metadata (only when citation_mode=HYPERLINK)
         """
-        # None -> end of stream, flush remaining segment
         if token is None:
-            if self.curr_segment:
-                yield self.curr_segment
+            self.code_fence_tracker.flush()
+            yield from self._process_segment(final=True)
             return
 
-        # Handle stop stream token
         if self.stop_stream:
             next_hold = self.hold + token
             if self.stop_stream in next_hold:
@@ -290,12 +400,9 @@ class DynamicCitationProcessor:
                 text_before_stop = next_hold[:stop_pos]
                 # Process the text before stop pattern if any exists
                 if text_before_stop:
-                    # Process text_before_stop through normal flow
                     self.hold = ""
                     token = text_before_stop
-                    # Continue to normal processing below
                 else:
-                    # Stop pattern at the beginning, nothing to yield
                     return
             elif next_hold == self.stop_stream[: len(next_hold)]:
                 self.hold = next_hold
@@ -306,29 +413,36 @@ class DynamicCitationProcessor:
 
         self.curr_segment += token
         self.llm_out += token
+        self.code_fence_tracker.feed(token)
+        yield from self._process_segment(final=False)
 
-        # Handle code blocks without language tags
-        # If we see ``` followed by \n, add "plaintext" language specifier
-        if "`" in self.curr_segment:
-            if self.curr_segment.endswith("`"):
-                pass
-            elif "```" in self.curr_segment:
-                parts = self.curr_segment.split("```")
-                if len(parts) > 1 and len(parts[1]) > 0:
-                    piece_that_comes_after = parts[1][0]
-                    if piece_that_comes_after == "\n" and in_code_block(self.llm_out):
-                        self.curr_segment = self.curr_segment.replace(
-                            "```", "```plaintext"
-                        )
-
-        # Look for citations in current segment
-        citation_matches = list(self.citation_pattern.finditer(self.curr_segment))
-        possible_citation_found = bool(
-            re.search(self.possible_citation_pattern, self.curr_segment)
+    def _process_segment(
+        self, final: bool
+    ) -> Generator[str | CitationInfo, None, None]:
+        """Yield the held segment up to the first citation that later text can
+        still change; `final` means no more text comes. The output does not
+        depend on how the stream splits into tokens."""
+        # Look for citations in current segment, skipping ones inside code blocks
+        segment_offset = len(self.llm_out) - len(self.curr_segment)
+        citation_matches: list[re.Match[str]] = []
+        unsettled = False
+        for match in self.citation_pattern.finditer(self.curr_segment):
+            offset = segment_offset + match.start()
+            if self.code_fence_tracker.in_code_block_at(offset):
+                continue
+            if not final and (
+                self.code_fence_tracker.may_open_at(offset) or self._may_extend(match)
+            ):
+                unsettled = True
+                break
+            citation_matches.append(match)
+        possible_citation_found = unsettled or (
+            not final
+            and bool(re.search(self.possible_citation_pattern, self.curr_segment))
         )
 
         result = ""
-        if citation_matches and not in_code_block(self.llm_out):
+        if citation_matches:
             match_idx = 0
             for match in citation_matches:
                 match_span = match.span()
@@ -338,26 +452,14 @@ class DynamicCitationProcessor:
                 self.non_citation_count += len(intermatch_str)
                 match_idx = match_span[1]
 
-                # Check if there is already a space before this citation
-                if intermatch_str:
-                    has_leading_space = intermatch_str[-1].isspace()
-                else:
-                    # No text between citations (consecutive citations)
-                    # If match_idx > 0, we've already processed a citation, so don't add space
-                    if match_idx > 0:
-                        # Consecutive citations - don't add space between them
-                        has_leading_space = True
-                    else:
-                        # Citation at start of segment - check if previous output has space
-                        segment_start_idx = len(self.llm_out) - len(self.curr_segment)
-                        if segment_start_idx > 0:
-                            has_leading_space = self.llm_out[
-                                segment_start_idx - 1
-                            ].isspace()
-                        else:
-                            has_leading_space = False
+                # A citation needs no added space after whitespace or right
+                # after another citation, in this token or an earlier one.
+                start = segment_offset + match_span[0]
+                has_leading_space = start == self.last_citation_end or (
+                    start > 0 and self.llm_out[start - 1].isspace()
+                )
+                self.last_citation_end = segment_offset + match_span[1]
 
-                # Reset recent citations if no citations found for a while
                 if self.non_citation_count > 5:
                     self.recent_cited_documents.clear()
 
@@ -377,7 +479,6 @@ class DynamicCitationProcessor:
                     # that contains [[n]](link), enabling immediate rendering
                     for citation in citation_info_list:
                         yield citation
-                    # Then yield the formatted citation text
                     if citation_text:
                         yield citation_text
 
@@ -386,15 +487,9 @@ class DynamicCitationProcessor:
                     # Yield text before citation
                     if intermatch_str:
                         yield intermatch_str
-                    # Yield the original citation marker as-is
                     yield match.group()
 
-                else:  # CitationMode.REMOVE
-                    # REMOVE mode: Remove citations entirely from output
-                    # This strips citation markers like [1], [2], 【1】 from the output text
-                    # When removing citations, we need to handle spacing to avoid issues like:
-                    # - "text [1] more" -> "text  more" (double space)
-                    # - "text [1]." -> "text ." (space before punctuation)
+                else:
                     if intermatch_str:
                         remaining_text = self.curr_segment[match_span[1] :]
                         # Strip trailing space from intermatch if:
@@ -402,7 +497,6 @@ class DynamicCitationProcessor:
                         # 2. Remaining text starts with punctuation (avoids space before punctuation)
                         if intermatch_str[-1].isspace() and remaining_text:
                             first_char = remaining_text[0]
-                            # Check if next char is space or common punctuation
                             if first_char.isspace() or first_char in ".,;:!?)]}":
                                 intermatch_str = intermatch_str.rstrip()
                         if intermatch_str:
@@ -422,6 +516,17 @@ class DynamicCitationProcessor:
 
         if result:
             yield result
+
+    def _may_extend(self, match: re.Match[str]) -> bool:
+        """Whether `[n]` at the end of the segment follows an opening bracket, so
+        the next token can make it part of `[[n]]`."""
+        start = match.start()
+        return (
+            match.lastindex == 2
+            and match.end() == len(self.curr_segment)
+            and start > 0
+            and self.curr_segment[start - 1] in "[【［"
+        )
 
     def _process_citation(
         self, match: re.Match, has_leading_space: bool
@@ -458,10 +563,8 @@ class DynamicCitationProcessor:
             - citation_info_list: List of CitationInfo objects for newly cited
               documents, or empty list if not in HYPERLINK mode
         """
-        citation_str: str = match.group()  # e.g., '[1]', '[1, 2, 3]', '[[1]]', '【1】'
-        formatted = (
-            match.lastindex == 1
-        )  # True means already in form '[[1]]' or '【【1】】'
+        citation_str: str = match.group()
+        formatted = match.lastindex == 1
 
         citation_info_list: list[CitationInfo] = []
         formatted_citation_parts: list[str] = []
@@ -477,11 +580,9 @@ class DynamicCitationProcessor:
             try:
                 num = int(num_str)
             except ValueError:
-                # Invalid citation, skip it
                 logger.warning("Invalid citation number format: %s", num_str)
                 continue
 
-            # Check if we have a mapping for this citation number
             if num not in self.citation_to_doc:
                 logger.warning(
                     "Citation number %s not found in mapping. Available: %s",
@@ -490,7 +591,6 @@ class DynamicCitationProcessor:
                 )
                 continue
 
-            # Get the SearchDoc
             search_doc = self.citation_to_doc[num]
             doc_id = search_doc.document_id
             link = search_doc.link or ""
@@ -502,10 +602,8 @@ class DynamicCitationProcessor:
             if self.citation_mode != CitationMode.HYPERLINK:
                 continue
 
-            # Format the citation text as [[n]](link)
             formatted_citation_parts.append(f"[[{num}]]({link})")
 
-            # Skip creating CitationInfo for citations of the same work if cited recently (deduplication)
             if doc_id in self.recent_cited_documents:
                 continue
             self.recent_cited_documents.add(doc_id)
@@ -521,7 +619,6 @@ class DynamicCitationProcessor:
                     )
                 )
 
-        # Join all citation parts with spaces
         formatted_citation_text = " ".join(formatted_citation_parts)
 
         # Apply leading space only if the text didn't already have one

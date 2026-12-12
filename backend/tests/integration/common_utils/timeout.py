@@ -1,11 +1,3 @@
-# import multiprocessing
-# from collections.abc import Callable
-# from typing import Any
-# from typing import TypeVar
-
-# T = TypeVar("T")
-
-
 # def run_with_timeout_multiproc(
 #     task: Callable[..., T], timeout: int, kwargs: dict[str, Any]
 # ) -> T:
@@ -24,8 +16,7 @@ import multiprocessing
 import traceback
 from collections.abc import Callable
 from multiprocessing import Queue
-from typing import Any
-from typing import TypeVar
+from typing import Any, TypeVar
 
 T = TypeVar("T")
 

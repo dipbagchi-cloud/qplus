@@ -20,30 +20,24 @@ are accepted and round-tripped correctly.
 Auth, revoked-token, and service-discovery tests live in test_scim_tokens.py.
 """
 
-from datetime import datetime
-from datetime import timedelta
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 
-import httpx
+import httpx2
 import pytest
 import redis
 
-from ee.onyx.server.license.models import LicenseMetadata
-from ee.onyx.server.license.models import LicenseSource
-from ee.onyx.server.license.models import PlanType
-from onyx.auth.schemas import UserRole
-from onyx.configs.app_configs import REDIS_DB_NUMBER
-from onyx.configs.app_configs import REDIS_HOST
-from onyx.configs.app_configs import REDIS_PORT
+from ee.onyx.server.license.models import LicenseMetadata, LicenseSource, PlanType
+from onyx.configs.app_configs import REDIS_DB_NUMBER, REDIS_HOST, REDIS_PORT
 from onyx.db.enums import AccountType
 from onyx.server.settings.models import ApplicationStatus
-from tests.integration.common_utils.constants import ADMIN_USER_NAME
-from tests.integration.common_utils.constants import GENERAL_HEADERS
+from tests.integration.common_utils.constants import ADMIN_USER_NAME, GENERAL_HEADERS
 from tests.integration.common_utils.managers.scim_client import ScimClient
 from tests.integration.common_utils.managers.scim_token import ScimTokenManager
-from tests.integration.common_utils.managers.user import build_email
-from tests.integration.common_utils.managers.user import DEFAULT_PASSWORD
-from tests.integration.common_utils.managers.user import UserManager
+from tests.integration.common_utils.managers.user import (
+    DEFAULT_PASSWORD,
+    UserManager,
+    build_email,
+)
 from tests.integration.common_utils.test_models import DATestUser
 
 SCIM_USER_SCHEMA = "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -69,11 +63,15 @@ def scim_token(idp_style: str) -> str:
     per IdP-style run and reuse. Uses UserManager directly to avoid
     fixture-scope conflicts with the function-scoped admin_user fixture.
     """
-    from tests.integration.common_utils.constants import ADMIN_USER_NAME
-    from tests.integration.common_utils.constants import GENERAL_HEADERS
-    from tests.integration.common_utils.managers.user import build_email
-    from tests.integration.common_utils.managers.user import DEFAULT_PASSWORD
-    from tests.integration.common_utils.managers.user import UserManager
+    from tests.integration.common_utils.constants import (
+        ADMIN_USER_NAME,
+        GENERAL_HEADERS,
+    )
+    from tests.integration.common_utils.managers.user import (
+        DEFAULT_PASSWORD,
+        UserManager,
+        build_email,
+    )
     from tests.integration.common_utils.test_models import DATestUser
 
     try:
@@ -85,7 +83,7 @@ def scim_token(idp_style: str) -> str:
                 email=build_email(ADMIN_USER_NAME),
                 password=DEFAULT_PASSWORD,
                 headers=GENERAL_HEADERS,
-                role=UserRole.ADMIN,
+                is_admin=True,
                 is_active=True,
             )
         )
@@ -162,7 +160,7 @@ def _create_scim_user(
     email: str,
     external_id: str,
     idp_style: str = "okta",
-) -> httpx.Response:
+) -> httpx2.Response:
     return ScimClient.post(
         "/Users",
         token,
@@ -227,7 +225,6 @@ def test_create_user_default_group_and_account_type(
     assert resp.status_code == 201
     user_id = resp.json()["id"]
 
-    # --- Verify group assignment via SCIM GET ---
     get_resp = ScimClient.get(f"/Users/{user_id}", scim_token)
     assert get_resp.status_code == 200
     groups = get_resp.json().get("groups", [])
@@ -235,14 +232,13 @@ def test_create_user_default_group_and_account_type(
     assert "Basic" in group_names, f"Expected 'Basic' in groups, got {group_names}"
     assert "Admin" not in group_names, "SCIM user should not be in Admin group"
 
-    # --- Verify account_type via admin API ---
     admin = UserManager.login_as_user(
         DATestUser(
             id="",
             email=build_email(ADMIN_USER_NAME),
             password=DEFAULT_PASSWORD,
             headers=GENERAL_HEADERS,
-            role=UserRole.ADMIN,
+            is_admin=True,
             is_active=True,
         )
     )
@@ -379,7 +375,6 @@ def test_patch_deactivate_user(scim_token: str, idp_style: str) -> None:
     assert resp.status_code == 200
     assert resp.json()["active"] is False
 
-    # Confirm via GET
     get_resp = ScimClient.get(f"/Users/{created['id']}", scim_token)
     assert get_resp.json()["active"] is False
 
@@ -393,7 +388,6 @@ def test_patch_reactivate_user(scim_token: str, idp_style: str) -> None:
         idp_style,
     ).json()
 
-    # Deactivate
     deactivate_resp = ScimClient.patch(
         f"/Users/{created['id']}",
         scim_token,
@@ -404,7 +398,6 @@ def test_patch_reactivate_user(scim_token: str, idp_style: str) -> None:
     assert deactivate_resp.status_code == 200
     assert deactivate_resp.json()["active"] is False
 
-    # Reactivate
     resp = ScimClient.patch(
         f"/Users/{created['id']}",
         scim_token,
@@ -431,11 +424,6 @@ def test_delete_user(scim_token: str, idp_style: str) -> None:
     # Second DELETE returns 404 per RFC 7644 §3.6 (mapping removed)
     resp2 = ScimClient.delete(f"/Users/{created['id']}", scim_token)
     assert resp2.status_code == 404
-
-
-# ------------------------------------------------------------------
-# Error cases
-# ------------------------------------------------------------------
 
 
 def test_create_user_missing_external_id(scim_token: str, idp_style: str) -> None:
@@ -552,7 +540,6 @@ def test_reactivate_user_seat_limit(scim_token: str, idp_style: str) -> None:
 
     r = redis.Redis(host=REDIS_HOST, port=REDIS_PORT, db=REDIS_DB_NUMBER)
 
-    # Seed license capped at current active users -> reactivation should fail
     _seed_license(r, seats=1)
 
     try:

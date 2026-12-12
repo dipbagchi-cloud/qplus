@@ -1,25 +1,18 @@
-"""
-Integration tests for Personal Access Token (PAT) API.
+"""Integration tests for the personal access token API: lifecycle, isolation,
+expiration, validation, sorting, and permission inheritance."""
 
-Test Suite:
-1. test_pat_lifecycle_happy_path - Complete PAT lifecycle (create, auth, revoke)
-2. test_pat_user_isolation_and_authentication - User authentication and multi-user isolation
-3. test_pat_expiration_flow - Expiration logic (end-of-day UTC, never-expiring)
-4. test_pat_validation_errors - Input validation and error handling
-5. test_pat_sorting_and_last_used - Sorting and last_used_at tracking
-6. test_pat_role_based_access_control - Admin vs Basic vs Curator permissions
-"""
-
+import os
 import time
-from datetime import datetime
-from datetime import timedelta
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 
-from onyx.auth.schemas import UserRole
+import pytest
+
+from onyx.db.enums import Permission
 from tests.integration.common_utils.constants import API_SERVER_URL
 from tests.integration.common_utils.http_client import client
 from tests.integration.common_utils.managers.pat import PATManager
 from tests.integration.common_utils.managers.user import UserManager
+from tests.integration.common_utils.managers.user_group import UserGroupManager
 from tests.integration.common_utils.test_models import DATestUser
 
 
@@ -27,7 +20,6 @@ def test_pat_lifecycle_happy_path(reset: None) -> None:  # noqa: ARG001
     """Complete PAT lifecycle: create, authenticate, revoke."""
     user: DATestUser = UserManager.create(name="pat_user")
 
-    # Create PAT
     pat = PATManager.create(
         name="My Integration Token",
         expiration_days=30,
@@ -47,7 +39,6 @@ def test_pat_lifecycle_happy_path(reset: None) -> None:  # noqa: ARG001
     assert "****" in pat.token_display
     assert pat.token_display.startswith("onyx_pat_")
 
-    # List PATs
     tokens = PATManager.list(user)
     assert len(tokens) == 1
     assert tokens[0].id == pat.id
@@ -55,21 +46,17 @@ def test_pat_lifecycle_happy_path(reset: None) -> None:  # noqa: ARG001
     assert tokens[0].token_display == pat.token_display
     assert tokens[0].token is None
 
-    # Authenticate with PAT
     auth_response = PATManager.authenticate(pat.token)
     assert auth_response.status_code == 200
     me_data = auth_response.json()
     assert me_data["email"] == user.email
     assert me_data["id"] == user.id
 
-    # Revoke PAT
     PATManager.revoke(pat.id, user)
 
-    # Verify revoked token fails authentication
     revoked_auth_response = PATManager.authenticate(pat.token)
     assert revoked_auth_response.status_code == 403  # Revoked token returns 403
 
-    # Verify token is no longer listed
     tokens_after_revoke = PATManager.list(user)
     assert len(tokens_after_revoke) == 0
 
@@ -83,7 +70,6 @@ def test_pat_user_isolation_and_authentication(
     user_a: DATestUser = UserManager.create(name="user_a")
     user_b: DATestUser = UserManager.create(name="user_b")
 
-    # Create tokens for both users
     user_a_pats = []
     for i in range(2):
         pat = PATManager.create(
@@ -102,7 +88,6 @@ def test_pat_user_isolation_and_authentication(
         )
         user_b_pats.append(pat)
 
-    # Verify PATs authenticate as the correct users
     for user, pat in [(user_a, user_a_pats[0]), (user_b, user_b_pats[0])]:
         assert pat.token is not None
         me_response = PATManager.authenticate(pat.token)
@@ -127,11 +112,9 @@ def test_pat_user_isolation_and_authentication(
     )
     assert delete_response.status_code == 404
 
-    # Verify user B's token still exists
     user_b_list_after = PATManager.list(user_b)
     assert len(user_b_list_after) == 2
 
-    # Verify deleting non-existent token returns 404
     delete_fake = client.delete(
         f"{API_SERVER_URL}/user/pats/999999",
         headers=user_a.headers,
@@ -144,7 +127,6 @@ def test_pat_expiration_flow(reset: None) -> None:  # noqa: ARG001
     """Expiration timestamp is end-of-day (23:59:59 UTC); never-expiring tokens work; revoked tokens fail."""
     user: DATestUser = UserManager.create(name="expiration_user")
 
-    # Create expiring token
     pat = PATManager.create(
         name="Expiring Token",
         expiration_days=7,
@@ -152,20 +134,17 @@ def test_pat_expiration_flow(reset: None) -> None:  # noqa: ARG001
     )
 
     assert pat.expires_at is not None
-    expires_at = datetime.fromisoformat(pat.expires_at.replace("Z", "+00:00"))
+    expires_at = datetime.fromisoformat(pat.expires_at)
 
-    # Verify end-of-day expiration
     assert expires_at.hour == 23
     assert expires_at.minute == 59
     assert expires_at.second == 59
 
-    # Calculate expected end-of-day 7 days from now
     now = datetime.now(timezone.utc)
     expected_date = (now + timedelta(days=7)).date()
     expected_expiry = datetime.combine(expected_date, datetime.max.time()).replace(
         tzinfo=timezone.utc
     )
-    # Allow for small timing differences (within a day)
     assert abs((expires_at - expected_expiry).total_seconds()) < 86400  # 1 day
 
     # Create never-expiring token
@@ -184,7 +163,6 @@ def test_pat_expiration_flow(reset: None) -> None:  # noqa: ARG001
     # Revoke the never-expiring token
     PATManager.revoke(never_expiring_pat.id, user)
 
-    # Verify revoked token fails (token var still holds the revoked value)
     revoked_auth_response = PATManager.authenticate(never_expiring_pat.token)
     assert revoked_auth_response.status_code == 403
 
@@ -202,7 +180,6 @@ def test_pat_validation_errors(reset: None) -> None:  # noqa: ARG001
     )
     assert empty_name_response.status_code == 422
 
-    # Name too long should fail
     long_name = "a" * 101
     long_name_response = client.post(
         f"{API_SERVER_URL}/user/pats",
@@ -212,7 +189,6 @@ def test_pat_validation_errors(reset: None) -> None:  # noqa: ARG001
     )
     assert long_name_response.status_code == 422
 
-    # Negative expiration should fail
     negative_exp_response = client.post(
         f"{API_SERVER_URL}/user/pats",
         json={"name": "Test Token", "expiration_days": -1},
@@ -221,7 +197,6 @@ def test_pat_validation_errors(reset: None) -> None:  # noqa: ARG001
     )
     assert negative_exp_response.status_code == 422
 
-    # Zero expiration should fail
     zero_exp_response = client.post(
         f"{API_SERVER_URL}/user/pats",
         json={"name": "Test Token", "expiration_days": 0},
@@ -230,7 +205,6 @@ def test_pat_validation_errors(reset: None) -> None:  # noqa: ARG001
     )
     assert zero_exp_response.status_code == 422
 
-    # Max length name (100 chars) should succeed
     valid_name = "a" * 100
     valid_pat = PATManager.create(
         name=valid_name,
@@ -239,7 +213,6 @@ def test_pat_validation_errors(reset: None) -> None:  # noqa: ARG001
     )
     assert valid_pat.id is not None
 
-    # Missing name should fail
     missing_name_response = client.post(
         f"{API_SERVER_URL}/user/pats",
         json={"expiration_days": 30},
@@ -284,7 +257,6 @@ def test_pat_sorting_and_last_used(reset: None) -> None:  # noqa: ARG001
     assert tokens[1].name == "Second Token"
     assert tokens[2].name == "First Token"
 
-    # Verify all tokens have no last_used_at initially
     for token in tokens:
         assert token.last_used_at is None
 
@@ -308,107 +280,45 @@ def test_pat_sorting_and_last_used(reset: None) -> None:  # noqa: ARG001
 
 
 def test_pat_role_based_access_control(reset: None) -> None:  # noqa: ARG001
+    """PATs inherit the issuing user's effective permissions.
+
+    - Admin PAT: full access to admin-only endpoints
+    - Basic PAT: denied on admin and management endpoints
     """
-    PATs inherit user roles and permissions:
-    - Admin PAT: Full access to admin-only endpoints
-    - Curator/Global Curator PATs: Access to management endpoints
-    - Basic PAT: Denied access to admin and management endpoints
-    """
-    # Create users with different roles
     admin_user: DATestUser = UserManager.create(name="admin_user")
-    assert admin_user.role == UserRole.ADMIN
+    assert admin_user.is_admin
 
     basic_user: DATestUser = UserManager.create(name="basic_user")
-    assert basic_user.role == UserRole.BASIC
+    assert not basic_user.is_admin
 
-    curator_user: DATestUser = UserManager.create(name="curator_user")
-    curator_user = UserManager.set_role(
-        user_to_set=curator_user,
-        target_role=UserRole.CURATOR,
-        user_performing_action=admin_user,
-        explicit_override=True,
-    )
-    assert curator_user.role == UserRole.CURATOR
-
-    global_curator_user: DATestUser = UserManager.create(name="global_curator_user")
-    global_curator_user = UserManager.set_role(
-        user_to_set=global_curator_user,
-        target_role=UserRole.GLOBAL_CURATOR,
-        user_performing_action=admin_user,
-        explicit_override=True,
-    )
-    assert global_curator_user.role == UserRole.GLOBAL_CURATOR
-
-    # Create PATs for each user
     admin_pat = PATManager.create(
         name="Admin Token",
         expiration_days=7,
         user_performing_action=admin_user,
     )
-
     basic_pat = PATManager.create(
         name="Basic Token",
         expiration_days=7,
         user_performing_action=basic_user,
     )
 
-    curator_pat = PATManager.create(
-        name="Curator Token",
-        expiration_days=7,
-        user_performing_action=curator_user,
-    )
-
-    global_curator_pat = PATManager.create(
-        name="Global Curator Token",
-        expiration_days=7,
-        user_performing_action=global_curator_user,
-    )
-
-    # Verify all tokens are present (type narrowing for mypy)
     assert admin_pat.token is not None
     assert basic_pat.token is not None
-    assert curator_pat.token is not None
-    assert global_curator_pat.token is not None
 
-    # Test admin-only endpoint access
-    print("\n[Test] Admin PAT accessing admin-only endpoint...")
+    # Admin-only endpoint
     admin_endpoint_response = client.get(
         f"{API_SERVER_URL}/admin/api-key",
         headers=PATManager.get_auth_headers(admin_pat.token),
         timeout=60,
     )
     assert admin_endpoint_response.status_code == 200
-    print("[✓] Admin PAT successfully accessed /admin/api-key")
 
-    print("\n[Test] Basic PAT accessing admin endpoint...")
     basic_admin_response = client.get(
         f"{API_SERVER_URL}/admin/api-key",
         headers=PATManager.get_auth_headers(basic_pat.token),
         timeout=60,
     )
     assert basic_admin_response.status_code == 403
-    print("[✓] Basic PAT correctly denied access (403) to /admin/api-key")
-
-    print("\n[Test] Curator PAT accessing admin-only endpoint...")
-    curator_admin_response = client.get(
-        f"{API_SERVER_URL}/admin/api-key",
-        headers=PATManager.get_auth_headers(curator_pat.token),
-        timeout=60,
-    )
-    assert curator_admin_response.status_code == 403
-    print("[✓] Curator PAT correctly denied access (403) to /admin/api-key")
-
-    print("\n[Test] Global Curator PAT accessing admin-only endpoint...")
-    global_curator_admin_response = client.get(
-        f"{API_SERVER_URL}/admin/api-key",
-        headers=PATManager.get_auth_headers(global_curator_pat.token),
-        timeout=60,
-    )
-    assert global_curator_admin_response.status_code == 403
-    print("[✓] Global Curator PAT correctly denied access (403) to /admin/api-key")
-
-    # Test management endpoint access
-    print("\n[Test] Testing management endpoint access for curators...")
 
     admin_manage_response = client.get(
         f"{API_SERVER_URL}/manage/admin/connector",
@@ -416,67 +326,30 @@ def test_pat_role_based_access_control(reset: None) -> None:  # noqa: ARG001
         timeout=60,
     )
     assert admin_manage_response.status_code == 200
-    print("[✓] Admin PAT can access /manage/admin/connector")
-
-    curator_manage_response = client.get(
-        f"{API_SERVER_URL}/manage/admin/connector",
-        headers=PATManager.get_auth_headers(curator_pat.token),
-        timeout=60,
-    )
-    assert curator_manage_response.status_code == 200
-    print("[✓] Curator PAT can access /manage/admin/connector")
-
-    global_curator_manage_response = client.get(
-        f"{API_SERVER_URL}/manage/admin/connector",
-        headers=PATManager.get_auth_headers(global_curator_pat.token),
-        timeout=60,
-    )
-    assert global_curator_manage_response.status_code == 200
-    print("[✓] Global Curator PAT can access /manage/admin/connector")
 
     basic_manage_response = client.get(
         f"{API_SERVER_URL}/manage/admin/connector",
         headers=PATManager.get_auth_headers(basic_pat.token),
         timeout=60,
     )
-    assert basic_manage_response.status_code in [403, 401]
-    print(
-        f"[✓] Basic PAT correctly denied access ({basic_manage_response.status_code}) to /manage/admin/connector"
-    )
-
-    # Verify PATs authenticate with correct identity and role
-    print("\n[Test] Verifying PATs authenticate as correct users with correct roles...")
+    assert basic_manage_response.status_code in [401, 403]
 
     admin_me = PATManager.authenticate(admin_pat.token)
     assert admin_me.status_code == 200
     assert admin_me.json()["email"] == admin_user.email
-    assert admin_me.json()["role"] == UserRole.ADMIN.value
+    assert (
+        Permission.FULL_ADMIN_PANEL_ACCESS.value
+        in admin_me.json()["effective_permissions"]
+    )
 
     basic_me = PATManager.authenticate(basic_pat.token)
     assert basic_me.status_code == 200
     assert basic_me.json()["email"] == basic_user.email
-    assert basic_me.json()["role"] == UserRole.BASIC.value
+    assert Permission.FULL_ADMIN_PANEL_ACCESS.value not in basic_me.json().get(
+        "effective_permissions", []
+    )
 
-    curator_me = PATManager.authenticate(curator_pat.token)
-    assert curator_me.status_code == 200
-    assert curator_me.json()["email"] == curator_user.email
-    assert curator_me.json()["role"] == UserRole.CURATOR.value
-
-    global_curator_me = PATManager.authenticate(global_curator_pat.token)
-    assert global_curator_me.status_code == 200
-    assert global_curator_me.json()["email"] == global_curator_user.email
-    assert global_curator_me.json()["role"] == UserRole.GLOBAL_CURATOR.value
-
-    print("[✓] All PATs authenticate with correct user identity and role")
-
-    # Verify all PATs can access basic endpoints
-    print("\n[Test] All PATs can access basic endpoints...")
-    for pat, user_name in [
-        (admin_pat, "Admin"),
-        (basic_pat, "Basic"),
-        (curator_pat, "Curator"),
-        (global_curator_pat, "Global Curator"),
-    ]:
+    for pat in (admin_pat, basic_pat):
         assert pat.token is not None
         persona_response = client.get(
             f"{API_SERVER_URL}/persona",
@@ -484,19 +357,74 @@ def test_pat_role_based_access_control(reset: None) -> None:  # noqa: ARG001
             timeout=60,
         )
         assert persona_response.status_code == 200
-        print(f"[✓] {user_name} PAT can access /persona endpoint")
 
-    print("\n[✓] All role-based access control tests passed!")
-    print("Summary:")
-    print(
-        "  - Admin PAT: Full access to admin-only endpoints (/admin/*, /manage/admin/*)"
+
+@pytest.mark.skipif(
+    os.environ.get("RUN_EE_TESTS", "").lower() != "true",
+    reason="User-group permission wiring is enterprise only",
+)
+def test_pat_group_permission_access_control(reset: None) -> None:  # noqa: ARG001
+    """A PAT issued to a user in a group granting manage:connectors should
+    reach admin connector endpoints (the new-model replacement for the old
+    GLOBAL_CURATOR coverage)."""
+    admin_user: DATestUser = UserManager.create(name="admin_user")
+    assert admin_user.is_admin
+
+    group_user: DATestUser = UserManager.create(name="group_user")
+    assert not group_user.is_admin
+
+    connector_managers = UserGroupManager.create(
+        name="connector_managers",
+        user_ids=[group_user.id],
+        cc_pair_ids=[],
+        user_performing_action=admin_user,
     )
-    print(
-        "  - Curator PAT: Access to management endpoints (/manage/admin/*), denied on admin-only (/admin/*)"
+    set_perms_response = UserGroupManager.set_permissions(
+        user_group=connector_managers,
+        permissions=[
+            Permission.MANAGE_CONNECTORS.value,
+            Permission.MANAGE_USER_GROUPS.value,
+        ],
+        user_performing_action=admin_user,
     )
-    print(
-        "  - Global Curator PAT: Access to management endpoints (/manage/admin/*), denied on admin-only (/admin/*)"
+    set_perms_response.raise_for_status()
+    UserGroupManager.wait_for_sync(
+        user_groups_to_check=[connector_managers],
+        user_performing_action=admin_user,
     )
-    print("  - Basic PAT: Denied access to admin and management endpoints")
-    print("  - All PATs: Can access basic endpoints (/persona, /me, etc.)")
-    print("  - All PATs: Authenticate with correct user identity and role")
+
+    group_pat = PATManager.create(
+        name="Group Token",
+        expiration_days=7,
+        user_performing_action=group_user,
+    )
+    assert group_pat.token is not None
+
+    me_response = PATManager.authenticate(group_pat.token)
+    assert me_response.status_code == 200
+    effective_permissions = me_response.json()["effective_permissions"]
+    assert Permission.MANAGE_CONNECTORS.value in effective_permissions
+    assert Permission.MANAGE_USER_GROUPS.value in effective_permissions
+    assert Permission.FULL_ADMIN_PANEL_ACCESS.value not in effective_permissions
+
+    manage_response = client.get(
+        f"{API_SERVER_URL}/manage/admin/connector",
+        headers=PATManager.get_auth_headers(group_pat.token),
+        timeout=60,
+    )
+    assert manage_response.status_code == 200
+
+    # Sanity: a plain basic user's PAT still cannot reach that endpoint
+    plain_basic: DATestUser = UserManager.create(name="plain_basic")
+    plain_pat = PATManager.create(
+        name="Plain Basic Token",
+        expiration_days=7,
+        user_performing_action=plain_basic,
+    )
+    assert plain_pat.token is not None
+    plain_response = client.get(
+        f"{API_SERVER_URL}/manage/admin/connector",
+        headers=PATManager.get_auth_headers(plain_pat.token),
+        timeout=60,
+    )
+    assert plain_response.status_code in (401, 403)

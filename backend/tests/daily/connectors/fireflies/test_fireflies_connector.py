@@ -7,8 +7,7 @@ import pytest
 
 from onyx.configs.constants import DocumentSource
 from onyx.connectors.fireflies.connector import FirefliesConnector
-from onyx.connectors.models import Document
-from onyx.connectors.models import HierarchyNode
+from onyx.connectors.models import Document, HierarchyNode
 from tests.utils.secret_names import TestSecret
 
 pytestmark = pytest.mark.secrets(TestSecret.FIREFLIES_API_KEY)
@@ -60,7 +59,6 @@ def test_fireflies_connector_basic(fireflies_connector: FirefliesConnector) -> N
     )
     assert target_doc.metadata == test_data["metadata"]
 
-    # Check that the test data and the connector data contain the same section data
     assert {section.text for section in target_doc.sections} == {
         section["text"] for section in test_data["sections"]
     }

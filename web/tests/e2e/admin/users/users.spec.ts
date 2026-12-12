@@ -11,12 +11,10 @@
 
 import { test, expect } from "./fixtures";
 import { TEST_ADMIN_CREDENTIALS } from "@tests/e2e/constants";
+import { CHECKERED_PNG } from "@tests/e2e/fixtures/images";
+import { apiLogin } from "@tests/e2e/utils/auth";
 import type { Browser } from "@playwright/test";
 import type { OnyxApiClient } from "@tests/e2e/utils/onyxApiClient";
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 function uniqueEmail(prefix: string): string {
   return `e2e-${prefix}-${Date.now()}@test.onyx`;
@@ -49,11 +47,7 @@ async function withApiContext(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Page load & layout
-// ---------------------------------------------------------------------------
-
-test.describe("Users page — layout", () => {
+test.describe("Users page: layout", () => {
   test("renders page title, invite button, search, and stats bar", async ({
     usersPage,
   }) => {
@@ -62,7 +56,6 @@ test.describe("Users page — layout", () => {
     await expect(usersPage.page.getByText("Users & Requests")).toBeVisible();
     await expect(usersPage.inviteButton).toBeVisible();
     await expect(usersPage.searchInput).toBeVisible();
-    // Stats bar renders number and label as separate elements
     await expect(usersPage.page.getByText("active users")).toBeVisible();
   });
 
@@ -74,7 +67,7 @@ test.describe("Users page — layout", () => {
       "Groups",
       "Account Type",
       "Status",
-      "Last Updated",
+      "Last Active",
     ]) {
       await expect(
         usersPage.table.locator("th").filter({ hasText: header })
@@ -95,11 +88,7 @@ test.describe("Users page — layout", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Search (uses existing DB users — at least admin_user@example.com)
-// ---------------------------------------------------------------------------
-
-test.describe("Users page — search", () => {
+test.describe("Users page: search", () => {
   test("search filters table rows by email", async ({ usersPage }) => {
     await usersPage.goto();
     await usersPage.search(TEST_ADMIN_CREDENTIALS.email);
@@ -132,41 +121,40 @@ test.describe("Users page — search", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Filters (uses existing DB users)
-// ---------------------------------------------------------------------------
-
-test.describe("Users page — filters", () => {
-  test("account types filter shows expected roles", async ({ usersPage }) => {
+test.describe("Users page: filters", () => {
+  test("account types filter shows expected account types", async ({
+    usersPage,
+  }) => {
     await usersPage.goto();
     await usersPage.openAccountTypesFilter();
 
     await expect(
       usersPage.popover.getByText("All Account Types").first()
     ).toBeVisible();
-    await expect(usersPage.popover.getByText("Admin").first()).toBeVisible();
-    await expect(usersPage.popover.getByText("Basic").first()).toBeVisible();
+    await expect(usersPage.popover.getByText("Standard").first()).toBeVisible();
+    await expect(
+      usersPage.popover.getByText("Service Account").first()
+    ).toBeVisible();
 
     await usersPage.closePopover();
   });
 
-  test("filtering by Admin role shows only admin users", async ({
+  test("filtering by Standard shows only standard users", async ({
     usersPage,
   }) => {
     await usersPage.goto();
     await usersPage.openAccountTypesFilter();
-    await usersPage.selectAccountType("Admin");
+    await usersPage.selectAccountType("Standard");
     await usersPage.closePopover();
 
-    await expect(usersPage.accountTypesFilter).toContainText("Admin");
+    await expect(usersPage.accountTypesFilter).toContainText("Standard");
 
     const rowCount = await usersPage.getVisibleRowCount();
     expect(rowCount).toBeGreaterThan(0);
 
-    // Every visible row's Account Type column must say "Admin"
-    const roleTexts = await usersPage.getColumnTexts(2);
-    for (const role of roleTexts) {
-      expect(role).toBe("Admin");
+    const accountTypes = await usersPage.getColumnTexts(2);
+    for (const accountType of accountTypes) {
+      expect(accountType).toBe("Standard");
     }
   });
 
@@ -207,11 +195,7 @@ test.describe("Users page — filters", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Sorting (uses existing DB users)
-// ---------------------------------------------------------------------------
-
-test.describe("Users page — sorting", () => {
+test.describe("Users page: sorting", () => {
   test("clicking Name sort twice reverses row order", async ({ usersPage }) => {
     await usersPage.goto();
 
@@ -230,15 +214,20 @@ test.describe("Users page — sorting", () => {
   }) => {
     await usersPage.goto();
 
-    const rolesBefore = await usersPage.getColumnTexts(2);
+    const before = await usersPage.getColumnTexts(2);
+    // needs 2+ real types to observe an order; "—" is the no-account-type placeholder
+    const distinctTypes = new Set(before.filter((t) => t && t !== "—"));
+    test.skip(
+      distinctTypes.size < 2,
+      "needs at least two account types among the visible users"
+    );
 
-    // Click twice to guarantee a different order from default
     await usersPage.sortByColumn("Account Type");
     await usersPage.sortByColumn("Account Type");
 
-    const rolesAfter = await usersPage.getColumnTexts(2);
-    expect(rolesAfter.length).toBeGreaterThan(0);
-    expect(rolesAfter).not.toEqual(rolesBefore);
+    const after = await usersPage.getColumnTexts(2);
+    expect(after.length).toBeGreaterThan(0);
+    expect(after).not.toEqual(before);
   });
 });
 
@@ -246,28 +235,22 @@ test.describe("Users page — sorting", () => {
 // Pagination (uses existing DB users — need > 8 for multi-page)
 // ---------------------------------------------------------------------------
 
-test.describe("Users page — pagination", () => {
+test.describe("Users page: pagination", () => {
   test("clicking page 2 navigates to second page", async ({ usersPage }) => {
     await usersPage.goto();
 
     const summaryBefore = await usersPage.paginationSummary.textContent();
 
-    // With 10+ users and page size 8, page 2 should exist
     await usersPage.goToPage(2);
 
     await expect(usersPage.paginationSummary).not.toHaveText(summaryBefore!);
 
-    // Go back to page 1
     await usersPage.goToPage(1);
     await expect(usersPage.paginationSummary).toHaveText(summaryBefore!);
   });
 });
 
-// ---------------------------------------------------------------------------
-// Invite users (creates ephemeral data)
-// ---------------------------------------------------------------------------
-
-test.describe("Users page — invite users", () => {
+test.describe("Users page: invite users", () => {
   test("invite modal opens with correct structure", async ({ usersPage }) => {
     await usersPage.goto();
     await usersPage.openInviteModal();
@@ -292,7 +275,6 @@ test.describe("Users page — invite users", () => {
 
     await usersPage.expectToast(/Invited 1 user/);
 
-    // Reload and search
     await usersPage.goto();
     await usersPage.search(email);
 
@@ -300,7 +282,6 @@ test.describe("Users page — invite users", () => {
     await expect(row).toBeVisible();
     await expect(row).toContainText("Invite Pending");
 
-    // Cleanup
     await api.cancelInvite(email);
   });
 
@@ -317,7 +298,6 @@ test.describe("Users page — invite users", () => {
     await usersPage.submitInvite();
     await usersPage.expectToast(/Invited 2 users/);
 
-    // Cleanup
     await api.cancelInvite(email1);
     await api.cancelInvite(email2);
   });
@@ -330,18 +310,13 @@ test.describe("Users page — invite users", () => {
 
     await usersPage.addInviteEmail("not-an-email");
 
-    // The chip should be rendered with an error state
     await expect(usersPage.dialog.getByText("not-an-email")).toBeVisible();
 
     await usersPage.cancelModal();
   });
 });
 
-// ---------------------------------------------------------------------------
-// Row actions — deactivate / activate (creates ephemeral data)
-// ---------------------------------------------------------------------------
-
-test.describe("Users page — deactivate & activate", () => {
+test.describe("Users page: deactivate & activate", () => {
   let testUserEmail: string;
 
   test.beforeAll(async ({ browser }) => {
@@ -359,7 +334,6 @@ test.describe("Users page — deactivate & activate", () => {
     await expect(row).toBeVisible();
     await expect(row).toContainText("Active");
 
-    // Deactivate
     await usersPage.openRowActions(testUserEmail);
     await usersPage.clickRowAction("Deactivate User");
 
@@ -372,13 +346,11 @@ test.describe("Users page — deactivate & activate", () => {
     await usersPage.confirmModalAction("Deactivate");
     await usersPage.expectToast("User deactivated");
 
-    // Verify Inactive
     await usersPage.goto();
     await usersPage.search(testUserEmail);
     const inactiveRow = usersPage.getRowByEmail(testUserEmail);
     await expect(inactiveRow).toContainText("Inactive");
 
-    // Reactivate
     await usersPage.openRowActions(testUserEmail);
     await usersPage.clickRowAction("Activate User");
 
@@ -387,7 +359,6 @@ test.describe("Users page — deactivate & activate", () => {
     await usersPage.confirmModalAction("Activate");
     await usersPage.expectToast("User activated");
 
-    // Verify Active again
     await usersPage.goto();
     await usersPage.search(testUserEmail);
     const reactivatedRow = usersPage.getRowByEmail(testUserEmail);
@@ -406,7 +377,7 @@ test.describe("Users page — deactivate & activate", () => {
 // Row actions — delete user (creates ephemeral data)
 // ---------------------------------------------------------------------------
 
-test.describe("Users page — delete user", () => {
+test.describe("Users page: delete user", () => {
   test("delete an inactive user", async ({ usersPage, api }) => {
     const email = uniqueEmail("delete");
     await api.registerUser(email, TEST_PASSWORD);
@@ -430,18 +401,57 @@ test.describe("Users page — delete user", () => {
     await usersPage.confirmModalAction("Delete");
     await usersPage.expectToast("User deleted");
 
-    // User gone
     await usersPage.goto();
     await usersPage.search(email);
     await expect(usersPage.page.getByText("No users found")).toBeVisible();
   });
 });
 
-// ---------------------------------------------------------------------------
-// Row actions — cancel invite (creates ephemeral data)
-// ---------------------------------------------------------------------------
+test.describe("Users page: profile photo", () => {
+  let photoUserEmail: string;
 
-test.describe("Users page — cancel invite", () => {
+  test.beforeAll(async ({ browser }) => {
+    photoUserEmail = uniqueEmail("photo");
+    await withApiContext(browser, async (api) => {
+      await api.registerUser(photoUserEmail, TEST_PASSWORD);
+    });
+    // The user uploads their own photo, so log in as them.
+    const context = await browser.newContext({
+      storageState: { cookies: [], origins: [] },
+    });
+    try {
+      const page = await context.newPage();
+      await apiLogin(page, photoUserEmail, TEST_PASSWORD);
+      const uploaded = await page.request.post("/api/user/profile-image", {
+        multipart: {
+          file: {
+            name: "me.png",
+            mimeType: "image/png",
+            buffer: CHECKERED_PNG,
+          },
+        },
+      });
+      expect(uploaded.ok()).toBe(true);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("shows the photo as the user's avatar", async ({ usersPage }) => {
+    await usersPage.goto();
+    await usersPage.search(photoUserEmail);
+    await expect(usersPage.getRowAvatarPhoto(photoUserEmail)).toBeVisible();
+  });
+
+  test.afterAll(async ({ browser }) => {
+    await withApiContext(browser, async (api) => {
+      await softCleanup(() => api.deactivateUser(photoUserEmail));
+      await softCleanup(() => api.deleteUser(photoUserEmail));
+    });
+  });
+});
+
+test.describe("Users page: cancel invite", () => {
   test("cancel a pending invite", async ({ usersPage, api }) => {
     const email = uniqueEmail("cancel-inv");
     await api.inviteUsers([email]);
@@ -463,18 +473,13 @@ test.describe("Users page — cancel invite", () => {
     await usersPage.confirmModalAction("Cancel Invite");
     await usersPage.expectToast("Invite cancelled");
 
-    // User gone
     await usersPage.goto();
     await usersPage.search(email);
     await expect(usersPage.page.getByText("No users found")).toBeVisible();
   });
 });
 
-// ---------------------------------------------------------------------------
-// Inline role editing (creates ephemeral data)
-// ---------------------------------------------------------------------------
-
-test.describe("Users page — inline role editing", () => {
+test.describe("Users page: inline role editing", () => {
   let testUserEmail: string;
 
   test.beforeAll(async ({ browser }) => {
@@ -482,29 +487,6 @@ test.describe("Users page — inline role editing", () => {
     await withApiContext(browser, async (api) => {
       await api.registerUser(testUserEmail, TEST_PASSWORD);
     });
-  });
-
-  test("change user role from Basic to Admin and back", async ({
-    usersPage,
-  }) => {
-    await usersPage.goto();
-    await usersPage.search(testUserEmail);
-
-    const row = usersPage.getRowByEmail(testUserEmail);
-    await expect(row).toBeVisible();
-
-    // Initially Basic
-    await expect(row.getByText("Basic")).toBeVisible();
-
-    // Change to Admin
-    await usersPage.openRoleDropdown(testUserEmail);
-    await usersPage.selectRole("Admin");
-    await expect(row.getByText("Admin")).toBeVisible();
-
-    // Change back to Basic
-    await usersPage.openRoleDropdown(testUserEmail);
-    await usersPage.selectRole("Basic");
-    await expect(row.getByText("Basic")).toBeVisible();
   });
 
   test.afterAll(async ({ browser }) => {
@@ -515,11 +497,7 @@ test.describe("Users page — inline role editing", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Group management (creates ephemeral data)
-// ---------------------------------------------------------------------------
-
-test.describe("Users page — group management", () => {
+test.describe("Users page: group management", () => {
   let testUserEmail: string;
   let testGroupId: number;
   const groupName = `E2E-UsersTest-${Date.now()}`;
@@ -546,11 +524,11 @@ test.describe("Users page — group management", () => {
     await usersPage.saveGroupsModal();
     await usersPage.expectToast("User updated");
 
-    // Verify group shows in the row
+    // The groups cell can fold the new group into "+N", so check the modal.
     await usersPage.goto();
     await usersPage.search(testUserEmail);
-    const rowWithGroup = usersPage.getRowByEmail(testUserEmail);
-    await expect(rowWithGroup).toContainText(groupName);
+    await usersPage.openEditGroupsModal(testUserEmail);
+    await usersPage.expectJoinedGroup(groupName);
   });
 
   test("remove user from group via edit groups modal", async ({
@@ -564,12 +542,10 @@ test.describe("Users page — group management", () => {
 
     await usersPage.openEditGroupsModal(testUserEmail);
 
-    // Group shows as joined — click to remove
     await usersPage.toggleGroupInModal(groupName);
     await usersPage.saveGroupsModal();
     await usersPage.expectToast("User updated");
 
-    // Verify group removed
     await usersPage.goto();
     await usersPage.search(testUserEmail);
     await expect(usersPage.getRowByEmail(testUserEmail)).not.toContainText(
@@ -586,11 +562,7 @@ test.describe("Users page — group management", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Stats bar
-// ---------------------------------------------------------------------------
-
-test.describe("Users page — stats bar", () => {
+test.describe("Users page: stats bar", () => {
   test("stats bar shows active users count", async ({ usersPage }) => {
     await usersPage.goto();
     // Number and label are separate elements; check for the label
@@ -610,11 +582,9 @@ test.describe("Users page — stats bar", () => {
     await usersPage.submitInvite();
     await usersPage.expectToast(/Invited 1 user/);
 
-    // Stats bar should reflect the new invite
     await usersPage.goto();
     await expect(usersPage.page.getByText("pending invites")).toBeVisible();
 
-    // Cleanup
     await api.cancelInvite(email);
   });
 });

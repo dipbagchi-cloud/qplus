@@ -2,12 +2,16 @@ package lazyimports
 
 import (
 	"bufio"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 
+	"github.com/charlievieth/fastwalk"
 	log "github.com/sirupsen/logrus"
 
 	"github.com/onyx-dot-app/onyx/tools/ods/internal/paths"
@@ -39,18 +43,13 @@ var ignoreDirectories = map[string]struct{}{
 	"scripts":     {},
 }
 
-// modulePatterns holds pre-compiled regex patterns for a module.
 type modulePatterns struct {
-	moduleName string
-	// Pattern 1: import module
-	importPattern *regexp.Regexp
-	// Pattern 2: from module import ...
-	fromPattern *regexp.Regexp
-	// Pattern 3: from ... import module
+	moduleName        string
+	importPattern     *regexp.Regexp
+	fromPattern       *regexp.Regexp
 	fromImportPattern *regexp.Regexp
 }
 
-// compileModulePatterns pre-compiles regex patterns for a module.
 func compileModulePatterns(module string) modulePatterns {
 	escaped := regexp.QuoteMeta(module)
 	return modulePatterns{
@@ -81,6 +80,18 @@ func DefaultLazyImportModules() map[string]LazyImportSettings {
 		"trafilatura":         NewLazyImportSettings(),
 		"pypdf":               NewLazyImportSettings(),
 		"unstructured_client": NewLazyImportSettings(),
+		"braintrust": NewLazyImportSettings(
+			"onyx/evals/providers/braintrust.py",
+			"onyx/tracing/braintrust_tracing_processor.py",
+		),
+		"exa_py": NewLazyImportSettings(
+			"onyx/tools/tool_implementations/web_search/clients/exa_client.py",
+		),
+		"playwright": NewLazyImportSettings(
+			"onyx/connectors/highspot/utils.py",
+			"onyx/connectors/web/connector.py",
+			"onyx/utils/playwright_fetch.py",
+		),
 	}
 }
 
@@ -103,8 +114,7 @@ type FileViolation struct {
 	ViolatedModules map[string]struct{}
 }
 
-// findEagerImports finds eager imports of protected modules in a given file.
-func findEagerImports(filePath string, patterns []modulePatterns) EagerImportResult {
+func findEagerImports(filePath string, patterns []modulePatterns) (EagerImportResult, error) {
 	result := EagerImportResult{
 		ViolationLines:  []ViolationLine{},
 		ViolatedModules: make(map[string]struct{}),
@@ -112,8 +122,8 @@ func findEagerImports(filePath string, patterns []modulePatterns) EagerImportRes
 
 	file, err := os.Open(filePath)
 	if err != nil {
-		log.Errorf("Error reading %s: %v", filePath, err)
-		return result
+		// Fail closed: an unreadable file must not pass the check.
+		return result, err
 	}
 	defer func() {
 		if err := file.Close(); err != nil {
@@ -145,7 +155,6 @@ func findEagerImports(filePath string, patterns []modulePatterns) EagerImportRes
 			continue
 		}
 
-		// Check for eager imports of protected modules using pre-compiled patterns
 		for _, mp := range patterns {
 			if mp.importPattern.MatchString(stripped) ||
 				mp.fromPattern.MatchString(stripped) ||
@@ -160,13 +169,14 @@ func findEagerImports(filePath string, patterns []modulePatterns) EagerImportRes
 	}
 
 	if err := scanner.Err(); err != nil {
-		log.Errorf("Error scanning %s: %v", filePath, err)
+		// Scanner errors do not carry the path; add it so a multi-file run
+		// names the file that needs attention.
+		return result, fmt.Errorf("scanning %s: %w", filePath, err)
 	}
 
-	return result
+	return result, nil
 }
 
-// isValidPythonFile applies shared filtering rules.
 func isValidPythonFile(filePath string) bool {
 	if !strings.HasSuffix(filePath, ".py") {
 		return false
@@ -174,7 +184,6 @@ func isValidPythonFile(filePath string) bool {
 
 	parts := strings.Split(filePath, string(os.PathSeparator))
 
-	// Exclude tests
 	for _, part := range parts {
 		if part == "tests" {
 			return false
@@ -186,7 +195,6 @@ func isValidPythonFile(filePath string) bool {
 		return false
 	}
 
-	// Exclude ignored directories
 	for _, part := range parts {
 		if _, ignored := ignoreDirectories[part]; ignored {
 			return false
@@ -196,54 +204,49 @@ func isValidPythonFile(filePath string) bool {
 	return true
 }
 
-// collectPythonFiles collects Python files from a list of start points.
+// collectPythonFiles collects Python files from a list of start points. A start
+// point that resolves to nothing is an error rather than a silent empty scan.
 func collectPythonFiles(startPoints []string, backendDir string) ([]string, error) {
 	var collected []string
-	backendReal, err := filepath.Abs(backendDir)
-	if err != nil {
-		return nil, err
-	}
 
 	for _, p := range startPoints {
-		absPath, err := filepath.Abs(p)
+		absPath, info, err := paths.ResolveInBackend(p, backendDir)
 		if err != nil {
-			log.Debugf("Skipping path that cannot be resolved: %s", p)
-			continue
-		}
-
-		// Check if path is within backend directory
-		relPath, err := filepath.Rel(backendReal, absPath)
-		if err != nil || strings.HasPrefix(relPath, "..") {
-			log.Debugf("Skipping path outside backend directory: %s", p)
-			continue
-		}
-
-		info, err := os.Stat(absPath)
-		if err != nil {
-			log.Debugf("Skipping non-existent path: %s", p)
-			continue
+			return nil, err
 		}
 
 		if info.IsDir() {
-			err := filepath.Walk(absPath, func(path string, info os.FileInfo, err error) error {
+			// fastwalk runs the callback on several goroutines, so guard the slice.
+			var mu sync.Mutex
+			err := fastwalk.Walk(nil, absPath, func(path string, d fs.DirEntry, err error) error {
 				if err != nil {
-					return nil // Skip files with errors
+					// Fail closed: an unreadable file must not pass the check.
+					return err
 				}
-				if !info.IsDir() && isValidPythonFile(path) {
+				if d.IsDir() {
+					// isValidPythonFile rejects these anyway; pruning avoids the descent.
+					if _, ignored := ignoreDirectories[d.Name()]; ignored || d.Name() == "tests" {
+						return filepath.SkipDir
+					}
+					return nil
+				}
+				if isValidPythonFile(path) {
+					mu.Lock()
 					collected = append(collected, path)
+					mu.Unlock()
 				}
 				return nil
 			})
 			if err != nil {
-				log.Debugf("Error walking directory %s: %v", absPath, err)
+				return nil, err
 			}
-		} else {
-			if isValidPythonFile(absPath) {
-				collected = append(collected, absPath)
-			}
+		} else if isValidPythonFile(absPath) {
+			collected = append(collected, absPath)
 		}
 	}
 
+	// Walk order is non-deterministic, so sort for stable violation output.
+	sort.Strings(collected)
 	return collected, nil
 }
 
@@ -252,7 +255,6 @@ func FindPythonFiles(backendDir string) ([]string, error) {
 	return collectPythonFiles([]string{backendDir}, backendDir)
 }
 
-// shouldCheckFileForModule checks if a file should be checked for a specific module's imports.
 func shouldCheckFileForModule(filePath, backendDir string, settings LazyImportSettings) bool {
 	if len(settings.IgnoreFiles) == 0 {
 		return true
@@ -263,7 +265,6 @@ func shouldCheckFileForModule(filePath, backendDir string, settings LazyImportSe
 		return true
 	}
 
-	// Normalize to forward slashes for comparison
 	relPathNorm := filepath.ToSlash(relPath)
 
 	_, ignored := settings.IgnoreFiles[relPathNorm]
@@ -280,13 +281,11 @@ func CheckLazyImports(modulesToLazyImport map[string]LazyImportSettings, provide
 
 	log.Infof("Checking for direct imports of lazy modules: %s", formatModuleList(modulesToLazyImport))
 
-	// Pre-compile all regex patterns once
 	allPatterns := make(map[string]modulePatterns, len(modulesToLazyImport))
 	for moduleName := range modulesToLazyImport {
 		allPatterns[moduleName] = compileModulePatterns(moduleName)
 	}
 
-	// Determine Python files to check
 	var targetFiles []string
 	if len(providedPaths) > 0 {
 		targetFiles, err = collectPythonFiles(providedPaths, backendDir)
@@ -307,9 +306,7 @@ func CheckLazyImports(modulesToLazyImport map[string]LazyImportSettings, provide
 	var violations []FileViolation
 	allViolatedModules := make(map[string]struct{})
 
-	// Check each Python file for each module with its specific ignore settings
 	for _, filePath := range targetFiles {
-		// Determine which modules should be checked for this file
 		var patternsToCheck []modulePatterns
 		for moduleName, settings := range modulesToLazyImport {
 			if shouldCheckFileForModule(filePath, backendDir, settings) {
@@ -321,7 +318,10 @@ func CheckLazyImports(modulesToLazyImport map[string]LazyImportSettings, provide
 			continue
 		}
 
-		result := findEagerImports(filePath, patternsToCheck)
+		result, err := findEagerImports(filePath, patternsToCheck)
+		if err != nil {
+			return nil, nil, err
+		}
 
 		if len(result.ViolationLines) > 0 {
 			relPath, err := filepath.Rel(backendDir, filePath)
@@ -344,7 +344,6 @@ func CheckLazyImports(modulesToLazyImport map[string]LazyImportSettings, provide
 	return violations, allViolatedModules, nil
 }
 
-// formatModuleList formats the module names for display.
 func formatModuleList(modules map[string]LazyImportSettings) string {
 	names := make([]string, 0, len(modules))
 	for name := range modules {

@@ -1,19 +1,20 @@
 """Tests for per-connector indexing task Prometheus metrics."""
 
 from collections.abc import Iterator
-from unittest.mock import MagicMock
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
-from onyx.server.metrics.indexing_task_metrics import _connector_cache
-from onyx.server.metrics.indexing_task_metrics import _indexing_start_times
-from onyx.server.metrics.indexing_task_metrics import ConnectorInfo
-from onyx.server.metrics.indexing_task_metrics import INDEXING_TASK_COMPLETED
-from onyx.server.metrics.indexing_task_metrics import INDEXING_TASK_DURATION
-from onyx.server.metrics.indexing_task_metrics import INDEXING_TASK_STARTED
-from onyx.server.metrics.indexing_task_metrics import on_indexing_task_postrun
-from onyx.server.metrics.indexing_task_metrics import on_indexing_task_prerun
+from onyx.server.metrics.indexing_task_metrics import (
+    INDEXING_TASK_COMPLETED,
+    INDEXING_TASK_DURATION,
+    INDEXING_TASK_STARTED,
+    ConnectorInfo,
+    _connector_cache,
+    _indexing_start_times,
+    on_indexing_task_postrun,
+    on_indexing_task_prerun,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -157,7 +158,6 @@ class TestIndexingTaskPrerun:
         ):
             task = _make_task("connector_doc_fetching_task")
             kwargs = {"cc_pair_id": 1, "tenant_id": "public"}
-            # Should not raise
             on_indexing_task_prerun("task-1", task, kwargs)
 
 
@@ -166,7 +166,6 @@ class TestIndexingTaskPostrun:
         task = _make_task("some_other_task")
         kwargs = {"cc_pair_id": 1, "tenant_id": "public"}
         on_indexing_task_postrun("task-1", task, kwargs, "SUCCESS")
-        # Should not raise
 
     def test_emits_completed_and_duration(self) -> None:
         _connector_cache[("public", 42)] = ConnectorInfo(
@@ -176,7 +175,6 @@ class TestIndexingTaskPostrun:
         task = _make_task("docprocessing_task")
         kwargs = {"cc_pair_id": 42, "tenant_id": "public"}
 
-        # Simulate prerun
         on_indexing_task_prerun("task-1", task, kwargs)
 
         before_completed = INDEXING_TASK_COMPLETED.labels(
@@ -247,7 +245,6 @@ class TestIndexingTaskPostrun:
         task = _make_task("docprocessing_task")
         kwargs = {"cc_pair_id": 42, "tenant_id": "public"}
 
-        # No prerun — should still emit completed counter, just skip duration
         on_indexing_task_postrun("task-1", task, kwargs, "SUCCESS")
 
 

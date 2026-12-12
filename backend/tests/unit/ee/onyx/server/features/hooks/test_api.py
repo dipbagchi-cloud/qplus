@@ -1,7 +1,9 @@
 """Unit tests for ee.onyx.server.features.hooks.api helpers.
 
 Covers:
-- _check_ssrf_safety: scheme enforcement and private-IP blocklist
+- _check_ssrf_safety: scheme enforcement and private-IP blocklist, driven by
+  the admin SSRF Protection level (allow_private_network opens RFC1918 hosts
+  while loopback/metadata stay blocked; https_only holds at every level)
 - _validate_endpoint: httpx exception → HookValidateStatus mapping
   ConnectTimeout     → timeout         (any timeout directs user to increase timeout_seconds)
   ConnectError       → cannot_connect  (DNS / TLS failure)
@@ -10,23 +12,22 @@ Covers:
 - _raise_for_validation_failure: HookValidateStatus → OnyxError mapping
 """
 
-from unittest.mock import MagicMock
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
 
-from ee.onyx.server.features.hooks.api import _check_ssrf_safety
-from ee.onyx.server.features.hooks.api import _raise_for_validation_failure
-from ee.onyx.server.features.hooks.api import _validate_endpoint
+from ee.onyx.server.features.hooks import api as hooks_api
+from ee.onyx.server.features.hooks.api import (
+    _check_ssrf_safety,
+    _raise_for_validation_failure,
+    _validate_endpoint,
+)
 from onyx.error_handling.error_codes import OnyxErrorCode
 from onyx.error_handling.exceptions import OnyxError
-from onyx.hooks.models import HookValidateResponse
-from onyx.hooks.models import HookValidateStatus
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
+from onyx.hooks.models import HookValidateResponse, HookValidateStatus
+from onyx.server.security.models import SecuritySettings, SSRFProtectionLevel
+from onyx.server.security.store import _build_env_defaults
 
 _URL = "https://example.com/hook"
 _API_KEY = "secret"
@@ -39,16 +40,26 @@ def _mock_response(status_code: int) -> MagicMock:
     return response
 
 
-# ---------------------------------------------------------------------------
-# _check_ssrf_safety
-# ---------------------------------------------------------------------------
+def _settings_with(level: SSRFProtectionLevel) -> SecuritySettings:
+    return _build_env_defaults().model_copy(update={"ssrf_protection_level": level})
+
+
+def _set_level(monkeypatch: pytest.MonkeyPatch, level: SSRFProtectionLevel) -> None:
+    """Pin the effective SSRF level for _check_ssrf_safety, bypassing the
+    tenant-aware store (no DB in unit tests)."""
+    settings = _settings_with(level)
+    monkeypatch.setattr(hooks_api, "get_security_settings", lambda: settings)
+
+
+@pytest.fixture(autouse=True)
+def _default_ssrf_level(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Default every test to the shipped default level unless it overrides."""
+    _set_level(monkeypatch, SSRFProtectionLevel.VALIDATE_ALL)
 
 
 class TestCheckSsrfSafety:
     def _call(self, url: str) -> None:
         _check_ssrf_safety(url)
-
-    # --- scheme checks ---
 
     def test_https_is_allowed(self) -> None:
         with patch("onyx.utils.url.socket.getaddrinfo") as mock_dns:
@@ -63,8 +74,6 @@ class TestCheckSsrfSafety:
             self._call(url)
         assert exc_info.value.error_code == OnyxErrorCode.BAD_GATEWAY
         assert "https" in (exc_info.value.detail or "").lower()
-
-    # --- private IP blocklist ---
 
     @pytest.mark.parametrize(
         "ip",
@@ -108,10 +117,51 @@ class TestCheckSsrfSafety:
             self._call("https://no-such-host.example.com/hook")
         assert exc_info.value.error_code == OnyxErrorCode.BAD_GATEWAY
 
+    def test_allow_private_network_allows_private_ip(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_level(monkeypatch, SSRFProtectionLevel.ALLOW_PRIVATE_NETWORK)
+        self._call("https://10.0.0.5/hook")  # must not raise
 
-# ---------------------------------------------------------------------------
-# _validate_endpoint
-# ---------------------------------------------------------------------------
+    def test_allow_private_network_allows_private_hostname(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_level(monkeypatch, SSRFProtectionLevel.ALLOW_PRIVATE_NETWORK)
+        with patch("onyx.utils.url.socket.getaddrinfo") as mock_dns:
+            mock_dns.return_value = [(None, None, None, None, ("10.0.0.5", 0))]
+            self._call("https://hook-svc.internal.cluster.local/hook")  # must not raise
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            pytest.param("https://127.0.0.1/hook", id="loopback"),
+            pytest.param("https://169.254.169.254/hook", id="link-local-IMDS"),
+            pytest.param("https://localhost/hook", id="blocked-hostname"),
+        ],
+    )
+    def test_allow_private_network_keeps_loopback_and_metadata_blocked(
+        self, url: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_level(monkeypatch, SSRFProtectionLevel.ALLOW_PRIVATE_NETWORK)
+        with pytest.raises(OnyxError) as exc_info:
+            self._call(url)
+        assert exc_info.value.error_code == OnyxErrorCode.BAD_GATEWAY
+
+    def test_disabled_allows_loopback_but_not_metadata(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_level(monkeypatch, SSRFProtectionLevel.DISABLED)
+        self._call("https://127.0.0.1/hook")  # must not raise
+        with pytest.raises(OnyxError):
+            self._call("https://169.254.169.254/hook")
+
+    def test_https_required_even_when_disabled(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _set_level(monkeypatch, SSRFProtectionLevel.DISABLED)
+        with pytest.raises(OnyxError) as exc_info:
+            self._call("http://10.0.0.5/hook")
+        assert "https" in (exc_info.value.detail or "").lower()
 
 
 class TestValidateEndpoint:
@@ -124,21 +174,21 @@ class TestValidateEndpoint:
                 timeout_seconds=_TIMEOUT,
             )
 
-    @patch("ee.onyx.server.features.hooks.api.httpx.Client")
+    @patch("ee.onyx.server.features.hooks.api.SSRFGuardClient")
     def test_2xx_returns_passed(self, mock_client_cls: MagicMock) -> None:
         mock_client_cls.return_value.__enter__.return_value.post.return_value = (
             _mock_response(200)
         )
         assert self._call().status == HookValidateStatus.passed
 
-    @patch("ee.onyx.server.features.hooks.api.httpx.Client")
+    @patch("ee.onyx.server.features.hooks.api.SSRFGuardClient")
     def test_5xx_returns_passed(self, mock_client_cls: MagicMock) -> None:
         mock_client_cls.return_value.__enter__.return_value.post.return_value = (
             _mock_response(500)
         )
         assert self._call().status == HookValidateStatus.passed
 
-    @patch("ee.onyx.server.features.hooks.api.httpx.Client")
+    @patch("ee.onyx.server.features.hooks.api.SSRFGuardClient")
     @pytest.mark.parametrize("status_code", [401, 403])
     def test_401_403_returns_auth_failed(
         self, mock_client_cls: MagicMock, status_code: int
@@ -150,21 +200,21 @@ class TestValidateEndpoint:
         assert result.status == HookValidateStatus.auth_failed
         assert str(status_code) in (result.error_message or "")
 
-    @patch("ee.onyx.server.features.hooks.api.httpx.Client")
+    @patch("ee.onyx.server.features.hooks.api.SSRFGuardClient")
     def test_4xx_non_auth_returns_passed(self, mock_client_cls: MagicMock) -> None:
         mock_client_cls.return_value.__enter__.return_value.post.return_value = (
             _mock_response(422)
         )
         assert self._call().status == HookValidateStatus.passed
 
-    @patch("ee.onyx.server.features.hooks.api.httpx.Client")
+    @patch("ee.onyx.server.features.hooks.api.SSRFGuardClient")
     def test_connect_timeout_returns_timeout(self, mock_client_cls: MagicMock) -> None:
         mock_client_cls.return_value.__enter__.return_value.post.side_effect = (
             httpx.ConnectTimeout("timed out")
         )
         assert self._call().status == HookValidateStatus.timeout
 
-    @patch("ee.onyx.server.features.hooks.api.httpx.Client")
+    @patch("ee.onyx.server.features.hooks.api.SSRFGuardClient")
     @pytest.mark.parametrize(
         "exc",
         [
@@ -179,17 +229,16 @@ class TestValidateEndpoint:
         mock_client_cls.return_value.__enter__.return_value.post.side_effect = exc
         assert self._call().status == HookValidateStatus.timeout
 
-    @patch("ee.onyx.server.features.hooks.api.httpx.Client")
+    @patch("ee.onyx.server.features.hooks.api.SSRFGuardClient")
     def test_connect_error_returns_cannot_connect(
         self, mock_client_cls: MagicMock
     ) -> None:
-        # Covers DNS failures, TLS errors, and other connection-level errors.
         mock_client_cls.return_value.__enter__.return_value.post.side_effect = (
             httpx.ConnectError("name resolution failed")
         )
         assert self._call().status == HookValidateStatus.cannot_connect
 
-    @patch("ee.onyx.server.features.hooks.api.httpx.Client")
+    @patch("ee.onyx.server.features.hooks.api.SSRFGuardClient")
     def test_arbitrary_exception_returns_cannot_connect(
         self, mock_client_cls: MagicMock
     ) -> None:
@@ -198,7 +247,7 @@ class TestValidateEndpoint:
         )
         assert self._call().status == HookValidateStatus.cannot_connect
 
-    @patch("ee.onyx.server.features.hooks.api.httpx.Client")
+    @patch("ee.onyx.server.features.hooks.api.SSRFGuardClient")
     def test_api_key_sent_as_bearer(self, mock_client_cls: MagicMock) -> None:
         mock_post = mock_client_cls.return_value.__enter__.return_value.post
         mock_post.return_value = _mock_response(200)
@@ -206,18 +255,13 @@ class TestValidateEndpoint:
         _, kwargs = mock_post.call_args
         assert kwargs["headers"]["Authorization"] == "Bearer mykey"
 
-    @patch("ee.onyx.server.features.hooks.api.httpx.Client")
+    @patch("ee.onyx.server.features.hooks.api.SSRFGuardClient")
     def test_no_api_key_omits_auth_header(self, mock_client_cls: MagicMock) -> None:
         mock_post = mock_client_cls.return_value.__enter__.return_value.post
         mock_post.return_value = _mock_response(200)
         self._call(api_key=None)
         _, kwargs = mock_post.call_args
         assert "Authorization" not in kwargs["headers"]
-
-
-# ---------------------------------------------------------------------------
-# _raise_for_validation_failure
-# ---------------------------------------------------------------------------
 
 
 class TestRaiseForValidationFailure:
@@ -255,11 +299,6 @@ class TestRaiseForValidationFailure:
         with pytest.raises(OnyxError) as exc_info:
             _raise_for_validation_failure(validation)
         assert exc_info.value.detail == "Endpoint validation failed: raw error"
-
-
-# ---------------------------------------------------------------------------
-# HookValidateStatus enum string values (API contract)
-# ---------------------------------------------------------------------------
 
 
 class TestHookValidateStatusValues:

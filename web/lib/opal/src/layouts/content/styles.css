@@ -1,18 +1,5 @@
 @reference "#reference.css";
 
-/* ===========================================================================
-   Content — Shared color properties
-
-   Two registered CSS custom properties drive all Content title + icon colors.
-   The `data-content-color` attribute on the Content dispatcher's wrapper div
-   selects the color mode. Since the properties use `inherits: true`, all
-   descendant layout elements pick up the values automatically.
-
-   @property registration enables hardware-accelerated color interpolation
-   on the parent — children just read the variable with no independent
-   transitions, guaranteeing perfect sync with Interactive's transitions.
-   =========================================================================== */
-
 @property --content-foreground {
   syntax: "<color>";
   inherits: true;
@@ -25,353 +12,202 @@
   initial-value: transparent;
 }
 
-/* ---------------------------------------------------------------------------
-   Color modes — driven by `data-content-color` on the dispatcher wrapper
-   --------------------------------------------------------------------------- */
+@property --content-foreground-secondary {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
+[data-content-color] {
+  --content-foreground-secondary: var(--text-03);
+  --content-title-color: initial;
+}
+
+[data-content-color]:not([data-content-color="interactive"]) {
+  --content-foreground: var(
+    --content-title-color,
+    var(--content-status-color, var(--text-04))
+  );
+  --content-foreground-icon: var(--content-status-color, var(--text-04));
+  color: var(--content-foreground);
+}
 
 [data-content-color="default"] {
-  --content-foreground: var(--text-04);
+  --content-foreground-icon: var(
+    --content-title-color,
+    var(--content-status-color, var(--text-04))
+  );
+}
+
+[data-content-color="interactive"] {
+  --content-foreground: var(--content-title-color, var(--text-04));
   --content-foreground-icon: var(--text-04);
   color: var(--content-foreground);
 }
 
-[data-content-color="muted"] {
-  --content-foreground: var(--text-03);
-  --content-foreground-icon: var(--text-03);
-  color: var(--content-foreground);
-}
-
-[data-content-color="danger"] {
-  --content-foreground: var(--status-error-05);
-  --content-foreground-icon: var(--status-error-05);
-  color: var(--content-foreground);
-}
-
-[data-content-color="interactive"] {
+.interactive [data-content-color="interactive"] {
   color: inherit;
   --content-foreground-icon: var(--interactive-foreground-icon);
 }
 
-/* ===========================================================================
-   Content — ContentXl
-
-   Icon row on top (flex-col). Icon row contains main icon + optional
-   moreIcon1 / moreIcon2 in a flex-row.
-
-   Sizing (icon size, gap, padding, font, line-height) is driven by the
-   sizePreset prop via inline styles + Tailwind classes in the component.
-   =========================================================================== */
-
-/* ---------------------------------------------------------------------------
-   Layout — flex-col (icon row above body)
-   --------------------------------------------------------------------------- */
-
-.opal-content-xl {
-  @apply flex flex-col items-start;
+.interactive:not(:hover):not(:active):not(:focus-visible):not(
+    [data-interaction="hover"]
+  ):not([data-interaction="active"]):not(
+    [data-interactive-state="selected"]
+  ):not([data-disabled])
+  [data-content-color="interactive"] {
+  color: var(--content-title-color, inherit);
 }
 
-/* ---------------------------------------------------------------------------
-   Icon row — flex-row containing main icon + more icons
-   --------------------------------------------------------------------------- */
+.interactive[data-disabled] [data-content-color] {
+  --content-foreground: var(--interactive-foreground);
+  --content-foreground-icon: var(--interactive-foreground-icon);
+  --content-foreground-secondary: var(--interactive-foreground);
+  color: var(--content-foreground);
+}
 
-.opal-content-xl-icon-row {
-  @apply flex flex-row items-center;
+.opal-content {
+  @apply flex items-start;
   gap: 0.25rem;
 }
 
-/* ---------------------------------------------------------------------------
-   Icons
-   --------------------------------------------------------------------------- */
-
-.opal-content-xl-icon-container {
-  @apply flex items-center justify-center p-0.5;
-}
-
-.opal-content-xl-more-icon-container {
-  @apply flex items-center justify-center p-0.5;
-}
-
-.opal-content-xl-icon {
-  color: var(--content-foreground-icon);
-}
-
-/* ---------------------------------------------------------------------------
-   Title row — title (or input) + edit button
-   --------------------------------------------------------------------------- */
-
-.opal-content-xl-title-row {
-  @apply flex items-center w-full;
-  gap: 0.25rem;
-  min-width: 0.0625rem;
-}
-
-.opal-content-xl-input-sizer {
-  display: inline-grid;
-  align-items: stretch;
-}
-
-.opal-content-xl-input-sizer > * {
-  grid-area: 1 / 1;
-  padding: 0 0.125rem;
-  min-width: 0.0625rem;
-}
-
-.opal-content-xl-input-mirror {
-  visibility: hidden;
-  white-space: pre;
-}
-
-.opal-content-xl-input {
-  @apply bg-transparent outline-none border-none;
-}
-
-/* ---------------------------------------------------------------------------
-   Edit button — visible only on hover of the outer container
-   --------------------------------------------------------------------------- */
-
-.opal-content-xl-edit-button {
-  @apply opacity-0 transition-opacity shrink-0;
-}
-
-.opal-content-xl:hover .opal-content-xl-edit-button {
-  @apply opacity-100;
-}
-
-/* ---------------------------------------------------------------------------
-   Description
-   --------------------------------------------------------------------------- */
-
-.opal-content-xl-description {
-  @apply text-left w-full;
-}
-
-/* ===========================================================================
-   Content — ContentLg
-
-   Always inline (flex-row) — icon beside content.
-
-   Sizing (icon size, gap, padding, font, line-height) is driven by the
-   sizePreset prop via inline styles + Tailwind classes in the component.
-   =========================================================================== */
-
-/* ---------------------------------------------------------------------------
-   Layout
-   --------------------------------------------------------------------------- */
-
-.opal-content-lg {
-  @apply flex flex-col items-start;
-}
-
-/* ---------------------------------------------------------------------------
-   Header row — icon beside title (flex-row)
-   --------------------------------------------------------------------------- */
-
-.opal-content-lg-header {
-  @apply flex flex-row items-start w-full;
-  gap: 0.125rem;
-}
-
-/* ---------------------------------------------------------------------------
-   Icon
-   --------------------------------------------------------------------------- */
-
-.opal-content-lg-icon-container {
-  @apply flex items-center justify-center p-0.5;
-}
-
-.opal-content-lg-icon {
-  color: var(--content-foreground-icon);
-}
-
-/* ---------------------------------------------------------------------------
-   Title row — title (or input) + edit button
-   --------------------------------------------------------------------------- */
-
-.opal-content-lg-title-row {
-  @apply flex items-center w-full;
-  gap: 0.25rem;
-  min-width: 0.0625rem;
-}
-
-.opal-content-lg-input-sizer {
-  display: inline-grid;
-  align-items: stretch;
-}
-
-.opal-content-lg-input-sizer > * {
-  grid-area: 1 / 1;
-  padding: 0 0.125rem;
-  min-width: 0.0625rem;
-}
-
-.opal-content-lg-input-mirror {
-  visibility: hidden;
-  white-space: pre;
-}
-
-.opal-content-lg-input {
-  @apply bg-transparent outline-none border-none;
-}
-
-/* ---------------------------------------------------------------------------
-   Edit button — visible only on hover of the outer container
-   --------------------------------------------------------------------------- */
-
-.opal-content-lg-edit-button {
-  @apply opacity-0 transition-opacity shrink-0;
-}
-
-.opal-content-lg:hover .opal-content-lg-edit-button {
-  @apply opacity-100;
-}
-
-/* ---------------------------------------------------------------------------
-   Description
-   --------------------------------------------------------------------------- */
-
-.opal-content-lg-description {
-  @apply text-left w-full;
-}
-
-/* ===========================================================================
-   Content — ContentMd
-
-   Always inline (flex-row). Icon color is set via the shared
-   `--content-foreground-icon` custom property.
-   =========================================================================== */
-
-/* ---------------------------------------------------------------------------
-   Layout
-   --------------------------------------------------------------------------- */
-
-.opal-content-md {
-  @apply flex flex-col items-start;
-}
-
-.opal-content-md-header {
-  @apply flex flex-row items-center w-full;
-  gap: 0.125rem;
-}
-
-.opal-content-md-header[data-editing] {
-  @apply rounded-08;
-  box-shadow: inset 0 0 0 1px var(--border-02);
-}
-
-/* ---------------------------------------------------------------------------
-   Icon
-   --------------------------------------------------------------------------- */
-
-.opal-content-md-icon-container {
-  @apply flex items-center justify-center p-0.5;
-}
-
-.opal-content-md-icon {
-  color: var(--content-foreground-icon);
-}
-
-/* ---------------------------------------------------------------------------
-   Title row — title (or input) + edit button
-   --------------------------------------------------------------------------- */
-
-.opal-content-md-title-row {
-  @apply flex items-center w-full;
-  gap: 0.25rem;
-}
-
-.opal-content-md-input-sizer {
-  display: inline-grid;
-  align-items: stretch;
-  width: 100%;
-}
-
-.opal-content-md-input-sizer > * {
-  grid-area: 1 / 1;
-  padding: 0 0.125rem;
-  min-width: 0.0625rem;
-}
-
-.opal-content-md-input-mirror {
-  visibility: hidden;
-  white-space: pre;
-}
-
-.opal-content-md-input {
-  @apply bg-transparent outline-none border-none;
-}
-
-/* ---------------------------------------------------------------------------
-   Aux icon
-   --------------------------------------------------------------------------- */
-
-.opal-content-md-aux-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-/* ---------------------------------------------------------------------------
-   Edit button — visible only on hover of the outer container
-   --------------------------------------------------------------------------- */
-
-.opal-content-md-edit-button {
-  @apply opacity-0 transition-opacity shrink-0;
-}
-
-.opal-content-md:hover .opal-content-md-edit-button {
-  @apply opacity-100;
-}
-
-/* ---------------------------------------------------------------------------
-   Description
-   --------------------------------------------------------------------------- */
-
-.opal-content-md-description {
-  @apply text-left w-full;
-}
-
-/* ===========================================================================
-   Content — ContentSm
-
-   Three orientation modes (driven by orientation prop):
-     inline  : flex-row         — icon left, title right
-     vertical: flex-col         — icon top, title below
-     reverse : flex-row-reverse — title left, icon right
-
-   Colors are driven by the `data-content-color` attribute on the
-   Content dispatcher wrapper (see `color` prop on `<Content>`).
-   =========================================================================== */
-
-/* ---------------------------------------------------------------------------
-   Layout — orientation
-   --------------------------------------------------------------------------- */
-
-.opal-content-sm {
-  /* since `ContentSm` doesn't have a description, it's possible to center-align the icon and text */
-  @apply flex items-center;
-  gap: 0.125rem;
-}
-
-.opal-content-sm[data-orientation="inline"] {
+.opal-content[data-orientation="inline"] {
   @apply flex-row;
 }
 
-.opal-content-sm[data-orientation="vertical"] {
-  @apply flex-col items-start;
+.opal-content[data-flush] {
+  gap: 0;
 }
 
-.opal-content-sm[data-orientation="reverse"] {
-  @apply flex-row-reverse;
+.opal-content[data-orientation="stacked"] {
+  @apply flex-col;
+  gap: 0;
 }
 
-/* ---------------------------------------------------------------------------
-   Icon
-   --------------------------------------------------------------------------- */
-
-.opal-content-sm-icon-container {
-  @apply flex items-center justify-center p-0.5;
+.opal-content-icon-row {
+  @apply flex flex-row items-center shrink-0;
+  gap: 0.25rem;
 }
 
-.opal-content-sm-icon {
+.opal-content-icon {
+  @apply flex shrink-0 items-center justify-center;
+  box-sizing: border-box;
+  width: 1lh;
+  height: 1lh;
+  padding: 0.125rem;
+}
+
+.opal-content-icon[data-figure] {
+  padding: 1px;
+}
+
+.opal-content-icon[data-enlarged] {
+  padding: 0;
+}
+
+.opal-content-icon-glyph {
+  width: 100%;
+  height: 100%;
   color: var(--content-foreground-icon);
+}
+
+.opal-content-more-icon {
+  @apply flex shrink-0 items-center justify-center;
+  box-sizing: border-box;
+  width: calc(1lh - 0.75rem);
+  height: calc(1lh - 0.75rem);
+  padding: 0.125rem;
+}
+
+.opal-content-more-icon > .opal-content-icon-glyph {
+  color: var(--content-foreground-secondary);
+}
+
+.opal-content-aux-icon {
+  @apply flex shrink-0 items-center justify-center;
+  box-sizing: border-box;
+  width: 1rem;
+  height: 1rem;
+  padding: 0.125rem;
+}
+
+.opal-content-aux-glyph {
+  width: 100%;
+  height: 100%;
+}
+
+.opal-content-text {
+  @apply flex flex-col min-w-0 flex-1;
+}
+
+.opal-content[data-orientation="stacked"] > .opal-content-text {
+  @apply w-full;
+}
+
+.opal-content-title-row {
+  @apply flex items-center min-w-0 gap-0;
+}
+
+.opal-content-title-row > [data-opal-content-title] {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.opal-content-description,
+.opal-content-suffix {
+  color: var(--content-foreground-secondary);
+}
+
+.opal-content-description {
+  @apply text-start w-full;
+}
+
+.opal-content-suffix {
+  @apply shrink-0 whitespace-nowrap;
+}
+
+.opal-content-badge {
+  @apply ms-1 flex shrink-0 gap-1;
+}
+
+.opal-content-input-sizer {
+  @apply rounded-04;
+  display: inline-grid;
+  align-items: stretch;
+  min-width: 0;
+  max-width: 100%;
+  /* A long title's hidden mirror is wider than the field; clipped, it cannot
+     make a clipping ancestor (a card) scroll sideways. */
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px var(--border-02);
+}
+
+.opal-content-input-sizer > * {
+  grid-area: 1 / 1;
+  padding: 0 0.125rem;
+  min-width: 0.0625rem;
+}
+
+.opal-content-input-mirror {
+  visibility: hidden;
+  white-space: pre;
+}
+
+.opal-content-input {
+  @apply bg-transparent outline-none border-none;
+  height: 1lh;
+}
+
+.opal-content-edit-button {
+  @apply transition-opacity shrink-0;
+}
+
+.opal-content-edit-button[data-show="hover"] {
+  @apply opacity-0 no-hover:opacity-100;
+}
+
+.opal-content:hover .opal-content-edit-button[data-show="hover"],
+[data-hover-group]:hover .opal-content-edit-button[data-show="hover"],
+.opal-content-edit-button[data-show="hover"]:focus-within {
+  @apply opacity-100;
 }

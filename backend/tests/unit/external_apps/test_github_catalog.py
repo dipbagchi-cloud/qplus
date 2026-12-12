@@ -12,10 +12,8 @@ import json
 
 import pytest
 
-from onyx.db.enums import EndpointPolicy
-from onyx.db.enums import ExternalAppType
-from onyx.external_apps.matching.request import MatchContext
-from onyx.external_apps.matching.request import ProxiedRequest
+from onyx.db.enums import ActionPolicy, ExternalAppType
+from onyx.external_apps.matching.request import MatchContext, ProxiedRequest
 from onyx.external_apps.matching.rules import rule_matches
 from onyx.external_apps.providers.github import GitHubAction
 from onyx.external_apps.providers.registry import get_endpoint_catalog
@@ -41,7 +39,6 @@ def _graphql(query: str) -> bytes:
 @pytest.mark.parametrize(
     "method, path, expected",
     [
-        # REST routes resolve unchanged.
         ("GET", "/user", {GitHubAction.USER_READ}),
         ("GET", "/user/repos", {GitHubAction.REPOS_READ}),
         ("GET", "/repos/onyx/onyx", {GitHubAction.REPOS_READ}),
@@ -55,9 +52,7 @@ def _graphql(query: str) -> bytes:
             "/repos/onyx/onyx/issues/12/comments",
             {GitHubAction.COMMENTS_CREATE},
         ),
-        # Git data + repo content surface (the gh / API-driven workflows).
         ("GET", "/repos/onyx/onyx/branches", {GitHubAction.REFS_READ}),
-        # Slash-bearing ref / branch names via the trailing wildcard.
         ("GET", "/repos/onyx/onyx/branches/feature/x", {GitHubAction.REFS_READ}),
         ("GET", "/repos/onyx/onyx/git/ref/heads/main", {GitHubAction.REFS_READ}),
         (
@@ -70,7 +65,6 @@ def _graphql(query: str) -> bytes:
         ("GET", "/repos/onyx/onyx/commits/abc123", {GitHubAction.GIT_DATA_READ}),
         ("GET", "/repos/onyx/onyx/releases", {GitHubAction.RELEASES_READ}),
         ("GET", "/repos/onyx/onyx/releases/latest", {GitHubAction.RELEASES_READ}),
-        # Writes.
         (
             "PUT",
             "/repos/onyx/onyx/contents/backend/onyx/main.py",
@@ -94,7 +88,6 @@ def test_rest_route_resolves_to_exactly_one_action(
 @pytest.mark.parametrize(
     "query, expected",
     [
-        # gh resolves the current user via `viewer`.
         ("query { viewer { login } }", {GitHubAction.USER_READ}),
         # gh repo/pr/issue view+list all read through the `repository` root field.
         (
@@ -107,7 +100,6 @@ def test_rest_route_resolves_to_exactly_one_action(
             " { issue(number:12) { title } } }",
             {GitHubAction.REPO_GRAPHQL_READ},
         ),
-        # GraphQL search backs `gh search` / status views.
         (
             'query { search(query:"x", type:ISSUE, first:5) { issueCount } }',
             {GitHubAction.SEARCH_READ},
@@ -123,7 +115,6 @@ def test_rest_route_resolves_to_exactly_one_action(
             " { clientMutationId } }",
             {GitHubAction.COMMENTS_CREATE},
         ),
-        # `gh repo list OWNER` reads via `repositoryOwner`.
         (
             'query { repositoryOwner(login:"onyx") { login } }',
             {GitHubAction.REPO_GRAPHQL_READ},
@@ -156,26 +147,23 @@ def test_rest_request_does_not_trigger_graphql_match() -> None:
 @pytest.mark.parametrize(
     "action, expected_policy",
     [
-        (GitHubAction.USER_READ, EndpointPolicy.ALWAYS),
-        (GitHubAction.REPOS_READ, EndpointPolicy.ALWAYS),
-        (GitHubAction.ISSUES_READ, EndpointPolicy.ALWAYS),
-        (GitHubAction.PULLS_READ, EndpointPolicy.ALWAYS),
-        (GitHubAction.SEARCH_READ, EndpointPolicy.ALWAYS),
-        (GitHubAction.REPO_GRAPHQL_READ, EndpointPolicy.ALWAYS),
-        (GitHubAction.REFS_READ, EndpointPolicy.ALWAYS),
-        (GitHubAction.CONTENTS_READ, EndpointPolicy.ALWAYS),
-        (GitHubAction.GIT_DATA_READ, EndpointPolicy.ALWAYS),
-        (GitHubAction.RELEASES_READ, EndpointPolicy.ALWAYS),
-        # Writes require approval out of the box.
-        (GitHubAction.ISSUES_CREATE, EndpointPolicy.ASK),
-        (GitHubAction.COMMENTS_CREATE, EndpointPolicy.ASK),
-        (GitHubAction.CONTENTS_WRITE, EndpointPolicy.ASK),
-        (GitHubAction.REFS_WRITE, EndpointPolicy.ASK),
-        (GitHubAction.PULLS_CREATE, EndpointPolicy.ASK),
+        (GitHubAction.USER_READ, ActionPolicy.ALWAYS),
+        (GitHubAction.REPOS_READ, ActionPolicy.ALWAYS),
+        (GitHubAction.ISSUES_READ, ActionPolicy.ALWAYS),
+        (GitHubAction.PULLS_READ, ActionPolicy.ALWAYS),
+        (GitHubAction.SEARCH_READ, ActionPolicy.ALWAYS),
+        (GitHubAction.REPO_GRAPHQL_READ, ActionPolicy.ALWAYS),
+        (GitHubAction.REFS_READ, ActionPolicy.ALWAYS),
+        (GitHubAction.CONTENTS_READ, ActionPolicy.ALWAYS),
+        (GitHubAction.GIT_DATA_READ, ActionPolicy.ALWAYS),
+        (GitHubAction.RELEASES_READ, ActionPolicy.ALWAYS),
+        (GitHubAction.ISSUES_CREATE, ActionPolicy.ASK),
+        (GitHubAction.COMMENTS_CREATE, ActionPolicy.ASK),
+        (GitHubAction.CONTENTS_WRITE, ActionPolicy.ASK),
+        (GitHubAction.REFS_WRITE, ActionPolicy.ASK),
+        (GitHubAction.PULLS_CREATE, ActionPolicy.ASK),
     ],
 )
-def test_default_policies(
-    action: GitHubAction, expected_policy: EndpointPolicy
-) -> None:
+def test_default_policies(action: GitHubAction, expected_policy: ActionPolicy) -> None:
     by_id = {endpoint.id: endpoint for endpoint in _CATALOG}
     assert by_id[action].default_policy == expected_policy

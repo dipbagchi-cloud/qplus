@@ -1,10 +1,8 @@
-// MMKV instances + a string storage adapter shared by TanStack Query's persister
-// and (later) zustand's `persist` middleware.
-//
-// react-native-mmkv v4 has NO `new MMKV()` — use the createMMKV factory. Two
-// separate instances so a query-cache clear can't touch other persisted state.
+// react-native-mmkv v4 has no `new MMKV()` — use createMMKV. Two separate instances so a
+// query-cache clear can't touch other persisted state.
 import { createMMKV, type MMKV } from "react-native-mmkv";
 
+// A failed native MMKV init must not white-screen the app at startup: fall back to memory.
 function createInMemoryFallback(): MMKV {
   const store = new Map<string, string>();
   return {

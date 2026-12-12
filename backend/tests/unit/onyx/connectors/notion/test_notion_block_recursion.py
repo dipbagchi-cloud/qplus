@@ -10,9 +10,11 @@ from typing import Any
 from unittest.mock import patch
 
 from onyx.connectors.models import Document
-from onyx.connectors.notion.connector import BlockReadOutput
-from onyx.connectors.notion.connector import NotionConnector
-from onyx.connectors.notion.connector import NotionPage
+from onyx.connectors.notion.connector import (
+    BlockReadOutput,
+    NotionConnector,
+    NotionPage,
+)
 
 # Pinned per test for determinism; _DEEP is well past it to force the overflow.
 _PROD_RECURSION_LIMIT = 1000
@@ -78,7 +80,9 @@ class TestDeepNesting:
         connector.workspace_id = "ws-1"
 
         def fake_read_blocks(
-            base_block_id: str, _containing_page_id: str | None = None
+            base_block_id: str,
+            _containing_page_id: str | None = None,
+            is_slim: bool = False,  # noqa: ARG001
         ) -> BlockReadOutput:
             level = int(base_block_id.rsplit("-", 1)[1])
             next_level = level + 1
@@ -103,7 +107,6 @@ class TestDeepNesting:
         finally:
             sys.setrecursionlimit(original_limit)
 
-        # One Document per page in the chain (page-0 .. page-{_DEEP}).
         doc_ids = {d.id for d in docs if isinstance(d, Document)}
         assert len(doc_ids) == _DEEP + 1
 
@@ -163,10 +166,6 @@ class TestOrderPreservation:
     def test_block_order_and_child_page_mapping(self) -> None:
         connector = NotionConnector()
 
-        # page-1
-        #  ├─ toggle (text "Toggle Title") ── inner (text "Inner")
-        #  ├─ child_page "sub-page-1"
-        #  └─ paragraph (text "Sibling")
         responses: dict[str, dict[str, Any]] = {
             "page-1": {
                 "results": [
@@ -216,6 +215,5 @@ class TestOrderPreservation:
 
         # Descendants emit before their parent's own text; siblings in order.
         assert [b.text for b in output.blocks] == ["Inner", "Toggle Title", "Sibling"]
-        # Child pages are collected (not inlined) and mapped to the containing page.
         assert output.child_page_ids == ["sub-page-1"]
         assert connector._child_page_parent_map["sub-page-1"] == "page-1"

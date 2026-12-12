@@ -1,0 +1,10 @@
+@reference "#reference.css";
+
+.opal-sticky-box-active {
+  @apply sticky;
+  z-index: var(--z-sticky);
+}
+
+.opal-sticky-box-active[data-stuck] {
+  filter: drop-shadow(0px 2px 12px var(--shadow-02));
+}

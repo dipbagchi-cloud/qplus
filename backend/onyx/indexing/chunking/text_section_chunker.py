@@ -4,15 +4,18 @@ from chonkie import SentenceChunker
 
 from onyx.configs.constants import SECTION_SEPARATOR
 from onyx.connectors.models import Section
-from onyx.indexing.chunking.section_chunker import AccumulatorState
-from onyx.indexing.chunking.section_chunker import ChunkPayload
-from onyx.indexing.chunking.section_chunker import SectionChunker
-from onyx.indexing.chunking.section_chunker import SectionChunkerOutput
-from onyx.natural_language_processing.utils import BaseTokenizer
-from onyx.natural_language_processing.utils import count_tokens
-from onyx.natural_language_processing.utils import split_text_by_tokens
-from onyx.utils.text_processing import clean_text
-from onyx.utils.text_processing import shared_precompare_cleanup
+from onyx.indexing.chunking.section_chunker import (
+    AccumulatorState,
+    ChunkPayload,
+    SectionChunker,
+    SectionChunkerOutput,
+)
+from onyx.natural_language_processing.utils import (
+    BaseTokenizer,
+    count_tokens,
+    split_text_by_tokens,
+)
+from onyx.utils.text_processing import clean_text, shared_precompare_cleanup
 from shared_configs.configs import STRICT_CHUNK_TOKEN_LIMIT
 
 
@@ -40,7 +43,6 @@ class TextChunker(SectionChunker):
         section_link = section.link or ""
         section_token_count = len(self.tokenizer.encode(section_text))
 
-        # Oversized — flush buffer and split the section
         if section_token_count > content_token_limit:
             return self._handle_oversized_section(
                 section_text=section_text,
@@ -52,7 +54,6 @@ class TextChunker(SectionChunker):
         current_token_count = count_tokens(accumulator.text, self.tokenizer)
         next_section_tokens = self.section_separator_token_count + section_token_count
 
-        # Fits — extend the accumulator
         if next_section_tokens + current_token_count <= content_token_limit:
             offset = len(shared_precompare_cleanup(accumulator.text))
             new_text = accumulator.text
@@ -67,7 +68,6 @@ class TextChunker(SectionChunker):
                 ),
             )
 
-        # Doesn't fit — flush buffer and restart with this section
         return SectionChunkerOutput(
             payloads=accumulator.flush_to_list(),
             accumulator=AccumulatorState(

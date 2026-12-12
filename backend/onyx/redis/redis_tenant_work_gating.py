@@ -11,8 +11,7 @@ All public functions no-op in single-tenant mode (`MULTI_TENANT=False`).
 import time
 from typing import cast
 
-from prometheus_client import Counter
-from prometheus_client import Gauge
+from prometheus_client import Counter, Gauge
 
 from onyx.configs.constants import ONYX_CLOUD_TENANT_ID
 from onyx.redis.redis_pool import get_redis_client
@@ -27,8 +26,6 @@ logger = setup_logger()
 # rendered key is `cloud:active_tenants`.
 _SET_KEY = "active_tenants"
 
-
-# --- Prometheus metrics ---
 
 _active_set_size = Gauge(
     "onyx_tenant_work_gating_active_set_size",

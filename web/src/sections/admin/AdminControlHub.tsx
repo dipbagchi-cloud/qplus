@@ -36,7 +36,7 @@ const DEFAULT_ADMIN_BLOCKS: AdminWidgetBlock[] = [
     id: "models",
     title: "Model Router & LLMs",
     subtitle: "Configure frontier & fast-tier auto-routing",
-    href: "/admin/configuration/language-models",
+    href: "/admin/default-models",
     metric: "Multi-LLM",
     badge: "Inference",
     accent: "from-[#343CED]/15 to-[#6366F1]/5 border-[#343CED]/30",
@@ -46,7 +46,7 @@ const DEFAULT_ADMIN_BLOCKS: AdminWidgetBlock[] = [
     id: "connectors",
     title: "Connectors & Indexing",
     subtitle: "Monitor sync queues & document sets",
-    href: "/admin/indexing/status",
+    href: "/admin/indexing-status",
     metric: "Live Sync",
     badge: "Ingestion",
     accent: "from-[#0B875B]/15 to-[#D8FD49]/10 border-[#0B875B]/30",
@@ -75,13 +75,12 @@ const DEFAULT_ADMIN_BLOCKS: AdminWidgetBlock[] = [
 ];
 
 const QUICK_PILLS = [
-  { label: "Language Models", href: "/admin/configuration/language-models" },
+  { label: "Language Models", href: "/admin/default-models" },
   { label: "Workflows", href: "/admin/workflows" },
-  { label: "Existing Connectors", href: "/admin/indexing/status" },
+  { label: "Existing Connectors", href: "/admin/indexing-status" },
   { label: "Document Sets", href: "/admin/documents/sets" },
-  { label: "Index Migration", href: "/admin/configuration/index-migration" },
   { label: "Agents", href: "/admin/agents" },
-  { label: "MCP Actions", href: "/admin/actions/mcp" },
+  { label: "Integrations", href: "/admin/integrations" },
   { label: "Users", href: "/admin/users" },
 ];
 

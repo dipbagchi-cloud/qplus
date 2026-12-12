@@ -1,44 +1,49 @@
 # NOTE: ruff and black disagree after applying this noqa, so we just set file-level.
 # ruff: noqa: ARG005
 import os
+from collections.abc import Generator
 from typing import Any
-from unittest.mock import MagicMock
-from unittest.mock import Mock
-from unittest.mock import patch
+from unittest.mock import MagicMock, Mock, patch
 from uuid import uuid4
 
-from onyx.db.llm import update_default_provider
-from onyx.db.llm import upsert_llm_provider
-from onyx.server.manage.llm.models import LLMProviderUpsertRequest
-from onyx.server.manage.llm.models import ModelConfigurationUpsertRequest
+from onyx.db.llm import set_role_model, upsert_llm_provider
+from onyx.server.manage.llm.models import (
+    LLMProviderUpsertRequest,
+    ModelConfigurationUpsertRequest,
+)
 
-# Set environment variables to disable model server for testing
 os.environ["DISABLE_MODEL_SERVER"] = "true"
 os.environ["MODEL_SERVER_HOST"] = "disabled"
 os.environ["MODEL_SERVER_PORT"] = "9000"
 
+import pytest
 from slack_sdk.errors import SlackApiError
 from sqlalchemy import inspect
 from sqlalchemy.orm import Session
 
 from onyx.configs.constants import FederatedConnectorSource
 from onyx.context.search.federated.slack_search import fetch_and_cache_channel_metadata
-from onyx.db.models import DocumentSet
-from onyx.db.models import FederatedConnector
-from onyx.db.models import FederatedConnector__DocumentSet
-from onyx.db.models import LLMProvider
-from onyx.db.models import Persona
-from onyx.db.models import Persona__DocumentSet
-from onyx.db.models import Persona__Tool
-from onyx.db.models import SlackBot
-from onyx.db.models import SlackChannelConfig
-from onyx.db.models import User
+from onyx.db.enums import ModelRole
+from onyx.db.models import (
+    DocumentSet,
+    FederatedConnector,
+    FederatedConnector__DocumentSet,
+    LLMProvider,
+    Persona,
+    Persona__DocumentSet,
+    Persona__Tool,
+    SlackBot,
+    SlackChannelConfig,
+    User,
+)
 from onyx.db.tools import get_builtin_tool
 from onyx.llm.constants import LlmProviderNames
 from onyx.onyxbot.slack.listener import process_message
 from onyx.onyxbot.slack.models import ChannelType
 from onyx.tools.built_in_tools import SearchTool
+from tests.common.models import CI_OPENAI_MODEL
 from tests.external_dependency_unit.conftest import create_test_user
+from tests.utils.secret_names import TestSecret
 
 
 def _create_test_persona_with_slack_config(db_session: Session) -> Persona | None:
@@ -67,15 +72,12 @@ def _create_test_persona_with_slack_config(db_session: Session) -> Persona | Non
     db_session.add(persona_doc_set)
     db_session.commit()
 
-    # Built-in tools are automatically seeded by migrations
-
     try:
         search_tool = get_builtin_tool(db_session=db_session, tool_type=SearchTool)
         if search_tool:
             persona_tool = Persona__Tool(persona_id=persona.id, tool_id=search_tool.id)
             db_session.add(persona_tool)
     except RuntimeError:
-        # SearchTool not found, skip adding it
         pass
 
     db_session.commit()
@@ -119,10 +121,8 @@ def _create_mock_slack_client(
     )
 
     mock_users_info_response = Mock()
-    mock_users_info_response.__getitem__ = Mock(
-        side_effect=lambda key: {"ok": True}[key]
-    )
     mock_users_info_response.data = {
+        "ok": True,
         "user": {
             "id": "U9876543210",
             "name": "testuser",
@@ -133,8 +133,11 @@ def _create_mock_slack_client(
                 "last_name": "User",
                 "email": "test@example.com",
             },
-        }
+        },
     }
+    mock_users_info_response.__getitem__ = Mock(
+        side_effect=mock_users_info_response.data.__getitem__
+    )
     mock_client.web_client.users_info = Mock(return_value=mock_users_info_response)
 
     mock_auth_test_response = {
@@ -230,6 +233,17 @@ def _create_mock_slack_client(
     return mock_client
 
 
+@pytest.fixture(autouse=True)
+def _no_token_budgets() -> Generator[None, None, None]:
+    """Budgets left in the shared DB by other suites must not block these
+    answers; enforcement is covered in test_llm_entrypoint_budgets.py."""
+    with patch(
+        "onyx.onyxbot.slack.handlers.handle_regular_answer.check_token_rate_limits"
+    ):
+        yield
+
+
+@pytest.mark.secrets(TestSecret.OPENAI_API_KEY)
 class TestSlackBotFederatedSearch:
     """Test Slack bot federated search functionality"""
 
@@ -252,8 +266,6 @@ class TestSlackBotFederatedSearch:
         # Expire to ensure credentials is reloaded as SensitiveValue from DB
         db_session.expire(federated_connector)
 
-        # Associate the federated connector with the persona's document sets
-        # This is required for Slack federated search to be enabled
         for doc_set in persona.document_sets:
             federated_doc_set_mapping = FederatedConnector__DocumentSet(
                 federated_connector_id=federated_connector.id,
@@ -311,7 +323,6 @@ class TestSlackBotFederatedSearch:
 
     def _setup_embedding_mock(self, mock_get_query_embeddings: Mock) -> None:
         """Mock embedding calls to avoid model server dependency"""
-        # Return a dummy embedding vector for any query
         mock_get_query_embeddings.return_value = [[0.1] * 768]  # 768-dimensional vector
 
     def _setup_slack_api_mocks(
@@ -411,7 +422,7 @@ class TestSlackBotFederatedSearch:
 
         mock_get_channel_type_from_id.side_effect = mock_channel_type_response
 
-    def _setup_llm_provider(self, db_session: Session) -> None:
+    def _setup_llm_provider(self, db_session: Session, api_key: str) -> None:
         """Create a default LLM provider in the database for testing with real API key"""
         # Delete any existing default LLM provider to ensure clean state
         # Use SQL-level delete to properly trigger ON DELETE CASCADE
@@ -423,12 +434,6 @@ class TestSlackBotFederatedSearch:
             db_session.execute(delete(LLMProvider).where(LLMProvider.id == provider.id))
         db_session.commit()
 
-        api_key = os.getenv("OPENAI_API_KEY")
-        if not api_key:
-            raise ValueError(
-                "OPENAI_API_KEY environment variable not set - test requires real API key"
-            )
-
         provider_view = upsert_llm_provider(
             LLMProviderUpsertRequest(
                 name=f"test-llm-provider-{uuid4().hex[:8]}",
@@ -437,17 +442,22 @@ class TestSlackBotFederatedSearch:
                 is_public=True,
                 model_configurations=[
                     ModelConfigurationUpsertRequest(
-                        name="gpt-4o",
-                        is_visible=True,
+                        name=CI_OPENAI_MODEL,
+                        is_enabled=True,
                         max_input_tokens=None,
-                        display_name="gpt-4o",
+                        display_name=CI_OPENAI_MODEL,
                     ),
                 ],
             ),
             db_session=db_session,
         )
 
-        update_default_provider(provider_view.id, "gpt-4o", db_session)
+        set_role_model(
+            db_session=db_session,
+            role=ModelRole.CHAT,
+            provider_id=provider_view.id,
+            model_name=CI_OPENAI_MODEL,
+        )
 
     def _teardown_common_mocks(self, patches: list) -> None:
         """Stop all patches"""
@@ -456,17 +466,18 @@ class TestSlackBotFederatedSearch:
 
     @patch("onyx.utils.gpu_utils.fast_gpu_status_request", return_value=False)
     @patch(
-        "onyx.document_index.vespa.vespa_document_index.VespaDocumentIndex.hybrid_retrieval",
+        "onyx.document_index.opensearch.opensearch_document_index.OpenSearchIndexPair.hybrid_retrieval",
         return_value=[],
     )
     def test_slack_bot_public_channel_filtering(
         self,
-        mock_vespa: Mock,  # noqa: ARG002
+        mock_hybrid_retrieval: Mock,  # noqa: ARG002
         mock_gpu_status: Mock,  # noqa: ARG002
         db_session: Session,
+        test_secrets: dict[TestSecret, str],
     ) -> None:
         """Test that slack bot in public channel sees only public channel messages"""
-        self._setup_llm_provider(db_session)
+        self._setup_llm_provider(db_session, test_secrets[TestSecret.OPENAI_API_KEY])
 
         user, persona, federated_connector, slack_bot, slack_channel_config = (
             self._setup_test_environment(db_session)
@@ -516,17 +527,18 @@ class TestSlackBotFederatedSearch:
 
     @patch("onyx.utils.gpu_utils.fast_gpu_status_request", return_value=False)
     @patch(
-        "onyx.document_index.vespa.vespa_document_index.VespaDocumentIndex.hybrid_retrieval",
+        "onyx.document_index.opensearch.opensearch_document_index.OpenSearchIndexPair.hybrid_retrieval",
         return_value=[],
     )
     def test_slack_bot_private_channel_filtering(
         self,
-        mock_vespa: Mock,  # noqa: ARG002
+        mock_hybrid_retrieval: Mock,  # noqa: ARG002
         mock_gpu_status: Mock,  # noqa: ARG002
         db_session: Session,
+        test_secrets: dict[TestSecret, str],
     ) -> None:
         """Test that slack bot in private channel sees private + public channel messages"""
-        self._setup_llm_provider(db_session)
+        self._setup_llm_provider(db_session, test_secrets[TestSecret.OPENAI_API_KEY])
 
         user, persona, federated_connector, slack_bot, slack_channel_config = (
             self._setup_test_environment(db_session)
@@ -576,17 +588,18 @@ class TestSlackBotFederatedSearch:
 
     @patch("onyx.utils.gpu_utils.fast_gpu_status_request", return_value=False)
     @patch(
-        "onyx.document_index.vespa.vespa_document_index.VespaDocumentIndex.hybrid_retrieval",
+        "onyx.document_index.opensearch.opensearch_document_index.OpenSearchIndexPair.hybrid_retrieval",
         return_value=[],
     )
     def test_slack_bot_dm_filtering(
         self,
-        mock_vespa: Mock,  # noqa: ARG002
+        mock_hybrid_retrieval: Mock,  # noqa: ARG002
         mock_gpu_status: Mock,  # noqa: ARG002
         db_session: Session,
+        test_secrets: dict[TestSecret, str],
     ) -> None:
         """Test that slack bot in DM sees all messages (no filtering)"""
-        self._setup_llm_provider(db_session)
+        self._setup_llm_provider(db_session, test_secrets[TestSecret.OPENAI_API_KEY])
 
         user, persona, federated_connector, slack_bot, slack_channel_config = (
             self._setup_test_environment(db_session)
@@ -636,22 +649,19 @@ class TestSlackBotFederatedSearch:
             self._teardown_common_mocks(patches)
 
 
-@patch("onyx.context.search.federated.slack_search.get_redis_client")
+@patch("onyx.context.search.federated.slack_search.get_cache_backend")
 @patch("onyx.context.search.federated.slack_search.WebClient")
 def test_missing_scope_resilience(
     mock_web_client: Mock, mock_redis_client: Mock
 ) -> None:
     """Test that missing scopes are handled gracefully"""
-    # Setup mock Redis client
     mock_redis = MagicMock()
     mock_redis.get.return_value = None  # Cache miss
     mock_redis_client.return_value = mock_redis
 
-    # Setup mock Slack client that simulates missing_scope error
     mock_client_instance = MagicMock()
     mock_web_client.return_value = mock_client_instance
 
-    # Track which channel types were attempted
     attempted_types: list[str] = []
 
     def mock_conversations_list(
@@ -703,7 +713,6 @@ def test_missing_scope_resilience(
 
     mock_client_instance.conversations_list.side_effect = mock_conversations_list
 
-    # Call the function
     result = fetch_and_cache_channel_metadata(
         access_token="xoxp-test-token",
         team_id="T1234567890",
@@ -716,33 +725,28 @@ def test_missing_scope_resilience(
     assert "mpim" in attempted_types[0], "First attempt should include mpim"
     assert "mpim" not in attempted_types[1], "Second attempt should not include mpim"
 
-    # Should have successfully returned channels despite missing scope
     assert len(result) == 2, f"Expected 2 channels, got {len(result)}"
     assert "C1234567890" in result, "Should have public channel"
     assert "D9876543210" in result, "Should have DM channel"
 
-    # Verify channel metadata structure
     assert result["C1234567890"]["name"] == "general"
     assert result["C1234567890"]["type"] == "public_channel"
     assert result["D9876543210"]["type"] == "im"
 
 
-@patch("onyx.context.search.federated.slack_search.get_redis_client")
+@patch("onyx.context.search.federated.slack_search.get_cache_backend")
 @patch("onyx.context.search.federated.slack_search.WebClient")
 def test_multiple_missing_scopes_resilience(
     mock_web_client: Mock, mock_redis_client: Mock
 ) -> None:
     """Test handling multiple missing scopes gracefully"""
-    # Setup mock Redis client
     mock_redis = MagicMock()
     mock_redis.get.return_value = None  # Cache miss
     mock_redis_client.return_value = mock_redis
 
-    # Setup mock Slack client
     mock_client_instance = MagicMock()
     mock_web_client.return_value = mock_client_instance
 
-    # Track attempts
     attempted_types: list[str] = []
 
     def mock_conversations_list(
@@ -762,7 +766,6 @@ def test_multiple_missing_scopes_resilience(
             }
             raise SlackApiError("missing_scope", error_response)
 
-        # Second: im missing
         if types and "im" in types:
             error_response = {
                 "ok": False,
@@ -794,21 +797,18 @@ def test_multiple_missing_scopes_resilience(
 
     mock_client_instance.conversations_list.side_effect = mock_conversations_list
 
-    # Call the function
     result = fetch_and_cache_channel_metadata(
         access_token="xoxp-test-token",
         team_id="T1234567890",
         include_private=True,
     )
 
-    # Should gracefully handle multiple missing scopes
     assert len(attempted_types) == 3, f"Expected 3 attempts, got {len(attempted_types)}"
     assert "mpim" in attempted_types[0], "First attempt should include mpim"
     assert "mpim" not in attempted_types[1], "Second attempt should not include mpim"
     assert "im" in attempted_types[1], "Second attempt should include im"
     assert "im" not in attempted_types[2], "Third attempt should not include im"
 
-    # Should still return available channels
     assert len(result) == 1, f"Expected 1 channel, got {len(result)}"
     assert result["C1234567890"]["name"] == "general"
 
@@ -825,7 +825,6 @@ def test_slack_channel_config_eager_loads_persona(db_session: Session) -> None:
 
     unique_id = str(uuid4())[:8]
 
-    # Create a persona (using same fields as _create_test_persona_with_slack_config)
     persona = Persona(
         name=f"test_eager_load_persona_{unique_id}",
         description="Test persona for eager loading test",
@@ -835,7 +834,6 @@ def test_slack_channel_config_eager_loads_persona(db_session: Session) -> None:
     db_session.add(persona)
     db_session.flush()
 
-    # Create a slack bot
     slack_bot = SlackBot(
         name=f"Test Bot {unique_id}",
         bot_token=f"xoxb-test-{unique_id}",
@@ -845,7 +843,6 @@ def test_slack_channel_config_eager_loads_persona(db_session: Session) -> None:
     db_session.add(slack_bot)
     db_session.flush()
 
-    # Create slack channel config with persona
     channel_name = f"test-channel-{unique_id}"
     slack_channel_config = SlackChannelConfig(
         slack_bot_id=slack_bot.id,
@@ -857,7 +854,6 @@ def test_slack_channel_config_eager_loads_persona(db_session: Session) -> None:
     db_session.add(slack_channel_config)
     db_session.commit()
 
-    # Fetch the config using the function under test
     fetched_config = fetch_slack_channel_config_for_channel_or_default(
         db_session=db_session,
         slack_bot_id=slack_bot.id,
@@ -866,7 +862,6 @@ def test_slack_channel_config_eager_loads_persona(db_session: Session) -> None:
 
     assert fetched_config is not None, "Should find the channel config"
 
-    # Check that persona relationship is already loaded (not pending lazy load)
     insp = inspect(fetched_config)
     assert insp is not None, "Should be able to inspect the config"
     assert "persona" not in insp.unloaded, (
@@ -875,7 +870,6 @@ def test_slack_channel_config_eager_loads_persona(db_session: Session) -> None:
         "session context changes in handle_regular_answer."
     )
 
-    # Verify the persona is correct
     assert fetched_config.persona is not None, "Persona should not be None"
     assert fetched_config.persona.id == persona.id, "Should load the correct persona"
     assert fetched_config.persona.name == persona.name

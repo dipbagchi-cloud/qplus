@@ -1,15 +1,7 @@
 import { Card } from "@opal/components/cards/card/components";
 import { Content } from "@opal/layouts";
 import { SvgEmpty } from "@opal/icons";
-import type {
-  IconFunctionComponent,
-  PaddingVariants,
-  RichStr,
-} from "@opal/types";
-
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
+import type { IconFunctionComponent, RichStr } from "@opal/types";
 
 type EmptyMessageCardBaseProps = {
   /** Icon displayed alongside the title. */
@@ -18,8 +10,16 @@ type EmptyMessageCardBaseProps = {
   /** Primary message text. */
   title: string | RichStr;
 
-  /** Padding preset for the card. @default "md" */
-  padding?: PaddingVariants;
+  /**
+   * Padding around the card, as a spacing step (`N / 4` rem).
+   *
+   * A closed set: an empty state is a fixed presentation, not a surface callers
+   * lay out themselves, so it offers the densities the named scale did and no
+   * more. `Card` stays open — it is the general-purpose container.
+   *
+   * @default 4
+   */
+  padding?: 0 | 0.5 | 1 | 2 | 4 | 6;
 
   /** Ref forwarded to the root Card div. */
   ref?: React.Ref<HTMLDivElement>;
@@ -36,50 +36,40 @@ type EmptyMessageCardProps =
       description?: string | RichStr;
     });
 
-// ---------------------------------------------------------------------------
-// EmptyMessageCard
-// ---------------------------------------------------------------------------
-
 function EmptyMessageCard(props: EmptyMessageCardProps) {
   const {
     sizePreset = "secondary",
     icon = SvgEmpty,
     title,
-    padding = "md",
+    padding = 4,
     ref,
   } = props;
 
   return (
     <Card
       ref={ref}
-      background="none"
+      color="transparent"
       border="dashed"
       padding={padding}
-      rounding="md"
+      rounding={3}
     >
       {sizePreset === "secondary" ? (
         <Content
+          font="secondary-body"
           icon={icon}
           title={title}
-          sizePreset="secondary"
-          variant="body"
-          color="muted"
+          titleColor="text-03"
         />
       ) : (
         <Content
           icon={icon}
           title={title}
           description={"description" in props ? props.description : undefined}
-          sizePreset={sizePreset}
-          variant="section"
+          font="main-ui-action"
         />
       )}
     </Card>
   );
 }
-
-// ---------------------------------------------------------------------------
-// Exports
-// ---------------------------------------------------------------------------
 
 export { EmptyMessageCard, type EmptyMessageCardProps };

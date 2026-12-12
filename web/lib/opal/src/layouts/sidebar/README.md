@@ -1,34 +1,29 @@
 # SidebarLayouts
 
-**Import:** `import { SidebarLayouts, SidebarWrapper, useSidebarState, useSidebarFolded } from "@opal/layouts";`
+**Import:** `import { SidebarLayouts, useSidebarState } from "@opal/layouts";`
 
-Namespaced layout primitives for app sidebars. Provides persistent fold state
-with a keyboard shortcut, mobile/medium/desktop responsive positioning, a
-scrollable body with scroll-position persistence, and a structural chrome
-component (`SidebarWrapper`) that can be used standalone.
+Namespaced layout primitives for app sidebars. Provides responsive
+positioning (mobile overlay / medium overlay / desktop column), a
+scrollable body with scroll-position persistence, and a topbar that
+renders a logo + fold toggle.
+
+Fold state is managed by `SidebarStateProvider` (see `@opal/layouts/root`).
+All `SidebarLayouts` primitives and any component that calls
+`useSidebarState()` must be rendered inside a `SidebarStateProvider`.
 
 ## CSS custom properties
 
 The following must be defined by the consuming app:
 
-| Variable | Example | Description |
-|---|---|---|
-| `--sidebar-width-folded` | `4rem` | Width when the sidebar is collapsed |
-| `--sidebar-width-expanded` | `15rem` | Width when the sidebar is open |
+| Variable                   | Example | Description                         |
+| -------------------------- | ------- | ----------------------------------- |
+| `--sidebar-width-folded`   | `4rem`  | Width when the sidebar is collapsed |
+| `--sidebar-width-expanded` | `15rem` | Width when the sidebar is open      |
+
+Every part of a fold takes the shared `--duration-sidebar-fold` token: the
+column width, the mobile overlay and backdrop, and each `SidebarTab` label.
 
 ## Components
-
-### `SidebarLayouts.StateProvider`
-
-Root state provider. Manages the sidebar fold state and registers the
-`Cmd/Ctrl+E` keyboard shortcut. Must wrap all other `SidebarLayouts`
-primitives and any component that calls `useSidebarState()`.
-
-| Prop | Type | Default | Description |
-|---|---|---|---|
-| `defaultFolded` | `boolean` | `false` | Initial fold state, typically read from a persisted cookie |
-| `onFoldedChange` | `(folded: boolean) => void` | — | Called after every fold state change, e.g. to write back to a cookie |
-| `children` | `ReactNode` | — | |
 
 ### `SidebarLayouts.Root`
 
@@ -36,55 +31,132 @@ Sidebar entry point. Handles three viewport sizes:
 
 - **Desktop** — normal flex-row participant; width animates between
   `--sidebar-width-folded` and `--sidebar-width-expanded`.
-- **Medium** (`≤ 1232 px`) — fixed overlay; a spacer div preserves the
-  folded width in the layout flow. Blur-only backdrop closes on click.
-- **Mobile** (`≤ 724 px`) — full-height fixed overlay with a tinted and
+- **Medium** (`< 912 px`) — fixed overlay; a spacer div preserves the
+  folded width in the layout flow. Backdrop closes on click.
+- **Mobile** (`< 724 px`) — full-height fixed overlay with a tinted and
   blurred backdrop that closes on click.
 
-| Prop | Type | Default | Description |
-|---|---|---|---|
-| `foldable` | `boolean` | `false` | Enable fold/unfold on desktop |
-| `logo` | `(folded: boolean \| undefined) => ReactNode` | — | Logo render function; receives current fold state |
-| `showLogoWhenFolded` | `boolean` | `true` | When `false`, hides the logo and shows only the close button when folded |
-| `children` | `ReactNode` | — | `Header`, `Body`, `Footer` |
+| Prop           | Type                             | Default | Description                                            |
+| -------------- | -------------------------------- | ------- | ------------------------------------------------------ |
+| `foldable`     | `boolean`                        | `false` | Enable fold/unfold (and ⌘⇧S / Ctrl+Shift+S) on desktop |
+| `rail`         | `ReactNode`                      | —       | A `SidebarLayouts.Rail` shown before the sidebar       |
+| `peek`         | `string \| null`                 | `null`  | The rail tab whose sidebar peeks                       |
+| `onPeekChange` | `(peek: string \| null) => void` | —       | Turns peeking on; called with the tab, or `null`       |
+| `children`     | `ReactNode`                      | —       | `Header`, `Body`, `Footer`, `Section`, `Divider`       |
+
+With a `rail`, the sidebar always folds, and folding hides it fully while the
+rail stays. Folded: the desktop column and the small-screen spacer are as wide
+as the rail (`--sidebar-width-folded`); on mobile the rail and the sidebar
+slide out together. Tabs in the rail are always folded: icons with label
+tooltips. The panel's own contents never fold: the column clips the panel
+away whole, so nothing in it fades or hides on its own. Under a rail, `Header` shows the `logo` and the `wordmark` together
+with no fold button: the rail holds it.
+
+**Peek.** With `onPeekChange`, a folded desktop sidebar peeks: hovering a rail
+tab wrapped in `SidebarLayouts.RailPeek` calls `onPeekChange(key)`, and the
+panel shows as a floating card beside the rail, over the page. Render that
+tab's content in the panel while `peek` is set. The peek opens after a short
+hover, switches when the pointer rests on another tab, and closes when the
+pointer leaves the rail and the card, on Escape, or when the sidebar unfolds.
+It stays open while a menu opened from the card is open. Touch and the
+small-screen and mobile overlays do not peek. Unfolding while peeking docks
+the card: it stays on screen and settles into the column as it widens, and
+`peek` stays set until it has settled, so the content does not remount.
+
+On the small-screen and mobile overlays, a plain click on a link in the panel
+closes the sidebar; the rail's tabs only switch the panel. Closed, the mobile
+overlay is `inert`.
+
+```tsx
+const [peek, setPeek] = useState<string | null>(null);
+<SidebarLayouts.Root rail={<MyRail />} peek={peek} onPeekChange={setPeek}>
+  {(peek ?? currentWindow) === "agents" ? <AgentsContent /> : <ChatContent />}
+</SidebarLayouts.Root>;
+
+// In the rail: while peeking is on, the tab shows the peek and no name
+// tooltip; open, it keeps the tooltip.
+<SidebarLayouts.RailPeek peekKey="agents">
+  <SidebarTab icon={SvgBot} href="/agents">
+    Agents
+  </SidebarTab>
+</SidebarLayouts.RailPeek>;
+```
+
+### `SidebarLayouts.Rail`
+
+A thin column of window tabs, passed to `Root` as `rail`. Its top corner is
+the fold button while the sidebar is open. Folded, the corner shows the `logo`
+mark, and hovering or focusing anywhere on the rail (or a peek) shows the open button in its place.
+A touch device has no hover, so there the corner is always the open button.
+With no `logo` (for example, a whitelabel `name_only` style), the folded corner
+is always the open button too. The rail's
+tabs keep their own spacing and do not line up with the sidebar's rows.
+
+| Prop       | Type        | Default | Description                                       |
+| ---------- | ----------- | ------- | ------------------------------------------------- |
+| `logo`     | `ReactNode` | —       | The logo mark, shown while folded                 |
+| `footer`   | `ReactNode` | —       | Bottom items                                      |
+| `children` | `ReactNode` | —       | Window tabs: `SidebarTab`s with an icon and label |
 
 ### `SidebarLayouts.Header`
 
-Pinned content above the scroll area (e.g. search input, new-session button).
+Topbar (logo + fold button) with optional pinned content below it
+(e.g. a search input or new-session button).
+
+With `logo` and `wordmark`, the fold button is anchored to the row's end and
+moves with the column's edge as the sidebar folds, while the wordmark fades in
+place. Folded, the button takes the mark's place when the row is hovered or
+focused from the keyboard.
+
+| Prop                 | Type                                         | Default | Description                                                                                                                 |
+| -------------------- | -------------------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `renderAppLogo`      | `(folded: boolean) => IconFunctionComponent` | —       | Logo factory; receives the effective fold state (`false` when non-foldable) and returns a component rendered at `size={28}` |
+| `logo`               | `ReactNode`                                  | —       | The logo mark, shown in both fold states. With `wordmark`, replaces `renderAppLogo`                                         |
+| `wordmark`           | `ReactNode`                                  | —       | The name beside the mark. Fades in place on fold (`--duration-sidebar-wordmark-fade`)                                       |
+| `showLogoWhenFolded` | `boolean`                                    | `true`  | When `false`, hides the logo and shows only the fold button when collapsed                                                  |
+| `home`               | `{ link: LinkProps; label: string }`         | —       | With `logo` and `wordmark`, under a rail, the brand row links here (e.g. the shown window's home); `label` names the link   |
+| `children`           | `ReactNode`                                  | —       | Pinned content below the topbar                                                                                             |
 
 ### `SidebarLayouts.Body`
 
-Scrollable content area. Persists scroll position to `sessionStorage` keyed
-by `scrollKey` and restores it on pathname changes.
+Scrollable content area. Persists scroll position to `sessionStorage`
+keyed by `scrollKey` and restores it on pathname changes.
 
-| Prop | Type | Default | Description |
-|---|---|---|---|
-| `scrollKey` | `string` | — | Unique key for scroll persistence (e.g. `"admin-sidebar"`) |
-| `children` | `ReactNode` | — | |
+| Prop        | Type        | Default | Description                                                |
+| ----------- | ----------- | ------- | ---------------------------------------------------------- |
+| `scrollKey` | `string`    | —       | Unique key for scroll persistence (e.g. `"admin-sidebar"`) |
+| `children`  | `ReactNode` | —       |                                                            |
 
 ### `SidebarLayouts.Footer`
 
 Pinned content below the scroll area (e.g. user avatar, account popover).
 
-### `SidebarWrapper`
+### `SidebarLayouts.Section`
 
-The structural chrome used internally by `SidebarLayouts.Root`. Export it
-directly when you need to drive fold state yourself rather than through the
-provider (e.g. `AppSidebar` which reads `useSidebarFolded()` directly).
+Titled group within the scrollable body. Renders a section header with an
+optional hover-revealed action. `header` replaces the header row's content
+(title, tag, action and `disabled` dimming), for example with a search field
+that the action opens in place.
 
-| Prop | Type | Default | Description |
-|---|---|---|---|
-| `folded` | `boolean \| undefined` | — | `undefined` = non-foldable (no button shown) |
-| `onFoldClick` | `() => void` | — | Toggle callback; omit for non-foldable |
-| `logo` | `(folded: boolean \| undefined) => ReactNode` | — | Logo render function |
-| `showLogoWhenFolded` | `boolean` | `true` | See `Root` |
-| `children` | `ReactNode` | — | `Header`, `Body`, `Footer` content |
+| Prop       | Type                | Default | Description                                           |
+| ---------- | ------------------- | ------- | ----------------------------------------------------- |
+| `title`    | `string \| RichStr` | —       | Section heading; omit for an untitled spacer          |
+| `tag`      | `TagProps`          | —       | Optional tag at the end of the header (e.g. Beta)     |
+| `action`   | `SidebarSectionAction` | —    | Icon button shown on hover (e.g. a `+` button): `{ icon, "aria-label", onClick, ref? }`; the label is also its tooltip. The section draws it at Button size `xs`, a 12px icon that fits the label |
+| `header`   | `ReactNode`         | —       | Replaces the header's title, tag and action           |
+| `disabled` | `boolean`           | —       | Dims the section header to indicate it is unavailable |
+| `children` | `ReactNode`         | —       |                                                       |
+
+### `SidebarLayouts.Divider`
+
+Horizontal rule between groups in the sidebar. Takes no props. It has
+`0.5rem` padding on all sides.
 
 ## Hooks
 
 ### `useSidebarState()`
 
-Returns `{ folded, setFolded }`. Must be used within `StateProvider`.
+Returns `{ folded, setFolded }`. Must be used within `SidebarStateProvider`.
 
 ```ts
 import { useSidebarState } from "@opal/layouts";
@@ -92,93 +164,35 @@ import { useSidebarState } from "@opal/layouts";
 const { folded, setFolded } = useSidebarState();
 ```
 
-### `useSidebarFolded()`
-
-Returns the **effective** fold state for content rendering. On mobile this is
-always `false` — the overlay transform handles visibility instead. Use this
-inside `Body` children to conditionally hide content when collapsed.
-
-```ts
-import { useSidebarFolded } from "@opal/layouts";
-
-const folded = useSidebarFolded();
-```
-
 ## Usage
 
-### With `SidebarLayouts.Root` (admin sidebar pattern)
-
 ```tsx
-import { SidebarLayouts, useSidebarFolded } from "@opal/layouts";
+import { SidebarLayouts } from "@opal/layouts";
+import { renderAppLogo } from "@/lib/app/utils";
+import { useShowLogoWhenFolded } from "@/lib/sidebar/hooks";
 
 function MySidebar() {
-  const folded = useSidebarFolded();
+  const showLogoWhenFolded = useShowLogoWhenFolded();
 
   return (
-    <SidebarLayouts.Root
-      logo={(f) => <MyLogo folded={f} />}
-    >
-      <SidebarLayouts.Header>
-        {folded ? <IconButton /> : <SearchInput />}
+    <SidebarLayouts.Root foldable>
+      <SidebarLayouts.Header
+        renderAppLogo={renderAppLogo}
+        showLogoWhenFolded={showLogoWhenFolded}
+      >
+        <SearchInput />
       </SidebarLayouts.Header>
 
       <SidebarLayouts.Body scrollKey="my-sidebar">
-        <NavItems />
+        <SidebarLayouts.Section title="Recent">
+          <NavItems />
+        </SidebarLayouts.Section>
       </SidebarLayouts.Body>
 
       <SidebarLayouts.Footer>
         <UserAvatar />
       </SidebarLayouts.Footer>
     </SidebarLayouts.Root>
-  );
-}
-```
-
-### With `SidebarWrapper` directly (app sidebar pattern)
-
-```tsx
-import { SidebarWrapper, useSidebarFolded, useSidebarState } from "@opal/layouts";
-
-function AppSidebarShell() {
-  const folded = useSidebarFolded();
-  const { setFolded } = useSidebarState();
-
-  return (
-    <SidebarWrapper
-      folded={folded}
-      onFoldClick={() => setFolded((p) => !p)}
-      logo={(f) => <MyLogo folded={f} />}
-    >
-      <SidebarBody />
-    </SidebarWrapper>
-  );
-}
-```
-
-### Persisting fold state
-
-```tsx
-import { SidebarLayouts } from "@opal/layouts";
-import Cookies from "js-cookie";
-
-function AppSidebarStateProvider({ children }: { children: React.ReactNode }) {
-  const [defaultFolded] = useState(() =>
-    typeof window !== "undefined" &&
-    (Cookies.get("sidebarIsToggled") === "true" ||
-      localStorage.getItem("sidebarIsToggled") === "true")
-  );
-
-  return (
-    <SidebarLayouts.StateProvider
-      defaultFolded={defaultFolded}
-      onFoldedChange={(folded) => {
-        const v = String(folded);
-        Cookies.set("sidebarIsToggled", v, { expires: 365 });
-        localStorage.setItem("sidebarIsToggled", v);
-      }}
-    >
-      {children}
-    </SidebarLayouts.StateProvider>
   );
 }
 ```

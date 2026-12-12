@@ -3,6 +3,11 @@
   "compilerOptions": {
     "incremental": false,
     "composite": false,
-    "noEmit": false
-  }
+    "noEmit": false,
+    "paths": {
+      "@opal/*": ["./src/*"],
+      "@onyx-ai/shared/contracts": ["../shared/dist/contracts/index.d.ts"]
+    }
+  },
+  "exclude": ["node_modules", "**/*.test.ts", "**/*.test.tsx"]
 }

@@ -9,9 +9,7 @@ from datetime import timezone
 from typing import Any
 from uuid import UUID
 
-from onyx.chat.chat_state import ChatStateContainer
-from onyx.chat.process_message import gather_stream_full
-from onyx.chat.process_message import handle_stream_message_objects
+from onyx.chat.process_message import run_chat_turn
 from onyx.configs.constants import NotificationType
 from onyx.db.agent_workflow import get_run_by_id
 from onyx.db.agent_workflow import get_workflow_by_persona_id
@@ -22,10 +20,12 @@ from onyx.db.models import AgentWorkflowRun
 from onyx.db.models import Persona
 from onyx.db.models import User
 from onyx.db.notification import create_notification
+from onyx.integrations.models import ApprovalMode
 from onyx.server.features.agent_workflows.schedule import resolve_zoneinfo
 from onyx.server.query_and_chat.models import ChatSessionCreationRequest
 from onyx.server.query_and_chat.models import SendMessageRequest
 from onyx.utils.logger import setup_logger
+from shared_configs.contextvars import CURRENT_USER_ID_CONTEXTVAR
 
 logger = setup_logger()
 
@@ -129,17 +129,19 @@ def _run_persona_turn(
                 description=session_description[:180],
             )
         ),
-        stream=False,
         additional_context=additional_context,
     )
-    state_container = ChatStateContainer()
-    packets = handle_stream_message_objects(
-        new_msg_req=req,
-        user=user,
-        additional_context=additional_context,
-        external_state_container=state_container,
-    )
-    full = gather_stream_full(packets=packets, state_container=state_container)
+    token = CURRENT_USER_ID_CONTEXTVAR.set(str(user.id))
+    try:
+        # Workflow runs are headless: no person can answer an approval request.
+        full = run_chat_turn(
+            new_msg_req=req,
+            user=user,
+            additional_context=additional_context,
+            approval_mode=ApprovalMode.NO_APPROVER,
+        )
+    finally:
+        CURRENT_USER_ID_CONTEXTVAR.reset(token)
     resolved_chat_id = full.chat_session_id or chat_session_id
     return full.answer or "", resolved_chat_id, full.error_msg
 

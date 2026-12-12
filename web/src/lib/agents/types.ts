@@ -1,8 +1,8 @@
-import { ValidSources } from "@/lib/types";
-import { ToolSnapshot } from "@/lib/tools/interfaces";
+import { ValidSources } from "@/lib/connectors/types/source";
+import { ToolSnapshot } from "@/lib/tools/types";
 import { DocumentSetSummary, MinimalUserSnapshot } from "@/lib/types";
-
-// ── Domain / application types ────────────────────────────────────────────────
+import type { PermissionsOf } from "@/lib/permissions/resource-actions";
+import type { LinkValue } from "@/lib/integrations/types";
 
 export interface AgentHierarchyNode {
   id: number;
@@ -55,6 +55,25 @@ export interface PersonaOwnerGroup {
   name: string;
 }
 
+/** `persona__integration.action_settings`. A missing key inherits. */
+export interface AgentActionSettings {
+  default?: LinkValue;
+  actions?: Record<string, LinkValue>;
+  /** Per action key: argument name to value template. The model does not see
+   * these arguments. A template is literal text with `{{header.Name}}`
+   * placeholders, filled from the chat request headers. */
+  argument_overrides?: Record<string, Record<string, string>>;
+}
+
+export interface AgentIntegrationInput {
+  integration_id: number;
+  action_settings: AgentActionSettings;
+}
+
+export interface AgentIntegrationLink extends AgentIntegrationInput {
+  integration_name: string;
+}
+
 export interface MinimalAgent {
   id: number;
   name: string;
@@ -75,8 +94,9 @@ export interface MinimalAgent {
   builtin_persona: boolean;
   labels?: AgentLabel[];
   owner: MinimalUserSnapshot | null;
+  // per-action affordance map stamped by the list endpoints; empty/absent → fail-closed
+  permissions?: PermissionsOf<"Agent">;
   owner_group: PersonaOwnerGroup | null;
-  // Requesting user's computed access, set by the list/detail endpoints
   user_permission: PersonaAccessLevel | null;
 }
 
@@ -94,15 +114,16 @@ export interface Agent extends MinimalAgent {
 
 export interface FullAgent extends Agent {
   search_start_date: string | null;
+  // per-action affordance map for the requesting user; stamped by GET /persona/{id}
+  permissions: PermissionsOf<"Agent">;
   user_shares: PersonaUserShare[];
   group_shares: PersonaGroupShare[];
   public_permission: PersonaSharePermission;
   sharing_status: PersonaSharingStatus;
   admin_count: number;
   ownership_vacant: boolean;
+  integrations: AgentIntegrationLink[];
 }
-
-// ── Upsert / API parameter types ──────────────────────────────────────────────
 
 export interface AgentUpsertParameters {
   name: string;
@@ -112,14 +133,13 @@ export interface AgentUpsertParameters {
   task_prompt: string;
   datetime_aware: boolean;
   document_set_ids: number[];
-  // Sharing fields: omit on update — the share dialog owns sharing for
-  // saved agents and the backend treats absent as "leave unchanged"
   is_public?: boolean;
   default_model_configuration_id?: number | null;
   starter_messages: AgentStarterMessage[] | null;
   users?: string[];
   groups?: number[];
   tool_ids: number[];
+  integrations: AgentIntegrationInput[];
   remove_image?: boolean;
   search_start_date: Date | null;
   uploaded_image_id: string | null;
@@ -144,6 +164,7 @@ export interface AgentUpsertRequest {
   users?: string[];
   groups?: number[];
   tool_ids: number[];
+  integrations: AgentIntegrationInput[];
   remove_image?: boolean;
   uploaded_image_id: string | null;
   icon_name: string | null;
@@ -160,4 +181,10 @@ export interface AgentUpsertRequest {
 export interface PaginatedAgentsResponse {
   items: Agent[];
   total_items: number;
+}
+
+export interface DefaultAssistantConfiguration {
+  tool_ids: number[];
+  system_prompt: string | null;
+  default_system_prompt: string;
 }

@@ -1,0 +1,1715 @@
+"use client";
+
+import {
+  useKeptPageShown,
+  useNavigation,
+  useSearchParams,
+} from "@opal/navigation";
+import {
+  type AnimationEvent,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { getConfiguredSources } from "@/lib/connectors/utils";
+import type { OnSubmitProps } from "@/hooks/useChatController";
+import { SEARCH_PARAM_NAMES } from "@/app/app/services/searchParams";
+import { PacketType } from "@/app/app/services/streamingModels";
+import type {
+  CurrentStreamInfo,
+  ToolQuestionAnswer,
+} from "@onyx-ai/shared/api";
+import { SUBMIT_MESSAGE_TYPES } from "@/lib/extension/constants";
+import { useAvailableSources } from "@/lib/connectors/hooks";
+import { useDocumentSets } from "@/lib/hooks/useDocumentSets";
+import { useTags } from "@/lib/searchFilters/hooks";
+import { normalizeSourceSelection } from "@/lib/searchFilters/utils";
+import {
+  flushToolOptions,
+  type ToolConfigurationHandle,
+} from "@/lib/tools/hooks";
+
+import useSWR, { type SWRResponse, useSWRConfig } from "swr";
+import { useTranslations } from "next-intl";
+import { useShallow } from "zustand/react/shallow";
+import { toast } from "@opal/layouts";
+import { prefersReducedMotion } from "@opal/utils";
+import {
+  errorHandlingFetcher,
+  errorHandlingFetchWith,
+  fetchErrorDetail,
+  FetchError,
+  skipRetryOnAuthError,
+} from "@/lib/fetcher";
+import {
+  followChatStream,
+  refreshChatSession,
+} from "@/lib/chat/settleChatSession";
+import {
+  readChatSessionStatus,
+  waitForChatResponseEnd,
+} from "@/lib/chat/sessionReadiness";
+import { postChatApprovalDecision, postQuestionAnswers } from "@/lib/chat/svc";
+import type { ApprovalSubmitDecision } from "@/lib/approvals/types";
+import { requestMentions } from "@/lib/chat/mentions";
+import type {
+  ChatSessionQueue,
+  ChatSessionStatus,
+  ChatSubagent,
+  ChatSubagents,
+  ComposedMessage,
+  Mention,
+  PendingChatMessage,
+} from "@/lib/chat/types";
+import {
+  getLatestMessageChain,
+  getMessageByMessageId,
+  type MessageTreeState,
+} from "@/app/app/services/messageTree";
+import { getUnresolvedMultiModelTurn } from "@/lib/timeline/chat/message/multiModel";
+import { SWR_KEYS } from "@/lib/swr-keys";
+import {
+  useChatSessionStore,
+  useCurrentChatState,
+  useCurrentMessageTree,
+} from "@/app/app/stores/useChatSessionStore";
+import {
+  type ChatArtifactFile,
+  chatPublishedFiles,
+  type LoadedPublishedFiles,
+  parseArtifactLink,
+} from "@/lib/chat/publishedFiles";
+import {
+  type AwaitingUser,
+  decidedStatus,
+  type LocalDecisions,
+  localDecision,
+  NO_LOCAL_DECISIONS,
+  readToolRequests,
+  readWaitingToolRequests,
+  stepRequestState,
+  type ToolRequestEntry,
+  ToolRequestDeciderContext,
+  type ToolRequestState,
+  toolRequestState,
+  useToolRequestUi,
+  type WaitingToolRequest,
+} from "@/lib/chat/toolApprovals";
+import type {
+  Packet,
+  PublishedFile,
+  StreamCursor,
+} from "@/app/app/services/streamingModels";
+import { processRawChatHistory } from "@/app/app/services/lib";
+import { handleSSEStream } from "@/lib/search/streamingUtils";
+import { SubagentPathContext } from "@/lib/chat/subagents";
+import { connectTarget } from "@/lib/chat/toolQuestions";
+import {
+  APPROVAL_PENDING_ERROR_CODE,
+  type BackendMessage,
+  type ChatSession,
+  type ChatStream,
+  type Message,
+} from "@/app/app/types";
+import {
+  exportChatSession,
+  type ChatExportFormat,
+} from "@/lib/chat/exportChatSession";
+import { UNNAMED_CHAT } from "@/lib/constants";
+import type { DropdownAction } from "@opal/components";
+import { SvgChevronLeft, SvgDownload, SvgFileText, SvgHash } from "@opal/icons";
+import { stripBidiControls } from "@onyx-ai/shared/utils";
+import { runStatus } from "@/lib/timeline/chat/transformers";
+import type { TimelineEntryStatus } from "@/lib/timeline/types";
+import type { IconFunctionComponent } from "@opal/types";
+import { useAppPosition } from "@/lib/navigation/hooks";
+import {
+  type ChatRunStatus,
+  endedRunStatus,
+  isWorking,
+  liveRunStatus,
+  useUnseenRuns,
+} from "@/lib/chat/runStatus";
+
+const EMPTY_PENDING_MESSAGES: PendingChatMessage[] = [];
+const SERVER_WORK_POLL_MS = 2000;
+
+/** The response new input continues. Without a saved ID the server targets the running one. */
+function pendingInputTarget(tree: MessageTreeState | undefined) {
+  if (!tree) return { needsResponseSelection: false, targetResponseId: null };
+  const history = getLatestMessageChain(tree);
+  const needsResponseSelection = Boolean(
+    getUnresolvedMultiModelTurn(history, tree)
+  );
+  const latest = history.at(-1);
+  return {
+    needsResponseSelection,
+    targetResponseId:
+      latest?.type === "assistant" &&
+      latest.messageId != null &&
+      latest.messageId > 0 &&
+      !needsResponseSelection
+        ? latest.messageId
+        : null,
+  };
+}
+
+/** Whether the server refused input because the chat waits for the user:
+ * a tool approval or answers to questions. */
+function isApprovalPendingError(error: unknown): boolean {
+  return (
+    error instanceof FetchError &&
+    error.info?.error_code === APPROVAL_PENDING_ERROR_CODE
+  );
+}
+
+/**
+ * The state of each request, keyed by request ID. It reads only these
+ * requests' local decisions, so decisions on other requests do not re-render
+ * the caller. Keep `entries` the same array while they stay the same.
+ */
+export function useToolRequestStates(
+  entries: readonly ToolRequestEntry[]
+): ReadonlyMap<string, ToolRequestState> {
+  const locals = useToolRequestUi(
+    useShallow((state) => entries.map((entry) => localDecision(state, entry)))
+  );
+  return useMemo(
+    () =>
+      new Map(
+        entries.map((entry, index) => [
+          entry.id,
+          toolRequestState(entry, locals[index]),
+        ])
+      ),
+    [entries, locals]
+  );
+}
+
+// The requests of the chat on screen, read once per change of its tree or of
+// this client's decisions, for every reader.
+let lastWaiting: {
+  tree: MessageTreeState;
+  local: LocalDecisions;
+  requests: WaitingToolRequest[];
+} | null = null;
+const NO_REQUESTS: WaitingToolRequest[] = [];
+
+/** Every request on the selected branch that waits for the user, oldest
+ *  response first. The dock, the activity panel, the composer's answers and
+ *  the jump-to-latest reason share one read. */
+export function useWaitingToolRequests(): WaitingToolRequest[] {
+  const tree = useCurrentMessageTree();
+  const local = useToolRequestUi(
+    useShallow((state) => ({
+      localStatuses: state.localStatuses,
+      localAnswers: state.localAnswers,
+    }))
+  );
+  if (!tree) return NO_REQUESTS;
+  if (
+    lastWaiting?.tree !== tree ||
+    lastWaiting.local.localStatuses !== local.localStatuses ||
+    lastWaiting.local.localAnswers !== local.localAnswers
+  )
+    lastWaiting = {
+      tree,
+      local,
+      requests: readWaitingToolRequests(tree, local),
+    };
+  return lastWaiting.requests;
+}
+
+/** How a step shows: its status, and what its request waits for or why its
+ *  call did not run, with the call's name as the request names it. */
+export interface StepPresentation {
+  status: TimelineEntryStatus;
+  note?: string;
+  neutralTitle?: string;
+}
+
+/**
+ * How each step of a run shows. A step whose request waits has the status
+ * `waiting`; a call whose approval did not pass stopped. Either way its note
+ * says so and its title is the call's name, as the dock's card names it.
+ * Every other step shows its run status. Keep `steps` the same array while
+ * they stay the same.
+ */
+export function useStepPresentations<S extends { packets: Packet[] }>(
+  steps: readonly S[],
+  stopPacketSeen: boolean,
+  userStopped: boolean
+): (StepPresentation & { step: S })[] {
+  const tRequest = useTranslations("chat.messages.timeline.request");
+  const tApproval = useTranslations("common.approvalCard");
+  const viewerDecides = useContext(ToolRequestDeciderContext);
+  const stepRequests = useMemo(
+    () => steps.map((step) => readToolRequests(step.packets)),
+    [steps]
+  );
+  const requests = useMemo(() => stepRequests.flat(), [stepRequests]);
+  const states = useToolRequestStates(requests);
+  return useMemo(
+    () =>
+      steps.map((step, index): StepPresentation & { step: S } => {
+        const status = runStatus(step.packets, stopPacketSeen, userStopped);
+        const entries = stepRequests[index] ?? [];
+        const request = stepRequestState(entries, states);
+        if (request === null) return { step, status };
+        const asked = entries.find(
+          (entry) => entry.kind === "approval" && entry.agentName === null
+        );
+        const neutralTitle =
+          asked?.kind !== "approval"
+            ? undefined
+            : asked.request.app_name
+              ? tApproval("headline.singleAction", {
+                  action: stripBidiControls(asked.request.display_name),
+                  app: stripBidiControls(asked.request.app_name),
+                })
+              : stripBidiControls(asked.request.display_name);
+        if (request.kind === "notRun")
+          return {
+            step,
+            status: "stopped",
+            note: tRequest(`notRun.${request.reason}`),
+            neutralTitle,
+          };
+        // A connect request's step already says that it waits for the user.
+        const connects =
+          viewerDecides &&
+          entries.some(
+            (entry) =>
+              entry.kind === "question" &&
+              states.get(entry.id)?.kind === "waiting" &&
+              connectTarget(entry.request) !== null
+          );
+        return {
+          step,
+          status: "waiting",
+          note: connects
+            ? undefined
+            : tRequest(
+                request.awaits === "approval"
+                  ? viewerDecides
+                    ? "waitingForApproval"
+                    : "waitingForOwnerApproval"
+                  : viewerDecides
+                    ? "waitingForAnswer"
+                    : "waitingForOwnerAnswer"
+              ),
+          neutralTitle,
+        };
+      }),
+    [
+      steps,
+      stepRequests,
+      states,
+      stopPacketSeen,
+      userStopped,
+      viewerDecides,
+      tRequest,
+      tApproval,
+    ]
+  );
+}
+
+/**
+ * What the reply's own requests wait for, for its timeline header, if
+ * anything. A background agent's request does not make the reply wait. Once
+ * a resolution arrives, this client's local decision on the request is
+ * dropped.
+ */
+export function useAwaitingUser(rawPackets: Packet[]): AwaitingUser | null {
+  const entries = readToolRequests(rawPackets);
+  const states = useToolRequestStates(entries);
+  const viewerDecides = useContext(ToolRequestDeciderContext);
+  const resolvedIds = entries
+    .filter((entry) => entry.outcome !== null)
+    .map((entry) => entry.id)
+    .join(" ");
+  useEffect(() => {
+    if (resolvedIds)
+      useToolRequestUi.getState().forgetStatuses(resolvedIds.split(" "));
+  }, [resolvedIds]);
+  const waits = stepRequestState(entries, states);
+  if (waits?.kind !== "waiting") return null;
+  if (waits.awaits === "approval")
+    return viewerDecides ? "approval" : "ownerApproval";
+  return viewerDecides ? "answer" : "ownerAnswer";
+}
+
+/**
+ * Brings a waiting card into view and shakes it when a blocked send points
+ * the user at it. Clearing the nudge keeps a remounted card from repeating
+ * it.
+ */
+export function useNudgedCard(requestId: string) {
+  const nudge = useToolRequestUi((state) =>
+    state.nudge?.requestId === requestId ? state.nudge.seq : null
+  );
+  const ref = useRef<HTMLDivElement>(null);
+  const [shaking, setShaking] = useState(false);
+  useEffect(() => {
+    if (nudge === null) return;
+    useToolRequestUi.getState().clearNudge(nudge);
+    ref.current?.scrollIntoView({
+      behavior: prefersReducedMotion() ? "auto" : "smooth",
+      block: "center",
+    });
+    setShaking(false);
+    requestAnimationFrame(() => setShaking(true));
+  }, [nudge]);
+  return {
+    ref,
+    shaking,
+    onAnimationEnd: (event: AnimationEvent<HTMLDivElement>) => {
+      if (event.target === event.currentTarget) setShaking(false);
+    },
+  };
+}
+
+/**
+ * Shows why the server refused input: a reply waits for a tool approval or
+ * for answers to its questions. Callers keep the draft. The reply's first
+ * waiting card, of `kind` when given, comes into view. An idle chat that
+ * shows no such card loads the server's cards; a busy chat gets them from
+ * its reader or its settlement.
+ */
+export function useShowPendingRequest(): (
+  kind?: WaitingToolRequest["kind"]
+) => void {
+  const t = useTranslations("chat.input");
+  const tReadiness = useTranslations("chat.readiness");
+  return useCallback(
+    (kind) => {
+      const { currentSessionId, sessions } = useChatSessionStore.getState();
+      const session = currentSessionId ? sessions.get(currentSessionId) : null;
+      // A background subagent's request does not block input.
+      const waiting = session
+        ? readWaitingToolRequests(
+            session.messageTree,
+            useToolRequestUi.getState()
+          ).filter((item) => item.agentName === null)
+        : [];
+      const approval =
+        kind === "question"
+          ? undefined
+          : waiting.find((item) => item.kind === "approval");
+      const question =
+        kind === "approval"
+          ? undefined
+          : waiting.find((item) => item.kind === "question");
+      toast.warning(
+        t(
+          approval
+            ? "pendingToolApproval.toast"
+            : question
+              ? "pendingToolQuestion.toast"
+              : "pendingUserInput.toast"
+        )
+      );
+      if (!currentSessionId || !session) return;
+      const requestId = approval?.id ?? question?.id;
+      if (requestId) useToolRequestUi.getState().nudgeRequest(requestId);
+      else if (session.chatState === "input")
+        void refreshChatSession(currentSessionId, tReadiness("checkFailed"));
+    },
+    [t, tReadiness]
+  );
+}
+
+/**
+ * Follows the response that the user's approval decision or answer
+ * continues.
+ *
+ * `continued` follows the stream that the server names as the continuation.
+ * Without one, the response continues in a later turn or in a live reader,
+ * or an agent continues in the background: a status read hands the chat to
+ * its status subscriber, which follows server turns until the chat is idle
+ * and then loads the saved session. Incognito does not follow server turns
+ * from its status: it waits for the next stream and follows it when it
+ * writes its answers. A continuation that already ended is read from the
+ * saved answer through a refresh.
+ *
+ * `refused` handles a 409 or 404: the request was resolved elsewhere. It
+ * says so, then follows the continuation that another decision or answer
+ * can have started, or else loads the saved session once, so the request
+ * leaves the dock and its step shows how it ended.
+ */
+export function useFollowUserInput() {
+  const tReadiness = useTranslations("chat.readiness");
+  const tRequests = useTranslations("chat.requestsDock");
+  const { mutate } = useSWRConfig();
+  return useMemo(() => {
+    const checkFailed = tReadiness("checkFailed");
+    return {
+      continued: async (
+        sessionId: string,
+        continuation: CurrentStreamInfo | null | undefined
+      ) => {
+        if (continuation) {
+          followChatStream(
+            sessionId,
+            {
+              stream_id: continuation.stream_id,
+              response_ids: continuation.response_ids ?? [],
+            },
+            checkFailed
+          );
+          return;
+        }
+        if (
+          !useChatSessionStore.getState().sessions.get(sessionId)?.incognito
+        ) {
+          void mutate(SWR_KEYS.chatSessionStatus(sessionId));
+          return;
+        }
+        const next = await waitForChatResponseEnd(sessionId);
+        if (next) followChatStream(sessionId, next, checkFailed);
+        else await refreshChatSession(sessionId, checkFailed);
+      },
+      refused: async (sessionId: string) => {
+        toast.info(tRequests("resolvedElsewhere.toast"));
+        const status = await readChatSessionStatus(sessionId);
+        if (status.is_processing && status.current_stream)
+          followChatStream(sessionId, status.current_stream, checkFailed);
+        else await refreshChatSession(sessionId, checkFailed);
+      },
+    };
+  }, [tReadiness, tRequests, mutate]);
+}
+
+/** Whether the request no longer waits: the server answers 409 or 404. */
+export function isClosedRequestError(error: unknown): boolean {
+  return (
+    error instanceof FetchError &&
+    (error.status === 409 || error.status === 404)
+  );
+}
+
+/**
+ * Sends this user's decision on an approval request and follows the response
+ * that it continues. The decided status shows until the resolution packet
+ * confirms it; a request that no longer waits shows as closed.
+ */
+export function useToolApprovalDecision(
+  approvalId: string
+): (decision: ApprovalSubmitDecision) => Promise<void> {
+  const follow = useFollowUserInput();
+  return useCallback(
+    async (decision: ApprovalSubmitDecision) => {
+      const { recordStatus } = useToolRequestUi.getState();
+      const sessionId = useChatSessionStore.getState().currentSessionId;
+      let continuation: ChatStream | null;
+      try {
+        const response = await postChatApprovalDecision(approvalId, decision);
+        recordStatus(approvalId, decidedStatus(response));
+        continuation = response.continuation;
+      } catch (cause) {
+        if (!isClosedRequestError(cause)) throw cause;
+        recordStatus(approvalId, "closed");
+        if (sessionId !== null) await follow.refused(sessionId);
+        return;
+      }
+      if (sessionId !== null) await follow.continued(sessionId, continuation);
+    },
+    [approvalId, follow]
+  );
+}
+
+/** Sends a card's answers to a question request and follows the response
+ * that they continue. A request that no longer waits shows as closed. */
+export function useToolQuestionAnswers(
+  questionRequestId: string
+): (answers: ToolQuestionAnswer[] | "decline") => Promise<void> {
+  const follow = useFollowUserInput();
+  return useCallback(
+    async (answers: ToolQuestionAnswer[] | "decline") => {
+      const { recordAnswer } = useToolRequestUi.getState();
+      const sessionId = useChatSessionStore.getState().currentSessionId;
+      let continuation: CurrentStreamInfo | null | undefined;
+      try {
+        const response = await postQuestionAnswers(
+          questionRequestId,
+          answers === "decline" ? { decline: true } : { answers }
+        );
+        continuation = response.continuation;
+        recordAnswer(
+          questionRequestId,
+          answers === "decline"
+            ? { kind: "declined" }
+            : { kind: "answered", answers, message: null }
+        );
+      } catch (cause) {
+        if (!isClosedRequestError(cause)) throw cause;
+        recordAnswer(questionRequestId, { kind: "closed" });
+        if (sessionId !== null) await follow.refused(sessionId);
+        return;
+      }
+      if (sessionId !== null) await follow.continued(sessionId, continuation);
+    },
+    [questionRequestId, follow]
+  );
+}
+
+/**
+ * The questions of the replies' own runs on the selected branch that wait for
+ * the user's answer, by request ID, oldest first. A typed message goes to the
+ * first; a background subagent's questions take answers only on their cards. The server's
+ * response names the questions that the message answered; the other
+ * questions still wait.
+ * They wait also while a foreground part of their response still runs.
+ */
+export function useWaitingQuestionIds(): string[] {
+  const waiting = useWaitingToolRequests();
+  // A background subagent's questions take answers only on their cards.
+  const ids = waiting
+    .filter((item) => item.kind === "question" && item.agentName === null)
+    .map((item) => item.id)
+    .join(" ");
+  // A string key keeps the same list while the tree streams.
+  return useMemo(() => (ids ? ids.split(" ") : []), [ids]);
+}
+
+export type JumpToLatestReason = "approval" | "question" | "newAnswer";
+
+/**
+ * Why the user should return to the end of the chat while the
+ * scroll-to-bottom button shows (`visible`): an approval or a question
+ * waits, or a run that went on after the button appeared has ended with new
+ * output. Output that only loads, such as an opened chat's history, is not
+ * new.
+ */
+export function useJumpToLatestReason(
+  visible: boolean
+): JumpToLatestReason | null {
+  const tree = useCurrentMessageTree();
+  const chatState = useCurrentChatState();
+  const waiting = useWaitingToolRequests();
+  const approvalWaits = waiting.some((item) => item.kind === "approval");
+  const questionWaits = waiting.some((item) => item.kind === "question");
+  const contentKey = useMemo(() => {
+    if (!tree) return "";
+    const chain = getLatestMessageChain(tree);
+    const last = chain[chain.length - 1];
+    const visiblePackets =
+      last?.packets.filter(({ obj }) => obj.type !== PacketType.STOP).length ??
+      0;
+    return `${chain.length}:${visiblePackets}`;
+  }, [tree]);
+  const sessionId = useChatSessionStore((state) => state.currentSessionId);
+  const running = chatState === "loading" || chatState === "streaming";
+  // The content when the button last appeared or went away, and whether a
+  // run went on since.
+  const [seen, setSeen] = useState({
+    visible,
+    sessionId,
+    contentKey,
+    ran: false,
+  });
+  if (seen.visible !== visible || seen.sessionId !== sessionId)
+    setSeen({ visible, sessionId, contentKey, ran: false });
+  else if (visible && running && !seen.ran) setSeen({ ...seen, ran: true });
+
+  if (!visible) return null;
+  if (approvalWaits) return "approval";
+  if (questionWaits) return "question";
+  if (chatState === "input" && seen.ran && seen.contentKey !== contentKey)
+    return "newAnswer";
+  return null;
+}
+
+/**
+ * Sends text that the user typed as the answer to the first waiting
+ * question, and follows the response that it continues. The questions that
+ * the server says the text answered show as answered until their resolution
+ * arrives. Resolves to false when the server did not take the text, so the
+ * caller keeps it as a draft.
+ */
+export function useAnswerWithMessage(): (
+  questionRequestIds: string[],
+  message: string
+) => Promise<boolean> {
+  const t = useTranslations("chat.messages.toolQuestion");
+  const showPendingRequest = useShowPendingRequest();
+  const follow = useFollowUserInput();
+  return useCallback(
+    async (questionRequestIds, message) => {
+      const sessionId = useChatSessionStore.getState().currentSessionId;
+      const [first] = questionRequestIds;
+      if (sessionId === null || first === undefined) return false;
+      const { recordAnswer } = useToolRequestUi.getState();
+      try {
+        const response = await postQuestionAnswers(first, { message });
+        for (const id of response.answered_question_request_ids)
+          recordAnswer(id, { kind: "answered", answers: null, message });
+        void follow.continued(sessionId, response.continuation);
+        return true;
+      } catch (cause) {
+        if (isApprovalPendingError(cause)) {
+          showPendingRequest("approval");
+        } else if (isClosedRequestError(cause)) {
+          recordAnswer(first, { kind: "closed" });
+          void follow.refused(sessionId);
+        } else {
+          toast.error(fetchErrorDetail(cause) ?? t("submitError"));
+        }
+        return false;
+      }
+    },
+    [t, showPendingRequest, follow]
+  );
+}
+
+/**
+ * How often a chat's status reloads. It polls while a reply streams, which
+ * can start agents, and while a shown request waits: another tab or client
+ * can decide it and continue the response there. Pending input and
+ * background work can start a turn this client did not send; a decided agent
+ * request counts as background work until its agent settles.
+ */
+function statusPollInterval(
+  current: ChatSessionStatus | undefined,
+  streaming: boolean,
+  requestWaits: boolean
+): number {
+  return streaming ||
+    requestWaits ||
+    current?.has_startable_input ||
+    current?.has_active_subagents
+    ? SERVER_WORK_POLL_MS
+    : 0;
+}
+
+/**
+ * A chat's status, which every reader of it loads through this hook so that
+ * all poll by one rule, `statusPollInterval`. Pass a null `sessionId` to load
+ * nothing.
+ */
+export function useChatSessionStatus(
+  sessionId: string | null
+): SWRResponse<ChatSessionStatus, Error> {
+  // Primitives only: the message tree changes on every streamed frame.
+  const { streaming, requestWaits } = useChatSessionStore(
+    useShallow((state) => {
+      const session = sessionId ? state.sessions.get(sessionId) : undefined;
+      const streaming = session !== undefined && session.chatState !== "input";
+      return {
+        streaming,
+        requestWaits:
+          !streaming && session !== undefined
+            ? readWaitingToolRequests(session.messageTree, NO_LOCAL_DECISIONS)
+                .length > 0
+            : false,
+      };
+    })
+  );
+  const key = sessionId ? SWR_KEYS.chatSessionStatus(sessionId) : null;
+  // The current status, for the interval below. SWR restarts its poll timer
+  // each time `refreshInterval` changes, so the interval is a number that
+  // changes only when the rule's answer does, not a new function per render.
+  // It has the fetcher too: SWR sends a key's focus and mutate reloads to one
+  // of its subscribers only.
+  const { data: cached } = useSWR<ChatSessionStatus, Error>(
+    key,
+    errorHandlingFetcher,
+    { onErrorRetry: skipRetryOnAuthError }
+  );
+  return useSWR<ChatSessionStatus, Error>(key, errorHandlingFetcher, {
+    refreshInterval: statusPollInterval(cached, streaming, requestWaits),
+    onErrorRetry: skipRetryOnAuthError,
+  });
+}
+
+/**
+ * Server-owned pending messages and background activity of the current chat.
+ * Mount once per chat surface; the composer only renders the result.
+ */
+export function useChatSessionQueue(enabled: boolean): ChatSessionQueue {
+  const t = useTranslations("chat.input.pendingMessages");
+  const tReadiness = useTranslations("chat.readiness");
+  // Primitives only: the message tree changes on every streamed frame.
+  const {
+    sessionId,
+    idle,
+    incognito,
+    needsResponseSelection,
+    loadedApprovalsVersion,
+  } = useChatSessionStore(
+    useShallow((state) => {
+      const session = state.currentSessionId
+        ? state.sessions.get(state.currentSessionId)
+        : undefined;
+      const target = pendingInputTarget(session?.messageTree);
+      return {
+        sessionId: state.currentSessionId,
+        idle: session?.chatState === "input" && !session.isFetchingChatMessages,
+        incognito: session?.incognito ?? false,
+        needsResponseSelection: target.needsResponseSelection,
+        loadedApprovalsVersion: session?.approvalsVersion,
+      };
+    })
+  );
+  const pendingKey =
+    enabled && sessionId ? SWR_KEYS.pendingChatMessages(sessionId) : null;
+  // An incognito chat has no server queue, but its background agents' requests
+  // still arrive through its status.
+  const statusSessionId = enabled || incognito ? sessionId : null;
+
+  const { mutate } = useSWRConfig();
+  const { data: messages, error } = useSWR<PendingChatMessage[], Error>(
+    pendingKey,
+    errorHandlingFetcher,
+    { onErrorRetry: skipRetryOnAuthError }
+  );
+  const { data: status } = useChatSessionStatus(statusSessionId);
+
+  // A reader owns a busy session; an idle one attaches to turns the server
+  // started, whichever status read found them.
+  const checkFailed = tReadiness("checkFailed");
+  useEffect(() => {
+    if (!sessionId || !status || !idle) return;
+    const session = useChatSessionStore.getState().sessions.get(sessionId);
+    if (!session) return;
+    const missingResponse =
+      status.latest_response_id !== null &&
+      !getMessageByMessageId(session.messageTree, status.latest_response_id);
+    if (status.is_processing || missingResponse)
+      void refreshChatSession(sessionId, checkFailed);
+  }, [sessionId, status, idle, checkFailed]);
+
+  // Background agents' requests and their resolutions arrive only through a
+  // load. A status version that differs from the loaded one refreshes. A chat
+  // that this browser started loaded nothing, so it compares against the
+  // empty version of a chat with no request: a clean send keeps its streamed
+  // messages, and any request refreshes.
+  const approvalsVersion = status?.approvals_version;
+  useEffect(() => {
+    if (!sessionId || approvalsVersion === undefined || !idle) return;
+    if (approvalsVersion !== (loadedApprovalsVersion ?? ""))
+      void refreshChatSession(sessionId, checkFailed);
+  }, [sessionId, approvalsVersion, loadedApprovalsVersion, idle, checkFailed]);
+
+  // Every turn saves a new response, so a new latest response means a turn
+  // may have taken pending input, whoever started it and whether or not this
+  // browser read its stream.
+  const latestResponseId = status?.latest_response_id;
+  const seenResponse = useRef<{
+    sessionId: string | null;
+    responseId: number | null | undefined;
+  }>({ sessionId, responseId: latestResponseId });
+  useEffect(() => {
+    const previous = seenResponse.current;
+    seenResponse.current = { sessionId, responseId: latestResponseId };
+    if (
+      pendingKey &&
+      previous.sessionId === sessionId &&
+      previous.responseId !== undefined &&
+      latestResponseId !== undefined &&
+      latestResponseId !== previous.responseId
+    )
+      void mutate(pendingKey);
+  }, [sessionId, latestResponseId, pendingKey, mutate]);
+
+  // One request per chat at a time. The composer keeps new input until it ends.
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const busy = busyKey !== null && busyKey === pendingKey;
+  const showPendingRequest = useShowPendingRequest();
+
+  return useMemo(() => {
+    function toastPendingFailure(error: unknown, fallback: string) {
+      if (isApprovalPendingError(error)) {
+        showPendingRequest();
+        return;
+      }
+      toast.error(
+        error instanceof FetchError && error.status === 409
+          ? t("alreadyAccepted")
+          : (fetchErrorDetail(error) ?? fallback)
+      );
+    }
+
+    // Writes after an await target the chat that made the request.
+    async function request<T>(
+      action: (key: string) => Promise<T>
+    ): Promise<T | null> {
+      const key = pendingKey;
+      const status = statusSessionId
+        ? SWR_KEYS.chatSessionStatus(statusSessionId)
+        : null;
+      if (!key || !status || busy) return null;
+      setBusyKey(key);
+      try {
+        return await action(key);
+      } finally {
+        setBusyKey((current) => (current === key ? null : current));
+        // A write can make input startable, and only a fresh status polls for
+        // the turn that takes it.
+        void mutate(status);
+      }
+    }
+
+    return {
+      enabled,
+      messages: messages ?? EMPTY_PENDING_MESSAGES,
+      error: error ? t("loadFailed") : null,
+      busy,
+      needsResponseSelection,
+      submit: async ({ message, mentions }, delivery, turn) =>
+        (await request(async (key) => {
+          const session = sessionId
+            ? useChatSessionStore.getState().sessions.get(sessionId)
+            : undefined;
+          if (sessionId) await flushToolOptions(sessionId);
+          try {
+            const accepted = await errorHandlingFetchWith<PendingChatMessage>(
+              key,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  message,
+                  delivery,
+                  target_response_id: pendingInputTarget(session?.messageTree)
+                    .targetResponseId,
+                  llm_override: turn.llmOverride,
+                  mentions: requestMentions(mentions),
+                }),
+              }
+            );
+            // Revalidates after the write, since a turn can consume it at once.
+            void mutate<PendingChatMessage[]>(key, (current = []) => [
+              ...current,
+              accepted,
+            ]);
+            return true;
+          } catch (failure) {
+            if (isApprovalPendingError(failure)) showPendingRequest();
+            else toast.error(fetchErrorDetail(failure) ?? t("submitFailed"));
+            return false;
+          }
+        })) ?? false,
+      withdraw: (id) =>
+        request(async (key) => {
+          try {
+            const withdrawn = await errorHandlingFetchWith<PendingChatMessage>(
+              `${key}/${id}`,
+              { method: "DELETE" }
+            );
+            void mutate<PendingChatMessage[]>(
+              key,
+              (current = []) => current.filter((message) => message.id !== id),
+              { revalidate: false }
+            );
+            return withdrawn;
+          } catch (failure) {
+            toastPendingFailure(failure, t("withdrawFailed"));
+            void mutate(key);
+            return null;
+          }
+        }),
+      interrupt: async (id) => {
+        await request(async (key) => {
+          if (sessionId) await flushToolOptions(sessionId);
+          try {
+            await errorHandlingFetchWith<PendingChatMessage>(
+              `${key}/${id}/interrupt`,
+              { method: "POST" }
+            );
+          } catch (failure) {
+            toastPendingFailure(failure, t("interruptFailed"));
+          } finally {
+            void mutate(key);
+          }
+        });
+      },
+    };
+  }, [
+    enabled,
+    messages,
+    error,
+    busy,
+    needsResponseSelection,
+    sessionId,
+    pendingKey,
+    statusSessionId,
+    mutate,
+    t,
+    showPendingRequest,
+  ]);
+}
+
+interface UseSendChatMessageFromURLProps {
+  /** From `useChatController`, which needs more than this hook can see. */
+  onSubmit: (props: OnSubmitProps) => void;
+  /** Where the filters a URL names are written: the chat's own configuration. */
+  toolConfiguration: ToolConfigurationHandle;
+}
+
+/**
+ * Sends the message a URL asks for, scoped by the filters that URL names.
+ *
+ * A link into the app can carry both a prompt and a search scope —
+ * `?sources=slack&user-prompt=…&send-on-load=true` — which is how the Chrome
+ * extension, an agent preview, and a shared link all open a chat that is
+ * already narrowed and already asking.
+ *
+ * Two arrivals are handled: the page loading with `send-on-load` set, and a
+ * `PAGE_CHANGE` message posted by the extension while the page stays put.
+ * Both queue the query rather than sending in place, because sending is
+ * gated twice:
+ *
+ * 1. A query naming sources, sets or tags waits for that data to settle —
+ *    resolving names against a list still in flight would scope the send
+ *    wrong and persist that wrong scope on the chat. A fetch that errors
+ *    counts as settled: its names match nothing, so that dimension falls
+ *    back to unfiltered — the pre-refactor behavior — rather than the
+ *    send waiting forever.
+ * 2. The submit happens one render after the filters are written, so it
+ *    reads the configuration it just scoped instead of the previous one.
+ *
+ * `send-on-load` is stripped from the URL afterwards, so a refresh does not
+ * send the message a second time.
+ *
+ * Everything reachable from context is read here — the filters, the project's
+ * files, and the sources, sets and tags a name resolves against. Only the
+ * submit itself comes from the caller, because it is not context.
+ */
+export function useSendChatMessageFromURL({
+  onSubmit,
+  toolConfiguration,
+}: UseSendChatMessageFromURLProps) {
+  const navigation = useNavigation();
+  const searchParams = useSearchParams();
+
+  const {
+    availableSources,
+    isLoading: sourcesLoading,
+    settled: sourcesSettled,
+  } = useAvailableSources();
+
+  const configuredSources = useMemo(
+    () => getConfiguredSources(availableSources),
+    [availableSources]
+  );
+
+  const [queuedQuery, setQueuedQueryState] = useState<string | null>(null);
+  // The page that queued the query. The page being left stays mounted (and
+  // hidden) while the next one renders, so a query that settles after the
+  // user moved on must not write to the new page's URL or send.
+  const queuedPathnameRef = useRef<string | null>(null);
+  const setQueuedQuery = useCallback((query: string | null) => {
+    queuedPathnameRef.current =
+      query === null ? null : window.location.pathname;
+    setQueuedQueryState(query);
+  }, []);
+
+  // What the queued query asks for. Names that match nothing available are
+  // dropped later, so a stale or hand-typed link narrows the search rather
+  // than failing it. URLSearchParams already percent-decoded the value;
+  // decoding again would corrupt names and throw on a legitimate literal
+  // like "100%".
+  const queuedRequest = useMemo(() => {
+    const params = new URLSearchParams(queuedQuery ?? "");
+    const namesIn = (param: string): string[] =>
+      params.get(param)?.split(",") ?? [];
+    const from = new Date(params.get("from") ?? "");
+    const to = new Date(params.get("to") ?? "");
+    return {
+      message: params.get(SEARCH_PARAM_NAMES.USER_PROMPT),
+      sources: namesIn("sources"),
+      documentSets: namesIn("documentSets"),
+      tags: namesIn("tags"),
+      skills: namesIn(SEARCH_PARAM_NAMES.SKILLS),
+      // A search sends only the start of a range.
+      rangeFrom:
+        !isNaN(from.getTime()) && !isNaN(to.getTime())
+          ? from.toISOString()
+          : null,
+    };
+  }, [queuedQuery]);
+
+  // Sets and tags are fetched only for a queued query that names them.
+  const { documentSets, isLoading: documentSetsLoading } = useDocumentSets(
+    queuedRequest.documentSets.length > 0
+  );
+  const { tags, isLoading: tagsLoading } = useTags(
+    queuedRequest.tags.length > 0
+  );
+
+  const [pendingMessage, setPendingMessage] = useState<ComposedMessage | null>(
+    null
+  );
+
+  // Arriving with the parameters already on the URL.
+  //
+  // Guarded because `navigation.go` only drops `send-on-load` a tick after
+  // the query is processed — without this the effect re-runs inside that
+  // window and queues the same prompt twice.
+  const sentForRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!searchParams?.get(SEARCH_PARAM_NAMES.SEND_ON_LOAD)) {
+      // The kept chat page outlives the send, so the same hand-off can come again.
+      sentForRef.current = null;
+      return;
+    }
+    const query = searchParams.toString();
+    if (sentForRef.current === query) return;
+    sentForRef.current = query;
+    setQueuedQuery(query);
+  }, [searchParams, setQueuedQuery]);
+
+  // The extension navigating the embedded page without a reload.
+  useEffect(() => {
+    function onPageChange(event: MessageEvent) {
+      // Only the extension that embeds the page may send prompts: a frame
+      // inside it, such as an HTML file preview, must not
+      if (window.parent === window || event.source !== window.parent) return;
+      if (!/^(chrome|moz)-extension:\/\//.test(event.origin)) return;
+      if (event.data?.type !== SUBMIT_MESSAGE_TYPES.PAGE_CHANGE) return;
+      try {
+        setQueuedQuery(new URL(event.data.href).searchParams.toString());
+      } catch (error) {
+        console.error("Error parsing URL:", error);
+      }
+    }
+
+    window.addEventListener("message", onPageChange);
+    return () => window.removeEventListener("message", onPageChange);
+  }, [setQueuedQuery]);
+
+  // Processes the queued query once every dimension it names has settled.
+  // Re-runs as the loading flags flip, so a query that arrived early waits
+  // here instead of resolving names against half-fetched lists.
+  useEffect(() => {
+    if (queuedQuery === null) return;
+    if (window.location.pathname !== queuedPathnameRef.current) {
+      // Not handled, so the same URL can queue it again on a return.
+      sentForRef.current = null;
+      setQueuedQuery(null);
+      return;
+    }
+    // Writes are dropped until the composer's configuration binds to its
+    // chat, so processing earlier would scope nothing and persist nothing.
+    if (!toolConfiguration.ready) return;
+
+    if (
+      (queuedRequest.sources.length > 0 && sourcesLoading) ||
+      (queuedRequest.documentSets.length > 0 && documentSetsLoading) ||
+      (queuedRequest.tags.length > 0 && tagsLoading)
+    ) {
+      return;
+    }
+    setQueuedQuery(null);
+
+    // Only the dimensions the URL names are written; the rest keep what the
+    // chat already holds — an agent-viewer hand-off arrives with picks this
+    // must not clear. A failed source fetch also leaves sources untouched:
+    // writing a selection derived from a partial list would persist a wrong
+    // scope, where one wide send does not.
+    toolConfiguration.setFilters((current) => ({
+      selectedSources:
+        queuedRequest.sources.length > 0 && sourcesSettled
+          ? normalizeSourceSelection(
+              configuredSources
+                .filter((source) =>
+                  queuedRequest.sources.includes(source.internalName)
+                )
+                .map((source) => source.uniqueKey),
+              configuredSources.map((source) => source.uniqueKey)
+            )
+          : current.selectedSources,
+      documentSets:
+        queuedRequest.documentSets.length > 0
+          ? documentSets
+              .map((ds) => ds.name)
+              .filter((name) => queuedRequest.documentSets.includes(name))
+          : current.documentSets,
+      tags:
+        queuedRequest.tags.length > 0
+          ? tags.filter((tag) => queuedRequest.tags.includes(tag.tag_value))
+          : current.tags,
+      timeRange:
+        queuedRequest.rangeFrom !== null
+          ? { from: queuedRequest.rangeFrom }
+          : current.timeRange,
+    }));
+
+    // Dropped before the replace so a refresh does not resend.
+    const params = new URLSearchParams(queuedQuery);
+    params.delete(SEARCH_PARAM_NAMES.SEND_ON_LOAD);
+    navigation.go(`?${params.toString()}`, { replace: true, scroll: false });
+
+    if (queuedRequest.message)
+      setPendingMessage({
+        message: queuedRequest.message,
+        mentions: queuedRequest.skills.map(
+          (name): Mention => ({ type: "skill", name })
+        ),
+      });
+  }, [
+    queuedQuery,
+    queuedRequest,
+    sourcesLoading,
+    sourcesSettled,
+    documentSetsLoading,
+    tagsLoading,
+    configuredSources,
+    documentSets,
+    tags,
+    navigation,
+    toolConfiguration,
+    setQueuedQuery,
+  ]);
+
+  // Submits one render after the filter write above landed, so `onSubmit`'s
+  // closure reads the configuration the query scoped, not the previous one.
+  useEffect(() => {
+    if (pendingMessage === null) return;
+    setPendingMessage(null);
+    onSubmit({
+      ...pendingMessage,
+      currentMessageFiles: [],
+    });
+  }, [pendingMessage, onSubmit]);
+}
+
+export interface PublishedFilesSource {
+  sessionId: string;
+  loadedPublishedFiles: LoadedPublishedFiles;
+  messageTree: MessageTreeState;
+}
+
+const NO_PUBLISHED_FILES: PublishedFile[] = [];
+const publishedFilesByTree = new WeakMap<
+  MessageTreeState,
+  { loaded: LoadedPublishedFiles; files: PublishedFile[] }
+>();
+
+/**
+ * The files the model published in a chat (`chatPublishedFiles`), built once
+ * per message tree and loads.
+ */
+export function publishedFilesOf(
+  source: PublishedFilesSource | undefined | null
+): PublishedFile[] {
+  if (!source) return NO_PUBLISHED_FILES;
+  const { sessionId, loadedPublishedFiles: loaded, messageTree } = source;
+  const cached = publishedFilesByTree.get(messageTree);
+  if (cached && cached.loaded === loaded) return cached.files;
+  const files = chatPublishedFiles(loaded, messageTree, sessionId);
+  publishedFilesByTree.set(messageTree, { loaded, files });
+  return files;
+}
+
+const NO_SUBAGENTS: ChatSubagent[] = [];
+
+/** The most agents the agents endpoint returns: the backend's
+ * `MAX_DISCOVERED_AGENTS` (onyx/chat/models.py). */
+export const MAX_LISTED_SUBAGENTS = 128;
+
+/**
+ * The chat's background agents, by the newest response that started them,
+ * and `stopAgent`, which stops one agent and the agents below it. They load
+ * once the chat's status does, again when it changes whether agents are
+ * active or which response is newest, and poll while agents are active. The
+ * status polls by `useChatSessionStatus`, also for chats without a queue.
+ * `loaded` turns true
+ * once a list has been read from the server since the hook mounted.
+ */
+export function useChatSubagents(sessionId: string | null): ChatSubagents {
+  const t = useTranslations("chat.activity.agents");
+  const { data: status, mutate: reloadStatus } =
+    useChatSessionStatus(sessionId);
+  const active = status?.has_active_subagents ?? false;
+  const url = sessionId ? SWR_KEYS.chatSessionAgents(sessionId) : "";
+  const {
+    data,
+    error,
+    isValidating,
+    mutate: reloadAgents,
+  } = useSWR<ChatSubagent[], Error>(
+    status && sessionId ? [url, active, status.latest_response_id] : null,
+    () => errorHandlingFetcher<ChatSubagent[]>(url),
+    {
+      refreshInterval: active ? SERVER_WORK_POLL_MS : 0,
+      keepPreviousData: true,
+      onErrorRetry: skipRetryOnAuthError,
+    }
+  );
+  // A cached list from an earlier visit is stale until a read here succeeds;
+  // SWR keeps the cached list after a failed read.
+  const [loaded, setLoaded] = useState(false);
+  if (!loaded && data !== undefined && !isValidating && error === undefined) {
+    setLoaded(true);
+  }
+  const stopAgent = useCallback(
+    async (agentId: string) => {
+      if (!sessionId) return;
+      try {
+        await errorHandlingFetchWith<unknown>(
+          `/api/chat/chat-session/${sessionId}/stop-subagents`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ agent_id: agentId }),
+          }
+        );
+      } catch (failure) {
+        toast.error(fetchErrorDetail(failure) ?? t("stopFailed"));
+      } finally {
+        void reloadStatus();
+        void reloadAgents();
+      }
+    },
+    [sessionId, t, reloadStatus, reloadAgents]
+  );
+  return {
+    agents: data ?? NO_SUBAGENTS,
+    loaded,
+    stopAgent,
+  };
+}
+
+/**
+ * Opens, with `openFile`, the artifact version that the URL names
+ * (SEARCH_PARAM_NAMES.ARTIFACT_ID and ARTIFACT_VERSION, which the artifact
+ * link page sets) once its chat is `loadedChatId`, the chat that the page
+ * shows and has loaded, then drops the parameters so a reload does not open
+ * it again. A URL that names a version pins the file's tab to it.
+ */
+export function useOpenArtifactFromUrl(
+  loadedChatId: string | null,
+  openFile: (file: PublishedFile, pinVersion: boolean) => void
+): void {
+  const t = useTranslations("chat.messages");
+  const searchParams = useSearchParams();
+  const navigation = useNavigation();
+  const artifactId = searchParams?.get(SEARCH_PARAM_NAMES.ARTIFACT_ID);
+  const version = searchParams?.get(SEARCH_PARAM_NAMES.ARTIFACT_VERSION);
+  // Read as the link that sets them, so only a UUID and a whole version
+  // number reach the request URL.
+  const link = artifactId
+    ? parseArtifactLink(
+        `/app/artifacts/${artifactId}${version ? `/v${version}` : ""}`
+      )
+    : null;
+  const {
+    data: file,
+    error,
+    isValidating,
+  } = useSWR<ChatArtifactFile, Error>(
+    link ? SWR_KEYS.chatArtifact(link.artifactId, link.version) : null,
+    errorHandlingFetcher
+  );
+  const pinVersion = link?.version != null;
+  // A hidden page keeps its old query, which `go` would put on the shown page.
+  const shown = useKeptPageShown();
+  useEffect(() => {
+    if (!shown || !artifactId || isValidating || !searchParams) return;
+    // A cached response of an earlier visit can name an older version, or a
+    // file that is gone, which SWR keeps when its reload fails
+    if (error) {
+      toast.error(t("memoizedLink.artifactError.message"));
+    } else if (!file || file.chat_id !== loadedChatId) {
+      return;
+    } else {
+      openFile(file, pinVersion);
+    }
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete(SEARCH_PARAM_NAMES.ARTIFACT_ID);
+    params.delete(SEARCH_PARAM_NAMES.ARTIFACT_VERSION);
+    navigation.go(`?${params.toString()}`, { replace: true, scroll: false });
+  }, [
+    shown,
+    file,
+    error,
+    isValidating,
+    pinVersion,
+    loadedChatId,
+    openFile,
+    searchParams,
+    navigation,
+    artifactId,
+    t,
+  ]);
+}
+
+/**
+ * The files the model published in a chat: the open chat in the store, or a
+ * chat that the page holds, such as a shared chat. The array stays the same
+ * while its content does, so a packet that publishes nothing re-renders
+ * nothing.
+ */
+export function usePublishedFiles(
+  chat: "current" | PublishedFilesSource | null
+): PublishedFile[] {
+  return useChatSessionStore(
+    useShallow((state) =>
+      publishedFilesOf(
+        chat === "current"
+          ? state.sessions.get(state.currentSessionId ?? "")
+          : chat
+      )
+    )
+  );
+}
+
+export interface ChatExportMenu {
+  /** One row per format, for a menu that lists the formats itself. */
+  exportItems: DropdownAction[];
+  /** An "Export As…" row that opens the formats in a view of their own. */
+  exportMenuItem: DropdownAction;
+}
+
+interface ChatExportOption {
+  format: ChatExportFormat;
+  icon: IconFunctionComponent;
+  /** The row's title in a menu that lists the formats itself. */
+  title: string;
+  /** The row's title in the "Export As…" view. */
+  viewTitle: string;
+}
+
+/**
+ * Menu rows that download a chat's transcript. A failed export shows a toast.
+ * Without a session the rows do nothing.
+ */
+export function useChatExportMenu(
+  chatSession: ChatSession | null
+): ChatExportMenu {
+  const t = useTranslations("chat.export");
+
+  async function exportAs(format: ChatExportFormat) {
+    if (!chatSession) return;
+    try {
+      await exportChatSession(
+        chatSession.id,
+        chatSession.name || UNNAMED_CHAT,
+        format
+      );
+    } catch (error) {
+      console.error("Failed to export chat:", error);
+      toast.error(t("failed.message"));
+    }
+  }
+
+  const options: ChatExportOption[] = [
+    {
+      format: "markdown",
+      icon: SvgHash,
+      title: t("asMarkdown.label"),
+      viewTitle: t("markdown.label"),
+    },
+    {
+      format: "text",
+      icon: SvgFileText,
+      title: t("asPlaintext.label"),
+      viewTitle: t("plaintext.label"),
+    },
+  ];
+
+  return {
+    exportItems: options.map(
+      ({ format, icon, title }): DropdownAction => ({
+        kind: "action",
+        id: `export-${format}`,
+        icon,
+        title,
+        onSelect: () => void exportAs(format),
+      })
+    ),
+    exportMenuItem: {
+      kind: "action",
+      id: "export",
+      icon: SvgDownload,
+      title: t("menu.label"),
+      onSelect: (views) =>
+        views.push({
+          key: "export",
+          items: [
+            {
+              kind: "action",
+              id: "back",
+              icon: SvgChevronLeft,
+              title: t("menu.label"),
+              onSelect: (backViews) => backViews.pop(),
+            },
+            ...options.map(
+              ({ format, icon, viewTitle }): DropdownAction => ({
+                kind: "action",
+                id: `export-${format}`,
+                icon,
+                title: viewTitle,
+                onSelect: () => void exportAs(format),
+              })
+            ),
+          ],
+        }),
+    },
+  };
+}
+
+/** The run status that a chat's sidebar row shows. */
+export function useChatRunStatus(sessionId: string): ChatRunStatus | null {
+  const local = useToolRequestUi(
+    useShallow((state) => ({
+      localStatuses: state.localStatuses,
+      localAnswers: state.localAnswers,
+    }))
+  );
+  const session = useChatSessionStore((state) => state.sessions.get(sessionId));
+  const live = useMemo(
+    () => (session ? liveRunStatus(session, local) : null),
+    [session, local]
+  );
+  const unseen = useUnseenRuns((state) => state.unseen.get(sessionId) ?? null);
+  return live ?? unseen;
+}
+
+/**
+ * Records how runs end while their chat is not on screen, and clears that
+ * record when the user opens the chat. Mount once, in the app sidebar.
+ */
+export function useTrackChatRuns(): void {
+  const visibleChatId = useAppPosition().chat();
+  const visibleChatIdRef = useRef(visibleChatId);
+
+  useEffect(() => {
+    visibleChatIdRef.current = visibleChatId;
+    if (visibleChatId) useUnseenRuns.getState().markSeen(visibleChatId);
+  }, [visibleChatId]);
+
+  useEffect(
+    () =>
+      useChatSessionStore.subscribe((state, prev) => {
+        if (state.sessions === prev.sessions) return;
+        for (const [sessionId, session] of state.sessions) {
+          const before = prev.sessions.get(sessionId);
+          if (
+            !before ||
+            before === session ||
+            session.incognito ||
+            session.runMarkerSuppressed ||
+            !isWorking(before) ||
+            isWorking(session) ||
+            sessionId === visibleChatIdRef.current
+          )
+            continue;
+          const ended = endedRunStatus(session);
+          if (ended === "failed" || ended === "done")
+            useUnseenRuns.getState().markUnseen(sessionId, ended);
+        }
+      }),
+    []
+  );
+}
+
+/** A background agent's saved conversation, with its live stream. */
+interface SubagentHistory {
+  messages: BackendMessage[];
+  packets: Packet[][];
+  stream: { stream_id: number; response_ids: number[] } | null;
+}
+
+interface SpawnedSubagents {
+  /** The agent for each name; undefined for an empty or unlisted name. */
+  agents: (ChatSubagent | undefined)[];
+  /**
+   * The chat has an agents list. Without one (such as a shared chat), an
+   * undefined agent is unknown, not starting. While the list loads, a spawn
+   * still counts as starting, so a running group does not flash done.
+   */
+  available: boolean;
+  /**
+   * The list is not cut off at the endpoint's cap, so an agent it lacks has
+   * not started yet. In a full list, an older agent can be missing.
+   */
+  complete: boolean;
+}
+
+/**
+ * The open chat's agents that the rendering agent spawned with these names,
+ * once the agents list holds them.
+ */
+export function useSpawnedSubagents(
+  names: readonly string[]
+): SpawnedSubagents {
+  const base = useContext(SubagentPathContext);
+  const sessionId = useChatSessionStore((state) => state.currentSessionId);
+  const { agents } = useChatSubagents(sessionId);
+  return {
+    agents: names.map((name) =>
+      name
+        ? agents.find((agent) => agent.path === `${base}/${name}`)
+        : undefined
+    ),
+    available: sessionId !== null,
+    complete: agents.length < MAX_LISTED_SUBAGENTS,
+  };
+}
+
+function isPacket(item: Packet | StreamCursor): item is Packet {
+  return "obj" in item;
+}
+
+async function* followSubagentStream(
+  sessionId: string,
+  agentId: string,
+  streamId: number,
+  cursor: number,
+  signal: AbortSignal
+): AsyncGenerator<Packet | StreamCursor, void, unknown> {
+  const response = await fetch(
+    `/api/chat/chat-session/${sessionId}/agents/${agentId}/stream?stream_id=${streamId}&cursor=${cursor}`,
+    { signal }
+  );
+  if (!response.ok)
+    throw new FetchError(
+      `HTTP error! status: ${response.status}`,
+      response.status,
+      null
+    );
+  yield* handleSSEStream<Packet | StreamCursor>(response, signal);
+}
+
+const RECONNECT_DELAY_MS = 1000;
+
+interface SubagentTranscript {
+  /** The conversation's messages, oldest first. */
+  messages: Message[];
+  loading: boolean;
+  failed: boolean;
+}
+
+/**
+ * A subagent's conversation: its saved history, and its running response's
+ * packets from the live stream, which the saved packets lag. `streamId` is
+ * the agents list's live stream for the agent: a new one reloads the history,
+ * which names the stream to follow; its end reloads the history too. The
+ * history reloads when the stream ends, and a dropped stream resumes from its
+ * last cursor. `runId` is the agent's latest run on the selected branch: the
+ * history is keyed on it, so another branch's transcript replaces the old one.
+ */
+export function useSubagentTranscript(
+  sessionId: string,
+  agentId: string,
+  streamId: number | null,
+  runId: number | null
+): SubagentTranscript {
+  const url = SWR_KEYS.chatSubagentHistory(sessionId, agentId);
+  const { data, error, isLoading, mutate } = useSWR<SubagentHistory, Error>(
+    [url, runId],
+    () => errorHandlingFetcher<SubagentHistory>(url),
+    { onErrorRetry: skipRetryOnAuthError, revalidateOnFocus: false }
+  );
+  const stream = data?.stream ?? null;
+  const followed = stream?.stream_id ?? null;
+  const liveResponseId = stream?.response_ids[0] ?? null;
+
+  useEffect(() => {
+    if (streamId !== followed) void mutate();
+  }, [streamId, followed, mutate]);
+
+  const [live, setLive] = useState<{ streamId: number; packets: Packet[] }>({
+    streamId: 0,
+    packets: [],
+  });
+  useEffect(() => {
+    if (followed === null) return;
+    const controller = new AbortController();
+    let pending: Packet[] = [];
+    let frame: number | null = null;
+    const flush = () => {
+      frame = null;
+      const batch = pending;
+      pending = [];
+      setLive((current) =>
+        current.streamId === followed
+          ? { streamId: followed, packets: [...current.packets, ...batch] }
+          : { streamId: followed, packets: batch }
+      );
+    };
+    setLive({ streamId: followed, packets: [] });
+    void (async () => {
+      let cursor = 0;
+      let stopped = false;
+      // Until the stream sends its stop, or no longer serves this stream
+      while (!stopped && !controller.signal.aborted) {
+        // The stream sends a cursor after each batch of packets. A batch
+        // lands with its cursor, so a drop before it cannot repeat packets
+        let batch: Packet[] = [];
+        try {
+          for await (const item of followSubagentStream(
+            sessionId,
+            agentId,
+            followed,
+            cursor,
+            controller.signal
+          )) {
+            if (!isPacket(item)) {
+              cursor = item.next_cursor;
+              if (batch.length > 0) {
+                pending.push(...batch);
+                if (batch.some((packet) => packet.obj.type === "stop"))
+                  stopped = true;
+                batch = [];
+                if (frame === null) frame = requestAnimationFrame(flush);
+              }
+              continue;
+            }
+            const type = item.obj.type;
+            if (type === "chat_heartbeat" || type === "replay_end") continue;
+            batch.push(item);
+          }
+        } catch (failure) {
+          if (controller.signal.aborted) return;
+          if (
+            failure instanceof FetchError &&
+            [401, 403, 404].includes(failure.status)
+          )
+            break;
+          console.warn("The subagent's live stream dropped", failure);
+        }
+        if (!stopped)
+          await new Promise((resolve) =>
+            setTimeout(resolve, RECONNECT_DELAY_MS)
+          );
+      }
+      if (controller.signal.aborted) return;
+      if (frame !== null) cancelAnimationFrame(frame);
+      flush();
+      void mutate();
+    })();
+    return () => {
+      controller.abort();
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
+  }, [sessionId, agentId, followed, mutate]);
+
+  const messages = useMemo(() => {
+    if (!data) return [];
+    // Each message the parent sends starts a reply that no earlier reply
+    // links to as its latest child, so the conversation reads in order
+    const chain = [
+      ...processRawChatHistory(data.messages, data.packets).values(),
+    ].sort((a, b) => (a.messageId ?? 0) - (b.messageId ?? 0));
+    const streamed = live.streamId === followed ? live.packets : [];
+    if (liveResponseId === null || streamed.length === 0) return chain;
+    return chain.map((message) =>
+      message.messageId === liveResponseId
+        ? { ...message, packets: streamed }
+        : message
+    );
+  }, [data, live, followed, liveResponseId]);
+
+  return {
+    messages,
+    loading: isLoading,
+    failed: error !== undefined,
+  };
+}

@@ -1,16 +1,19 @@
 import re
 
 from ee.onyx.prompts.query_expansion import KEYWORD_EXPANSION_PROMPT
-from onyx.llm.interfaces import LLM
-from onyx.llm.models import LanguageModelInput
-from onyx.llm.models import ReasoningEffort
-from onyx.llm.models import UserMessage
-from onyx.llm.utils import llm_response_to_string
+from onyx.llm.interfaces import LLM, GenerationContext
+from onyx.llm.models import (
+    GenerationOptions,
+    GenerationRequest,
+    Message,
+    ReasoningEffort,
+    UserMessage,
+)
+from onyx.tracing.flows import LLMFlow
 from onyx.utils.logger import setup_logger
 
 logger = setup_logger()
 
-# Pattern to remove common LLM artifacts: brackets, quotes, list markers, etc.
 CLEANUP_PATTERN = re.compile(r'[\[\]"\'`]')
 
 
@@ -20,9 +23,7 @@ def _clean_keyword_line(line: str) -> str:
     Removes brackets, quotes, and other characters that LLMs may accidentally
     include in their output.
     """
-    # Remove common artifacts
     cleaned = CLEANUP_PATTERN.sub("", line)
-    # Remove leading list markers like "1.", "2.", "-", "*"
     cleaned = re.sub(r"^\s*(?:\d+[\.\)]\s*|[-*]\s*)", "", cleaned)
     return cleaned.strip()
 
@@ -45,19 +46,23 @@ def expand_keywords(
         List of expanded keyword queries (excluding the original query).
         Returns empty list if expansion fails or produces no useful expansions.
     """
-    messages: LanguageModelInput = [
+    messages: list[Message] = [
         UserMessage(content=KEYWORD_EXPANSION_PROMPT.format(user_query=user_query))
     ]
 
     try:
         response = llm.invoke(
-            prompt=messages,
-            reasoning_effort=ReasoningEffort.OFF,
-            # Limit output - we only expect a few short keyword queries
-            max_tokens=150,
+            GenerationRequest(
+                messages=messages,
+                # Keyword expansion should return only a few short queries.
+                options=GenerationOptions(
+                    reasoning_effort=ReasoningEffort.OFF, max_tokens=150
+                ),
+            ),
+            context=GenerationContext(flow=LLMFlow.KEYWORD_QUERY_EXPANSION),
         )
 
-        content = llm_response_to_string(response).strip()
+        content = response.text.strip()
 
         if not content:
             logger.warning("Keyword expansion returned empty response.")
@@ -75,7 +80,6 @@ def expand_keywords(
             logger.warning("Keyword expansion parsing returned no queries.")
             return []
 
-        # Filter out duplicates and queries that match the original
         expanded_queries: list[str] = []
         seen_lower: set[str] = {user_query.lower()}
         for query in parsed_queries:

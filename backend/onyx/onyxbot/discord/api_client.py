@@ -4,12 +4,16 @@ import aiohttp
 
 from onyx.chat.models import ChatFullResponse
 from onyx.onyxbot.discord.constants import API_REQUEST_TIMEOUT
-from onyx.onyxbot.discord.exceptions import APIConnectionError
-from onyx.onyxbot.discord.exceptions import APIResponseError
-from onyx.onyxbot.discord.exceptions import APITimeoutError
-from onyx.server.query_and_chat.models import ChatSessionCreationRequest
-from onyx.server.query_and_chat.models import MessageOrigin
-from onyx.server.query_and_chat.models import SendMessageRequest
+from onyx.onyxbot.discord.exceptions import (
+    APIConnectionError,
+    APIResponseError,
+    APITimeoutError,
+)
+from onyx.server.query_and_chat.models import (
+    ChatSessionCreationRequest,
+    MessageOrigin,
+    SendMessageRequest,
+)
 from onyx.utils.logger import setup_logger
 from onyx.utils.variable_functionality import build_api_server_url_for_http_requests
 
@@ -119,7 +123,6 @@ class OnyxAPIClient:
 
         url = f"{self._base_url}/chat/send-chat-message"
 
-        # Build request payload
         request = SendMessageRequest(
             message=message,
             stream=False,
@@ -129,7 +132,6 @@ class OnyxAPIClient:
             ),
         )
 
-        # Build headers
         headers = {
             "Content-Type": "application/json",
             "Authorization": f"Bearer {api_key}",
@@ -169,7 +171,6 @@ class OnyxAPIClient:
                         status_code=response.status,
                     )
 
-                # Parse successful response
                 data = await response.json()
                 response_obj = ChatFullResponse.model_validate(data)
 

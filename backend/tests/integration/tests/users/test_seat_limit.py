@@ -4,26 +4,17 @@ Verifies that when a license with a seat limit is active, new user
 creation (registration, invite, reactivation) is blocked with HTTP 402.
 """
 
-from datetime import datetime
-from datetime import timedelta
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 
 import redis
 
-from ee.onyx.server.license.models import LicenseMetadata
-from ee.onyx.server.license.models import LicenseSource
-from ee.onyx.server.license.models import PlanType
-from onyx.configs.app_configs import REDIS_DB_NUMBER
-from onyx.configs.app_configs import REDIS_HOST
-from onyx.configs.app_configs import REDIS_PORT
+from ee.onyx.server.license.models import LicenseMetadata, LicenseSource, PlanType
+from onyx.configs.app_configs import REDIS_DB_NUMBER, REDIS_HOST, REDIS_PORT
 from onyx.server.settings.models import ApplicationStatus
-from tests.integration.common_utils.constants import API_SERVER_URL
-from tests.integration.common_utils.constants import GENERAL_HEADERS
+from tests.integration.common_utils.constants import API_SERVER_URL, GENERAL_HEADERS
 from tests.integration.common_utils.http_client import client
 from tests.integration.common_utils.managers.user import UserManager
 
-# TenantRedis prefixes every key with "{tenant_id}:".
-# Single-tenant deployments use "public" as the tenant id.
 _LICENSE_REDIS_KEY = "public:license:metadata"
 
 
@@ -52,11 +43,6 @@ def _redis() -> redis.Redis:
     return redis.Redis(host=REDIS_HOST, port=REDIS_PORT, db=REDIS_DB_NUMBER)
 
 
-# ------------------------------------------------------------------
-# Registration
-# ------------------------------------------------------------------
-
-
 def test_registration_blocked_when_seats_full(
     reset: None,  # noqa: ARG001
 ) -> None:  # noqa: ARG001
@@ -66,7 +52,6 @@ def test_registration_blocked_when_seats_full(
     # First user is admin — occupies 1 seat
     UserManager.create(name="admin_user")
 
-    # License allows exactly 1 seat → already full
     _seed_license(r, seats=1)
 
     try:
@@ -82,11 +67,6 @@ def test_registration_blocked_when_seats_full(
         assert response.status_code == 402
     finally:
         _clear_license(r)
-
-
-# ------------------------------------------------------------------
-# Invitation
-# ------------------------------------------------------------------
 
 
 def test_invite_blocked_when_seats_full(reset: None) -> None:  # noqa: ARG001
@@ -108,11 +88,6 @@ def test_invite_blocked_when_seats_full(reset: None) -> None:  # noqa: ARG001
         _clear_license(r)
 
 
-# ------------------------------------------------------------------
-# Reactivation
-# ------------------------------------------------------------------
-
-
 def test_reactivation_blocked_when_seats_full(
     reset: None,  # noqa: ARG001
 ) -> None:  # noqa: ARG001
@@ -122,7 +97,6 @@ def test_reactivation_blocked_when_seats_full(
     admin_user = UserManager.create(name="admin_user")
     basic_user = UserManager.create(name="basic_user")
 
-    # Deactivate the basic user (frees a seat in the DB count)
     UserManager.set_status(
         basic_user, target_status=False, user_performing_action=admin_user
     )
@@ -139,11 +113,6 @@ def test_reactivation_blocked_when_seats_full(
         assert response.status_code == 402
     finally:
         _clear_license(r)
-
-
-# ------------------------------------------------------------------
-# No license → no enforcement
-# ------------------------------------------------------------------
 
 
 def test_registration_allowed_without_license(

@@ -1,0 +1,170 @@
+"use client";
+
+import { IconLoader } from "@opal/loaders/icon-loader/components";
+import "@opal/layouts/auth/styles.css";
+import {
+  Button,
+  Card as OpalCard,
+  EndOfList,
+  MessageCard,
+  Text,
+} from "@opal/components";
+import { Form } from "formik";
+import { Content } from "@opal/layouts";
+import type { IconFunctionComponent, RichStr } from "@opal/types";
+import { SvgArrowRightCircle } from "@opal/icons";
+
+const ICON_SIZE_PX = 44;
+
+interface RootProps {
+  children: React.ReactNode;
+}
+
+function Root({ children }: RootProps) {
+  return <div className="opal-auth-root">{children}</div>;
+}
+
+interface CardProps {
+  icon: IconFunctionComponent;
+  title: string | RichStr;
+  description?: string | RichStr;
+  children?: React.ReactNode;
+  bottomPrompt?: string | RichStr;
+}
+
+function Card({
+  icon: Icon,
+  title,
+  description,
+  children,
+  bottomPrompt,
+}: CardProps) {
+  return (
+    <div className="opal-auth-card-outer">
+      <OpalCard padding={6} rounding={4} shadow="lg">
+        <div className="flex flex-col gap-6">
+          <div className="flex flex-col gap-3">
+            <div className="p-0.5">
+              <Icon size={ICON_SIZE_PX} />
+            </div>
+            <Content
+              font="heading-headline"
+              orientation="stacked"
+              title={title}
+              description={description}
+            />
+          </div>
+          <div className="flex flex-col gap-4">{children}</div>
+        </div>
+      </OpalCard>
+
+      {bottomPrompt && (
+        <div className="opal-auth-card-bottom-prompt">
+          <Text color="text-03" as="p">
+            {bottomPrompt}
+          </Text>
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface FormBodyProps {
+  children: React.ReactNode;
+}
+
+function FormBody({ children }: FormBodyProps) {
+  return (
+    <Form className="w-full flex flex-col items-stretch gap-4">{children}</Form>
+  );
+}
+
+interface OrSeparatorProps {
+  title: string | RichStr;
+}
+
+function OrSeparator({ title }: OrSeparatorProps) {
+  return <EndOfList title={title} />;
+}
+
+interface FieldsProps {
+  children: React.ReactNode;
+}
+
+function Fields({ children }: FieldsProps) {
+  return <div className="opal-auth-fields">{children}</div>;
+}
+
+interface SubmitProps {
+  children: string;
+  isSubmitting?: boolean;
+  isValid?: boolean;
+  dirty?: boolean;
+  onClick?: () => void;
+}
+
+function Submit({
+  children,
+  isSubmitting,
+  isValid,
+  dirty,
+  onClick,
+}: SubmitProps) {
+  return (
+    <Button
+      type="submit"
+      width="full"
+      onClick={onClick}
+      disabled={
+        Boolean(isSubmitting) ||
+        (isValid !== undefined && !isValid) ||
+        (dirty !== undefined && !dirty)
+      }
+      icon={isSubmitting ? IconLoader : undefined}
+      rightIcon={SvgArrowRightCircle}
+    >
+      {children}
+    </Button>
+  );
+}
+
+type MessageType = "default" | "warning" | "success";
+
+interface MessageProps {
+  messageType?: MessageType;
+  title: string | RichStr;
+  description: string | RichStr;
+}
+
+function Message({
+  messageType = "default",
+  title,
+  description,
+}: MessageProps) {
+  return (
+    <MessageCard
+      outerPadding={1}
+      innerPadding={1}
+      variant={messageType}
+      title={title}
+      description={description}
+    />
+  );
+}
+
+export {
+  Root,
+  type CardProps,
+  Card,
+  type FormBodyProps,
+  FormBody,
+  type OrSeparatorProps,
+  OrSeparator,
+  type FieldsProps,
+  Fields,
+  type SubmitProps,
+  Submit,
+  type MessageType,
+  type MessageProps,
+  Message,
+};

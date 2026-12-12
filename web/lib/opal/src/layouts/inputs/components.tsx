@@ -1,22 +1,23 @@
 "use client";
 
 import "@opal/layouts/inputs/styles.css";
+import { useContext } from "react";
+import { useField, FormikContext } from "formik";
 import type {
   IconFunctionComponent,
   RichStr,
   WithoutStyles,
 } from "@opal/types";
-import { Text, Divider } from "@opal/components";
-import type { TagProps } from "@opal/components";
+import type { ContentColor } from "@opal/layouts/content/components";
+import { Text, Divider, type BadgeProps } from "@opal/components";
+import { isRichStr } from "@opal/components/text/InlineMarkdown";
 import { SvgXOctagon, SvgAlertCircle } from "@opal/icons";
-import { useContext } from "react";
-import { useField, FormikContext } from "formik";
-import { Section } from "@opal/layouts/general/components";
-import { Content, ContentAction } from "@opal/layouts";
-
-// ---------------------------------------------------------------------------
-// Label
-// ---------------------------------------------------------------------------
+import { Content, ContentAction, Section } from "@opal/layouts";
+import {
+  InputRowProvider,
+  useRowHover,
+} from "@opal/components/inputs/disabled";
+import { useAncestorDims } from "@opal/core/disabled/context";
 
 interface LabelProps extends WithoutStyles<
   Omit<React.LabelHTMLAttributes<HTMLLabelElement>, "htmlFor">
@@ -29,20 +30,56 @@ interface LabelProps extends WithoutStyles<
 }
 
 function Label({ label, disabled, ref, ...props }: LabelProps) {
+  const ancestorDims = useAncestorDims();
   return (
     <label
       ref={ref}
       className="opal-input-label"
       htmlFor={label}
-      data-disabled={disabled || undefined}
+      data-disabled={(disabled && !ancestorDims) || undefined}
       {...props}
     />
   );
 }
 
-// ---------------------------------------------------------------------------
-// Shared types
-// ---------------------------------------------------------------------------
+interface InputRowProps {
+  withLabel: boolean;
+  fieldName?: string;
+  disabled: boolean;
+  disabledTooltip?: string | RichStr;
+  hovered: boolean;
+  /** The layout's content `Section`. */
+  children: React.ReactElement;
+}
+
+/**
+ * A layout's outer frame: the row context for the input inside, and the
+ * `<label>` when `withLabel`.
+ */
+function InputRow({
+  withLabel,
+  fieldName,
+  disabled,
+  disabledTooltip,
+  hovered,
+  children,
+}: InputRowProps) {
+  return (
+    <InputRowProvider
+      disabled={disabled}
+      disabledTooltip={disabledTooltip}
+      hovered={hovered}
+    >
+      {withLabel ? (
+        <Label label={fieldName} disabled={disabled}>
+          {children}
+        </Label>
+      ) : (
+        children
+      )}
+    </InputRowProvider>
+  );
+}
 
 interface InputLayoutProps {
   /**
@@ -56,81 +93,165 @@ interface InputLayoutProps {
    */
   withLabel?: boolean | string;
 
+  /**
+   * Disables the row: the input inside it is disabled too, and the row's text
+   * dims.
+   */
   disabled?: boolean;
+  /**
+   * Why the row is disabled. While `disabled`, the input inside shows it as
+   * its tooltip, in place of its own `tooltip`.
+   */
+  disabledTooltip?: string | RichStr;
   /** Ref forwarded to the inner content `Section`. */
   ref?: React.Ref<HTMLDivElement>;
   children?: React.ReactNode;
   title: string | RichStr;
-  /** Tag rendered inline beside the title (passed through to Content). */
-  tag?: TagProps;
+  /** Badge rendered inline beside the title (passed through to Content). */
+  tag?: BadgeProps;
   description?: string | RichStr;
   suffix?: "optional" | (string & {});
+  /**
+   * A message under the input, for inputs outside Formik: an `error` (red)
+   * or a `warning` (amber). An `error` wins over a `warning`, and either
+   * replaces the Formik message for `withLabel`'s field.
+   */
+  error?: string | RichStr;
+  warning?: string | RichStr;
 }
 
-// ---------------------------------------------------------------------------
-// Vertical
-// ---------------------------------------------------------------------------
+interface InputMessageProps {
+  error?: string | RichStr;
+  warning?: string | RichStr;
+  fieldName?: string;
+}
 
-export interface VerticalProps extends InputLayoutProps {
+/** The message under an input: an explicit error or warning, else Formik's. */
+function InputMessage({ error, warning, fieldName }: InputMessageProps) {
+  if (error) return <InputErrorText type="error">{error}</InputErrorText>;
+  if (warning) return <InputErrorText type="warning">{warning}</InputErrorText>;
+  return fieldName ? <FormikInputError name={fieldName} /> : null;
+}
+
+interface VerticalProps extends InputLayoutProps {
   subDescription?: string | RichStr;
+  /**
+   * Content at the right of the title row. Text or markdown renders as
+   * secondary text; any other node renders as given, e.g. a button.
+   */
+  rightChildren?: string | RichStr | React.ReactNode;
 }
 
 function Vertical({
   withLabel: withLabelProp = false,
-  disabled,
+  disabled = false,
+  disabledTooltip,
   ref,
   children,
   subDescription,
+  rightChildren,
   title,
   tag,
   description,
   suffix,
+  error,
+  warning,
 }: VerticalProps) {
+  const ancestorDims = useAncestorDims();
+  const rowHover = useRowHover();
   const fieldName =
     typeof withLabelProp === "string" ? withLabelProp : undefined;
 
+  const titleRow = rightChildren ? (
+    <ContentAction
+      font="main-ui-action"
+      title={title}
+      description={description}
+      suffix={suffix}
+      badge={tag}
+      width="full"
+      padding={0}
+      rightChildren={
+        typeof rightChildren === "string" || isRichStr(rightChildren) ? (
+          <Text font="secondary-body" color="text-03" as="p">
+            {rightChildren}
+          </Text>
+        ) : (
+          rightChildren
+        )
+      }
+      center
+    />
+  ) : (
+    <Content
+      font="main-ui-action"
+      title={title}
+      description={description}
+      suffix={suffix}
+      badge={tag}
+    />
+  );
+
   const content = (
-    <Section ref={ref} gap={0.25} alignItems="start">
-      <Content
-        title={title}
-        description={description}
-        suffix={suffix}
-        tag={tag}
-        sizePreset="main-ui"
-        variant="section"
-      />
+    <Section
+      ref={ref}
+      gap={1}
+      alignItems="start"
+      className="opal-input-layout"
+      data-disabled={(disabled && !ancestorDims) || undefined}
+      onPointerEnter={rowHover.onPointerEnter}
+      onPointerLeave={rowHover.onPointerLeave}
+    >
+      {titleRow}
       {children}
-      {fieldName && <FormikInputError name={fieldName} />}
+      <InputMessage error={error} warning={warning} fieldName={fieldName} />
       {subDescription && (
-        <Text font="secondary-body" color="text-03">
-          {subDescription}
-        </Text>
+        <div className="opal-input-sub-description">
+          <Text font="secondary-body" color="text-03">
+            {subDescription}
+          </Text>
+        </div>
       )}
     </Section>
   );
 
-  if (!withLabelProp) return content;
   return (
-    <Label label={fieldName} disabled={disabled}>
+    <InputRow
+      withLabel={Boolean(withLabelProp)}
+      fieldName={fieldName}
+      disabled={disabled}
+      disabledTooltip={disabledTooltip}
+      hovered={rowHover.hovered}
+    >
       {content}
-    </Label>
+    </InputRow>
   );
 }
 
-// ---------------------------------------------------------------------------
-// Horizontal
-// ---------------------------------------------------------------------------
-
-export interface HorizontalProps extends InputLayoutProps {
+interface HorizontalProps extends InputLayoutProps {
   /** Align input to the center (middle) of the label/description. */
   center?: boolean;
   /** Optional icon rendered beside the title. */
   icon?: IconFunctionComponent;
+  /**
+   * When true, the control stacks between the title and the description on
+   * narrow viewports (and floats back to the right at the `sm` breakpoint),
+   * instead of always sitting to the right. Best for text inputs; avoid for
+   * compact controls like toggles/switches.
+   */
+  responsive?: boolean;
+  /**
+   * When true, the control grows to fill the row (capped at the form input
+   * column max) instead of hugging its content. Use for full-width inputs like
+   * selects/text fields; avoid for compact controls like toggles/switches.
+   */
+  fillInput?: boolean;
 }
 
 function Horizontal({
   withLabel: withLabelProp = false,
-  disabled,
+  disabled = false,
+  disabledTooltip,
   ref,
   children,
   center,
@@ -139,40 +260,56 @@ function Horizontal({
   tag,
   description,
   suffix,
+  responsive,
+  fillInput,
+  error,
+  warning,
 }: HorizontalProps) {
+  const ancestorDims = useAncestorDims();
+  const rowHover = useRowHover();
   const fieldName =
     typeof withLabelProp === "string" ? withLabelProp : undefined;
 
   const content = (
-    <Section ref={ref} gap={0.25} alignItems="start">
+    <Section
+      ref={ref}
+      gap={1}
+      alignItems="start"
+      className="opal-input-layout"
+      data-disabled={(disabled && !ancestorDims) || undefined}
+      onPointerEnter={rowHover.onPointerEnter}
+      onPointerLeave={rowHover.onPointerLeave}
+    >
       <ContentAction
+        font="main-ui-action"
         icon={icon}
         title={title}
         description={description}
         suffix={suffix}
-        tag={tag}
-        sizePreset="main-ui"
-        variant="section"
+        badge={tag}
         width="full"
-        padding="fit"
+        padding={0}
         center={center}
+        responsive={responsive}
+        fillRight={fillInput}
         rightChildren={children}
       />
-      {fieldName && <FormikInputError name={fieldName} />}
+      <InputMessage error={error} warning={warning} fieldName={fieldName} />
     </Section>
   );
 
-  if (!withLabelProp) return content;
   return (
-    <Label label={fieldName} disabled={disabled}>
+    <InputRow
+      withLabel={Boolean(withLabelProp)}
+      fieldName={fieldName}
+      disabled={disabled}
+      disabledTooltip={disabledTooltip}
+      hovered={rowHover.hovered}
+    >
       {content}
-    </Label>
+    </InputRow>
   );
 }
-
-// ---------------------------------------------------------------------------
-// FormikInputError
-// ---------------------------------------------------------------------------
 
 interface FormikInputErrorProps {
   name: string;
@@ -200,20 +337,16 @@ function FormikInputErrorInner({ name }: FormikInputErrorProps) {
   const hasWarning = warning;
 
   if (hasError)
-    return <InputErrorText type="error">{meta.error}</InputErrorText>;
+    return <InputErrorText type="error">{meta.error!}</InputErrorText>;
   else if (hasWarning)
     return <InputErrorText type="warning">{warning}</InputErrorText>;
   else return null;
 }
 
-// ---------------------------------------------------------------------------
-// InputErrorText
-// ---------------------------------------------------------------------------
-
-export type InputErrorType = "error" | "warning";
+type InputErrorType = "error" | "warning";
 
 interface InputErrorTextProps {
-  children?: React.ReactNode;
+  children: string | RichStr;
   type?: InputErrorType;
   ref?: React.Ref<HTMLDivElement>;
 }
@@ -224,41 +357,25 @@ function InputErrorText({
   ref,
 }: InputErrorTextProps) {
   const Icon = type === "error" ? SvgXOctagon : SvgAlertCircle;
-  const colorClass =
-    type === "error" ? "text-status-error-05" : "text-status-warning-05";
-  const strokeClass =
-    type === "error" ? "stroke-status-error-05" : "stroke-status-warning-05";
+  const color: ContentColor = type === "error" ? "error" : "warning";
 
   return (
     <div ref={ref} className="px-1">
-      {/* TODO(@raunakab): update this with `Content` when it supports custom colours */}
-      <Section flexDirection="row" justifyContent="start" gap={0.25}>
-        <Icon size={12} className={strokeClass} />
-        <span className={colorClass} role="alert">
-          {typeof children === "string" ? (
-            <Text font="secondary-body" color="inherit">
-              {children}
-            </Text>
-          ) : (
-            children
-          )}
-        </span>
-      </Section>
+      <Content
+        font="secondary-body"
+        icon={Icon}
+        title={children}
+        color={color}
+        titleColor="text-03"
+        role="alert"
+      />
     </div>
   );
 }
 
-// ---------------------------------------------------------------------------
-// InputDivider
-// ---------------------------------------------------------------------------
-
 function InputDivider() {
-  return <Divider paddingParallel="sm" paddingPerpendicular="sm" />;
+  return <Divider paddingParallel={2} paddingPerpendicular={2} />;
 }
-
-// ---------------------------------------------------------------------------
-// InputPadder
-// ---------------------------------------------------------------------------
 
 type InputPadderProps = WithoutStyles<React.HTMLAttributes<HTMLDivElement>> & {
   ref?: React.Ref<HTMLDivElement>;
@@ -268,19 +385,18 @@ function InputPadder({ ref, ...props }: InputPadderProps) {
   return <div ref={ref} {...props} className="p-2 w-full" />;
 }
 
-// ---------------------------------------------------------------------------
-// Exports
-// ---------------------------------------------------------------------------
-
 export {
   Label,
   type LabelProps,
+  type VerticalProps,
   Vertical,
+  type HorizontalProps,
   Horizontal,
   FormikInputError,
   type FormikInputErrorProps,
-  InputErrorText,
+  type InputErrorType,
   type InputErrorTextProps,
+  InputErrorText,
   InputDivider,
   InputPadder,
   type InputPadderProps,

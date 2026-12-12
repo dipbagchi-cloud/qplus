@@ -7,12 +7,14 @@ It holds four things, none of which depend on any UI framework:
 | Subpath | Contents |
 | --- | --- |
 | `@onyx-ai/shared/tokens.css` | Design tokens as **CSS custom properties** (exact Opal names: `--text-05`, `--radius-12`, …), with `:root` (primitives + light) and `.dark` (dark overrides) — for web/Opal. |
-| `@onyx-ai/shared/typography.css` | Typography **presets** as Tailwind `@utility font-*` blocks (`font-heading-h1`, `font-main-ui-body`, …) — for web/Opal. |
+| `@onyx-ai/shared/typography.css` | Typography **presets** as Tailwind `@utility font-*` blocks (`font-heading-hero`, `font-main-ui-body`, …) — for web/Opal. |
 | `@onyx-ai/shared/nativewind-theme` | A NativeWind/Tailwind `theme.extend` fragment (semantic colors as `var(--name)`; radius/spacing as px numbers) — for mobile's `tailwind.config.js`. |
-| `@onyx-ai/shared/native` | `{ varsLight, varsDark, textPresets }` — resolved light/dark CSS-variable maps for the mobile NativeWind `vars()` provider (the RN analog of web's `.dark` class), plus the typography presets as RN style objects. |
+| `@onyx-ai/shared/nativewind-typography` | A `.font-*` → RN-text-style map registered as NativeWind utilities (via a tailwindcss `plugin` in mobile's `tailwind.config.js`) — the RN counterpart of web's `typography.css` `@utility font-*` blocks, so mobile can use `font-heading-hero` like web. |
+| `@onyx-ai/shared/native` | `{ varsLight, varsDark, textPresets }` — resolved light/dark CSS-variable maps for the mobile NativeWind `vars()` provider (the RN analog of web's `.dark` class), plus the typography presets as RN style objects. **RN-only runtime** — shared cross-platform types live in `/contracts` (e.g. `TextFont`, `TextColor`), not here. |
 | `@onyx-ai/shared/utils` | Pure TypeScript utilities (no DOM / Node / React). |
 | `@onyx-ai/shared/contracts` | Cross-platform component API contracts (React-free, generic over the platform's icon/node type). |
 | `@onyx-ai/shared/types` | Common DTOs and enums. |
+| `@onyx-ai/shared/api` | Types of the backend API, generated from its OpenAPI schema. |
 
 ## The one rule: zero runtime dependencies
 
@@ -27,14 +29,17 @@ When extending it:
   `react-native` / `next` dependency or peer dependency.
 - **Do not** reference `window`, `document`, `process`, `Buffer`, etc. — these
   are compile errors here, by design.
-- Component contracts must stay generic over platform types (e.g.
-  `ButtonContract<TIcon>`) rather than importing a UI framework's types.
+- A contract that needs no platform value stays plain (e.g. `InteractiveContract`
+  in `contracts/interactive.ts`); one that carries a platform value (an icon, a
+  node) must stay generic over it — a type parameter the consumer supplies (web →
+  a React component, mobile → an RN component) — rather than importing a UI
+  framework's type.
 
 ## Tokens
 
 This package is the **single source of truth for Onyx's design tokens** (colors,
-spacing, radius, padding, weights, backdrop-blur, and typography metrics + font
-families + presets). Opal consumes them via `@import "@onyx-ai/shared/tokens.css"` and
+spacing, radius, padding, weights, backdrop-blur, motion durations, and typography
+metrics + font families + presets). Opal consumes them via `@import "@onyx-ai/shared/tokens.css"` and
 defines no design-token values of its own; mobile consumes the NativeWind fragment +
 the `vars()` maps. (Web-app-only concerns — modal/sidebar/page widths, image heights
 in Opal's `sizes.css`, and overlay stacking values in `z-index.css` — remain in Opal;
@@ -48,13 +53,15 @@ dark mode flips at runtime exactly as before. The build (Style Dictionary)
 regenerates every platform output:
 
 ```bash
-bun run build:tokens   # tokens/*.json -> tokens.css + typography.css + nativewind-theme.cjs + native.js (+ .d.ts)
+bun run build:tokens   # tokens/*.json -> tokens.css + typography.css + nativewind-theme.cjs + nativewind-typography.cjs + native.js (+ .d.ts)
 ```
 
 Typography presets live in `tokens/typography-presets.json` (each preset bundles
 font-family, size, weight, line-height, letter-spacing). The build emits them as web
-`@utility font-*` blocks (`typography.css`) **and** as resolved RN style objects
-(`textPresets` in `native.js`) — one source, both platforms.
+`@utility font-*` blocks (`typography.css`), as mobile `.font-*` NativeWind utilities
+(`nativewind-typography.cjs`), **and** as resolved RN style objects (`textPresets` in
+`native.js`) — one source, every platform. The preset names are also the `TextFont`
+union in `src/contracts/typography.ts` (a neutral, both-platform type).
 
 ### No-regression gate
 
@@ -64,6 +71,33 @@ on the PR **base branch** (`origin/main`, override with `PARITY_BASELINE_REF`), 
 fails on any name-set or resolved-value difference. Run it while the migration PR is
 open; once merged — when the baseline no longer exists on the base branch either — it
 skips cleanly. A missing/unfetched ref fails loudly rather than silently skipping.
+
+## Backend API types
+
+`src/api/openapi.ts` holds the request and response types of the backend API.
+`web/tools/openapi-types/generate.sh` generates it from the OpenAPI schema of the
+backend app with openapi-typescript. The file is committed. Do not edit it.
+
+Import a model by its backend name, for example
+`import type { AuthConfigResponse } from "@onyx-ai/shared/api"`. A route without a
+named model is in `paths`, for example
+`paths["/auth/type"]["get"]["responses"][200]["content"]["application/json"]`.
+
+After a change to a backend route or model, run this command from the repository
+root, then commit the file. The command needs the web dependencies (`bun install`
+in `web/`).
+
+```bash
+uv run --frozen web/tools/openapi-types/generate.sh
+```
+
+The command also rebuilds `dist/`. A CI job (`api-types-check` in
+`pr-python-checks.yml`) runs `generate.sh --check` and fails when the file is
+stale. The schema has the routes of a multi-tenant Enterprise deployment. It does not
+have the playground routes, the Firecracker sandbox routes or the OAuth provider
+protocol routes (`/oauth-provider/metadata`, `/token` and the others). The script
+passes only PATH, HOME and the TLS certificate settings to the backend import, so the
+result does not depend on the local environment.
 
 ## Build
 
@@ -102,7 +136,8 @@ fragment (`@onyx-ai/shared/nativewind-theme`, wired into `tailwind.config.js`) a
 the light/dark `vars()` maps (`@onyx-ai/shared/native`), plus types, contracts, and
 utils — by pointing a `file:` dependency at `web/lib/shared` and adding it to Metro
 `watchFolders` (with `resolver.unstable_enablePackageExports` so the subpath
-`exports` resolve). Metro has no filesystem-root fence, so the package's location
+`exports` resolve). Mobile's `postinstall` builds `dist/` here and links
+`mobile/node_modules/@onyx-ai/shared` to this folder. Metro has no filesystem-root fence, so the package's location
 under `web/` is invisible to it. Because RN cannot use CSS variables for theming,
 the semantic class (`bg-background-neutral-01`) maps to `var(--…)` and the active
 palette is supplied at the app root by a `vars()` provider that swaps `varsLight` /

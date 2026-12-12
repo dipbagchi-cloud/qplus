@@ -20,7 +20,6 @@ import {
   X,
 } from "lucide-react";
 import { useUser } from "@/providers/UserProvider";
-import { UserRole } from "@/lib/types";
 import { cn } from "@opal/utils";
 
 const DOCK_HIDDEN_KEY = "qcore_bottom_nav_hidden";
@@ -36,7 +35,7 @@ export default function FloatingWorkspaceDock({
   showStudioToggle?: boolean;
 }) {
   const pathname = usePathname();
-  const { user } = useUser();
+  const { user, isAdmin } = useUser();
   const [expanded, setExpanded] = useState(false);
   const [hidden, setHidden] = useState(false);
 
@@ -69,7 +68,6 @@ export default function FloatingWorkspaceDock({
     }
   };
 
-  const isAdmin = user?.role === UserRole.ADMIN;
 
   const primaryItems = [
     {
@@ -86,17 +84,17 @@ export default function FloatingWorkspaceDock({
     },
     {
       label: "Connectors",
-      href: "/app/settings/connectors",
+      href: "/app/settings/third-party-access",
       icon: Cable,
-      active: pathname.startsWith("/app/settings/connectors"),
+      active: pathname.startsWith("/app/settings/third-party-access"),
     },
     {
       label: "Settings",
-      href: "/app/settings/general",
+      href: "/app/settings/account",
       icon: Settings,
       active:
         pathname.startsWith("/app/settings") &&
-        !pathname.startsWith("/app/settings/connectors"),
+        !pathname.startsWith("/app/settings/third-party-access"),
     },
   ];
 
@@ -129,7 +127,7 @@ export default function FloatingWorkspaceDock({
           },
           {
             label: "Admin Console",
-            href: "/admin/configuration/language-models",
+            href: "/admin/default-models",
             icon: Bot,
             badge: "Admin",
           },

@@ -13,9 +13,8 @@ import useSWR from "swr";
 import { errorHandlingFetcher } from "@/lib/fetcher";
 import { SWR_KEYS } from "@/lib/swr-keys";
 import { useSettings } from "@/lib/settings/hooks";
+import { useUser } from "@/providers/UserProvider";
 import { EE_ENABLED } from "@/lib/constants";
-
-// ─── Feature Flag Registry ─────────────────────────────────────────────────
 
 /**
  * Centralized PostHog feature flag key registry.
@@ -32,10 +31,10 @@ import { EE_ENABLED } from "@/lib/constants";
  * `/api/settings` response instead.
  */
 export enum PHFeatureFlag {
-  /** Disables the Onyx Craft (Build Mode) sidebar intro animation. */
-  CRAFT_ANIMATION_DISABLED = "craft-animation-disabled",
   /** Disables adding or modifying LLM providers on the admin Language Models page. */
   LANGUAGE_MODEL_CONFIGURATION_DISABLED = "language-model-configuration-disabled",
+  /** Disables new account creation on the signup page. */
+  SIGNUP_DISABLED = "signup-disabled",
 }
 
 /**
@@ -47,11 +46,9 @@ export enum PHFeatureFlag {
  * by the flag.
  */
 const PHFeatureFlagDefaults: Record<PHFeatureFlag, boolean> = {
-  [PHFeatureFlag.CRAFT_ANIMATION_DISABLED]: true,
   [PHFeatureFlag.LANGUAGE_MODEL_CONFIGURATION_DISABLED]: false,
+  [PHFeatureFlag.SIGNUP_DISABLED]: false,
 };
-
-// ─── Hooks ─────────────────────────────────────────────────────────────────
 
 /**
  * Read a PostHog feature flag value on the client.
@@ -68,7 +65,6 @@ const PHFeatureFlagDefaults: Record<PHFeatureFlag, boolean> = {
  *   greppable.
  *
  * @example
- * const animationDisabled = usePHFeatureFlag(PHFeatureFlag.CRAFT_ANIMATION_DISABLED);
  * const configEnabled = usePHFeatureFlag(PHFeatureFlag.LANGUAGE_MODEL_CONFIGURATION_ENABLED);
  */
 export function usePHFeatureFlag(flag: PHFeatureFlag): boolean {
@@ -79,13 +75,18 @@ export function usePHFeatureFlag(flag: PHFeatureFlag): boolean {
 /**
  * Fetches the admin-configured custom analytics script string.
  *
- * Self-gated on EE availability. Returns `null` when EE is disabled or no
- * script is configured.
+ * Self-gated on EE availability and on an authenticated session. Returns
+ * `null` when EE is disabled, no user is logged in, or no script is
+ * configured. Gating on a session avoids firing the request on pre-auth page
+ * loads (e.g. the login page), which on multi-tenant deployments arrive with
+ * no tenant context resolved and would otherwise 500.
  */
 export function useCustomAnalyticsScript(): string | null {
   const { isLoading, error, ee_features_enabled } = useSettings();
+  const { user } = useUser();
   const shouldFetch =
-    EE_ENABLED || (!isLoading && !error && ee_features_enabled !== false);
+    !!user &&
+    (EE_ENABLED || (!isLoading && !error && ee_features_enabled !== false));
 
   const { data } = useSWR<string>(
     shouldFetch ? SWR_KEYS.customAnalyticsScript : null,

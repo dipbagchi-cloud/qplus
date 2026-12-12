@@ -7,10 +7,7 @@ import {
 } from "@opal/components/buttons/button/components";
 import { copyText } from "@opal/utils";
 import { SvgAlertTriangle, SvgCheck, SvgCopy } from "@opal/icons";
-
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
+import { useOpalStrings } from "@opal/strings";
 
 type CopyState = "idle" | "copied" | "error";
 
@@ -23,17 +20,20 @@ export type CopyButtonProps = DistributiveOmit<
   ButtonProps,
   "icon" | "onClick" | "rightIcon" | "children"
 > & {
-  /** Returns the text to copy to clipboard. */
-  getCopyText: () => string;
-  /** Returns HTML content for rich copy (falls back to plain text). */
-  getHtmlContent?: () => string;
   /** Optional label. When provided, renders a text button. When omitted, renders icon-only. */
   children?: string;
-};
-
-// ---------------------------------------------------------------------------
-// Component
-// ---------------------------------------------------------------------------
+} & (
+    | {
+        getCopyText: () => string;
+        getHtmlContent?: () => string;
+        getCopyContent?: never;
+      }
+    | {
+        getCopyContent: () => { text: string; html: string };
+        getCopyText?: never;
+        getHtmlContent?: never;
+      }
+  );
 
 /**
  * Button that copies text to the clipboard on click.
@@ -42,11 +42,13 @@ export type CopyButtonProps = DistributiveOmit<
  * `SvgAlertTriangle` (error) — callers cannot override it.
  *
  * When `children` is provided, the button renders with a text label.
- * When omitted, it renders as an icon-only button.
+ * When omitted, it renders as an icon-only button with a default "Copy"
+ * tooltip (labeled buttons get no tooltip unless one is passed explicitly).
  */
 export function CopyButton({
   getCopyText,
   getHtmlContent,
+  getCopyContent,
   tooltip,
   children,
   prominence = "tertiary",
@@ -54,31 +56,21 @@ export function CopyButton({
 }: CopyButtonProps) {
   const [copyState, setCopyState] = useState<CopyState>("idle");
   const copyTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const strings = useOpalStrings();
 
   async function handleCopy() {
-    const text = getCopyText();
-
-    if (copyTimeoutRef.current) {
-      clearTimeout(copyTimeoutRef.current);
-    }
-
     try {
-      if (navigator.clipboard && getHtmlContent) {
-        const htmlContent = getHtmlContent();
-        const clipboardItem = new ClipboardItem({
-          "text/html": new Blob([htmlContent], { type: "text/html" }),
-          "text/plain": new Blob([text], { type: "text/plain" }),
-        });
-        await navigator.clipboard.write([clipboardItem]);
-      } else {
-        await copyText(text);
-      }
+      const { text, html } = getCopyContent
+        ? getCopyContent()
+        : { text: getCopyText(), html: getHtmlContent?.() };
+      await copyText(text, html);
       setCopyState("copied");
     } catch (err) {
       console.error("Failed to copy:", err);
       setCopyState("error");
     }
 
+    if (copyTimeoutRef.current) clearTimeout(copyTimeoutRef.current);
     copyTimeoutRef.current = setTimeout(() => {
       setCopyState("idle");
     }, 3000);
@@ -105,11 +97,19 @@ export function CopyButton({
 
   const resolvedProps = {
     prominence,
+    "aria-label":
+      children === undefined
+        ? typeof tooltip === "string"
+          ? tooltip
+          : strings.copy
+        : undefined,
     ...buttonProps,
     children,
     icon: getIcon(),
     onClick: handleCopy,
-    tooltip: tooltip ?? "Copy",
+    // A labeled button already says what it does, so only icon-only buttons
+    // get the default tooltip.
+    tooltip: tooltip ?? (children === undefined ? strings.copy : undefined),
   } as ButtonProps;
 
   return <Button {...resolvedProps} />;

@@ -3,15 +3,13 @@ from datetime import datetime
 from urllib.parse import urlencode
 from uuid import UUID
 
-import httpx
+import httpx2
 
-from ee.onyx.server.query_history.models import ChatSessionMinimal
-from ee.onyx.server.query_history.models import ChatSessionSnapshot
+from ee.onyx.server.query_history.models import ChatSessionMinimal, ChatSessionSnapshot
 from onyx.configs.constants import QAFeedbackType
 from onyx.db.enums import TaskStatus
 from onyx.server.documents.models import PaginatedReturn
-from tests.integration.common_utils.constants import API_SERVER_URL
-from tests.integration.common_utils.constants import MAX_DELAY
+from tests.integration.common_utils.constants import API_SERVER_URL, MAX_DELAY
 from tests.integration.common_utils.http_client import client
 from tests.integration.common_utils.test_models import DATestUser
 
@@ -65,7 +63,7 @@ class QueryHistoryManager:
         user_performing_action: DATestUser,
         start_time: datetime | None = None,
         end_time: datetime | None = None,
-    ) -> tuple[httpx.Headers, str]:
+    ) -> tuple[httpx2.Headers, str]:
         query_params: dict[str, str | int] = {}
         if start_time:
             query_params["start"] = start_time.isoformat()

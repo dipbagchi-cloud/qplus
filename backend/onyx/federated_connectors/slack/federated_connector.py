@@ -1,6 +1,4 @@
-from datetime import datetime
-from datetime import timedelta
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlencode
 
@@ -9,16 +7,18 @@ from pydantic import ValidationError
 from slack_sdk import WebClient
 from typing_extensions import override
 
+from onyx.configs.app_configs import REQUEST_TIMEOUT_SECONDS
+from onyx.configs.slack_configs import (
+    SLACK_API_URL,
+    SLACK_OAUTH_ACCESS_URL,
+    SLACK_OAUTH_AUTHORIZE_URL,
+)
 from onyx.context.search.federated.slack_search import slack_retrieval
-from onyx.context.search.models import ChunkIndexRequest
-from onyx.context.search.models import InferenceChunk
+from onyx.context.search.models import ChunkIndexRequest, InferenceChunk
 from onyx.db.engine.sql_engine import get_session_with_current_tenant
 from onyx.federated_connectors.interfaces import FederatedConnector
-from onyx.federated_connectors.models import CredentialField
-from onyx.federated_connectors.models import EntityField
-from onyx.federated_connectors.models import OAuthResult
-from onyx.federated_connectors.slack.models import SlackCredentials
-from onyx.federated_connectors.slack.models import SlackEntities
+from onyx.federated_connectors.models import CredentialField, EntityField, OAuthResult
+from onyx.federated_connectors.slack.models import SlackCredentials, SlackEntities
 from onyx.onyxbot.slack.models import SlackContext
 from onyx.utils.logger import setup_logger
 
@@ -53,7 +53,6 @@ class SlackFederatedConnector(FederatedConnector):
         - include_dm: bool (whether to include direct messages)
         """
         try:
-            # Use Pydantic model for validation
             SlackEntities(**entities)
             return True
         except ValidationError as e:
@@ -162,15 +161,13 @@ class SlackFederatedConnector(FederatedConnector):
         Returns the URL where users should be redirected to authorize the application.
         Note: State parameter will be added by the API layer.
         """
-        # Build OAuth URL with proper parameters (no state - handled by API layer)
         params = {
             "client_id": self.slack_credentials.client_id,
             "user_scope": " ".join(SCOPES),
             "redirect_uri": redirect_uri,
         }
 
-        # Build query string
-        oauth_url = f"https://slack.com/oauth/v2/authorize?{urlencode(params)}"
+        oauth_url = f"{SLACK_OAUTH_AUTHORIZE_URL}?{urlencode(params)}"
 
         logger.info("Generated Slack OAuth authorization URL")
         return oauth_url
@@ -185,7 +182,6 @@ class SlackFederatedConnector(FederatedConnector):
         Returns:
             Standardized OAuthResult
         """
-        # Extract authorization code from callback
         auth_code = callback_data.get("code")
         error = callback_data.get("error")
 
@@ -195,7 +191,6 @@ class SlackFederatedConnector(FederatedConnector):
         if not auth_code:
             raise ValueError("No authorization code received")
 
-        # Exchange authorization code for access token
         token_response = self._exchange_code_for_token(auth_code, redirect_uri)
 
         if not token_response.get("ok"):
@@ -203,7 +198,6 @@ class SlackFederatedConnector(FederatedConnector):
                 f"Failed to exchange authorization code for token: {token_response.get('error')}"
             )
 
-        # Build team info
         team_info = None
         if "team" in token_response:
             team_info = {
@@ -211,7 +205,6 @@ class SlackFederatedConnector(FederatedConnector):
                 "name": token_response["team"]["name"],
             }
 
-        # Build user info and extract OAuth tokens
         if "authed_user" not in token_response:
             raise RuntimeError("Missing authed_user in OAuth response from Slack")
 
@@ -222,13 +215,11 @@ class SlackFederatedConnector(FederatedConnector):
             "token_type": authed_user.get("token_type"),
         }
 
-        # Extract OAuth tokens - bot token from root, user token from authed_user
         user_token = authed_user.get("access_token")  # User token
         refresh_token = authed_user.get("refresh_token")
         token_type = authed_user.get("token_type", "bearer")
         scope = authed_user.get("scope")
 
-        # Calculate expires_at from expires_in if present
         expires_at = None
         if "expires_in" in authed_user:
             expires_at = datetime.now(timezone.utc) + timedelta(
@@ -256,13 +247,14 @@ class SlackFederatedConnector(FederatedConnector):
             Token response from Slack API
         """
         response = requests.post(
-            "https://slack.com/api/oauth.v2.access",
+            SLACK_OAUTH_ACCESS_URL,
             data={
                 "client_id": self.slack_credentials.client_id,
                 "client_secret": self.slack_credentials.client_secret,
                 "code": code,
                 "redirect_uri": redirect_uri,
             },
+            timeout=REQUEST_TIMEOUT_SECONDS,
         )
         response.raise_for_status()
         return response.json()
@@ -292,14 +284,12 @@ class SlackFederatedConnector(FederatedConnector):
         """
         logger.debug("Slack federated search called with entities: %s", entities)
 
-        # Get team_id from Slack API for caching and filtering
         team_id = None
         try:
-            slack_client = WebClient(token=access_token)
+            slack_client = WebClient(token=access_token, base_url=SLACK_API_URL)
             auth_response = slack_client.auth_test()
             auth_response.validate()
 
-            # Cast response.data to dict for type checking
             auth_data: dict[str, Any] = (  # ty: ignore[invalid-assignment]
                 auth_response.data
             )

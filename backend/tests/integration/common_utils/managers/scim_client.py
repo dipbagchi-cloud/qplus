@@ -1,7 +1,6 @@
-import httpx
+import httpx2
 
-from tests.integration.common_utils.constants import API_SERVER_URL
-from tests.integration.common_utils.constants import GENERAL_HEADERS
+from tests.integration.common_utils.constants import API_SERVER_URL, GENERAL_HEADERS
 from tests.integration.common_utils.http_client import client
 
 
@@ -16,7 +15,7 @@ class ScimClient:
         }
 
     @staticmethod
-    def get(path: str, raw_token: str) -> httpx.Response:
+    def get(path: str, raw_token: str) -> httpx2.Response:
         return client.get(
             f"{API_SERVER_URL}/scim/v2{path}",
             headers=ScimClient._headers(raw_token),
@@ -24,7 +23,7 @@ class ScimClient:
         )
 
     @staticmethod
-    def post(path: str, raw_token: str, json: dict) -> httpx.Response:
+    def post(path: str, raw_token: str, json: dict) -> httpx2.Response:
         return client.post(
             f"{API_SERVER_URL}/scim/v2{path}",
             json=json,
@@ -33,7 +32,7 @@ class ScimClient:
         )
 
     @staticmethod
-    def put(path: str, raw_token: str, json: dict) -> httpx.Response:
+    def put(path: str, raw_token: str, json: dict) -> httpx2.Response:
         return client.put(
             f"{API_SERVER_URL}/scim/v2{path}",
             json=json,
@@ -42,7 +41,7 @@ class ScimClient:
         )
 
     @staticmethod
-    def patch(path: str, raw_token: str, json: dict) -> httpx.Response:
+    def patch(path: str, raw_token: str, json: dict) -> httpx2.Response:
         return client.patch(
             f"{API_SERVER_URL}/scim/v2{path}",
             json=json,
@@ -51,7 +50,7 @@ class ScimClient:
         )
 
     @staticmethod
-    def delete(path: str, raw_token: str) -> httpx.Response:
+    def delete(path: str, raw_token: str) -> httpx2.Response:
         return client.delete(
             f"{API_SERVER_URL}/scim/v2{path}",
             headers=ScimClient._headers(raw_token),
@@ -59,7 +58,7 @@ class ScimClient:
         )
 
     @staticmethod
-    def get_no_auth(path: str) -> httpx.Response:
+    def get_no_auth(path: str) -> httpx2.Response:
         return client.get(
             f"{API_SERVER_URL}/scim/v2{path}",
             headers=GENERAL_HEADERS,

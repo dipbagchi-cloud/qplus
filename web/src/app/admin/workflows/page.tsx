@@ -3,7 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { SvgClock, SvgOnyxOctagon, SvgPlus } from "@opal/icons";
-import ScheduledTasksListPage from "@/app/craft/v1/tasks/page";
+import ScheduledTasksListPage from "@/sections/scheduledTasks/ScheduledTasksPage";
 
 /**
  * Admin Workflows hub combining scheduled automation runs with quick links to

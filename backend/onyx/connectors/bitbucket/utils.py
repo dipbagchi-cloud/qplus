@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime
-from datetime import timezone
 from typing import Any
 
 import httpx
@@ -12,10 +10,8 @@ import httpx
 from onyx.configs.app_configs import REQUEST_TIMEOUT_SECONDS
 from onyx.configs.constants import DocumentSource
 from onyx.connectors.cross_connector_utils.rate_limit_wrapper import rate_limit_builder
-from onyx.connectors.models import BasicExpertInfo
-from onyx.connectors.models import Document
-from onyx.connectors.models import ImageSection
-from onyx.connectors.models import TextSection
+from onyx.connectors.models import BasicExpertInfo, Document, ImageSection, TextSection
+from onyx.utils.datetime import datetime_to_utc
 from onyx.utils.logger import setup_logger
 from onyx.utils.retry_after import parse_retry_after_seconds
 from onyx.utils.retry_wrapper import retry_builder
@@ -57,18 +53,24 @@ PR_LIST_RESPONSE_FIELDS: str = ",".join(
     ]
 )
 
-# Minimal fields for slim retrieval (IDs only)
 SLIM_PR_LIST_RESPONSE_FIELDS: str = ",".join(
     [
         "next",
         "page",
         "pagelen",
         "values.id",
+        "values.created_on",
     ]
 )
 
 
-# Minimal fields for repository list calls
+def parse_bitbucket_datetime(value: str | None) -> datetime | None:
+    """Parse a Bitbucket ISO-8601 timestamp into a tz-aware UTC datetime."""
+    if not isinstance(value, str):
+        return None
+    return datetime_to_utc(datetime.fromisoformat(value))
+
+
 REPO_LIST_RESPONSE_FIELDS: str = ",".join(
     [
         "next",
@@ -128,7 +130,6 @@ def bitbucket_get(
             raise BitbucketRetriableError(f"Bitbucket server error: {status}") from e
         if status is not None and 400 <= status < 500:
             raise BitbucketNonRetriableError(f"Bitbucket client error: {status}") from e
-        # Unknown status, propagate
         raise
 
     return response
@@ -206,10 +207,13 @@ def map_pr_to_document(pr: dict[str, Any], workspace: str, repo_slug: str) -> Do
     created_on = pr.get("created_on")
     updated_on = pr.get("updated_on")
     updated_dt = (
-        datetime.fromisoformat(updated_on.replace("Z", "+00:00")).astimezone(
-            timezone.utc
-        )
+        datetime_to_utc(datetime.fromisoformat(updated_on))
         if isinstance(updated_on, str)
+        else None
+    )
+    created_dt = (
+        datetime_to_utc(datetime.fromisoformat(created_on))
+        if isinstance(created_on, str)
         else None
     )
 
@@ -232,7 +236,6 @@ def map_pr_to_document(pr: dict[str, Any], workspace: str, repo_slug: str) -> Do
 
     reviewer_names = [_get_user_name(r) for r in reviewers]
 
-    # Create a concise summary of key PR info
     created_date = created_on.split("T")[0] if created_on else "N/A"
     updated_date = updated_on.split("T")[0] if updated_on else "N/A"
     content_text = (
@@ -288,6 +291,7 @@ def map_pr_to_document(pr: dict[str, Any], workspace: str, repo_slug: str) -> Do
         semantic_identifier=f"#{pr_id}: {title}",
         title=title,
         doc_updated_at=updated_dt,
+        doc_created_at=created_dt,
         primary_owners=[primary_owner] if primary_owner else None,
         secondary_owners=secondary_owners,
         metadata=metadata,

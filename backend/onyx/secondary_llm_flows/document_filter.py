@@ -1,20 +1,32 @@
 import json
 import re
 
-from onyx.context.search.models import ContextExpansionType
-from onyx.context.search.models import InferenceChunk
-from onyx.context.search.models import InferenceSection
-from onyx.llm.interfaces import LLM
-from onyx.llm.models import ReasoningEffort
-from onyx.llm.models import UserMessage
-from onyx.prompts.search_prompts import DOCUMENT_CONTEXT_SELECTION_PROMPT
-from onyx.prompts.search_prompts import DOCUMENT_SELECTION_PROMPT
-from onyx.prompts.search_prompts import TRY_TO_FILL_TO_MAX_INSTRUCTIONS
-from onyx.tools.tool_implementations.search.constants import MAX_CHUNKS_FOR_RELEVANCE
+from onyx.configs.chat_configs import SECONDARY_LLM_FLOW_TIMEOUT_S
+from onyx.context.search.models import (
+    ContextExpansionType,
+    InferenceChunk,
+    InferenceSection,
+)
+from onyx.llm.interfaces import LLM, GenerationContext
+from onyx.llm.models import (
+    GenerationOptions,
+    GenerationRequest,
+    ReasoningEffort,
+    UserMessage,
+)
+from onyx.prompts.search_prompts import (
+    DOCUMENT_CONTEXT_SELECTION_PROMPT,
+    DOCUMENT_SELECTION_PROMPT,
+    TRY_TO_FILL_TO_MAX_INSTRUCTIONS,
+)
+from onyx.secondary_llm_flows.search_prompt_budget import SearchPromptBudget
+from onyx.tools.tool_implementations.search.constants import (
+    MAX_CHUNKS_FOR_RELEVANCE,
+    MAX_SELECTED_SECTIONS,
+)
 from onyx.tracing.flows import LLMFlow
-from onyx.tracing.llm_utils import llm_generation_span
-from onyx.tracing.llm_utils import record_llm_response
 from onyx.utils.logger import setup_logger
+from onyx.utils.timing import log_function_time
 
 logger = setup_logger()
 
@@ -45,7 +57,6 @@ def select_chunks_for_relevance(
     center_chunk = section.center_chunk
     all_chunks = section.chunks
 
-    # Find the index of the center chunk in the chunks list
     try:
         center_index = next(
             i
@@ -53,7 +64,6 @@ def select_chunks_for_relevance(
             if chunk.chunk_id == center_chunk.chunk_id
         )
     except StopIteration:
-        # If center chunk not found in chunks list, just return center chunk
         return [center_chunk]
 
     if max_chunks == 1:
@@ -70,7 +80,6 @@ def select_chunks_for_relevance(
     chunks_before = min(chunks_needed // 2, chunks_before_available)
     chunks_after = min(chunks_needed // 2, chunks_after_available)
 
-    # Allocate remaining chunks to whichever direction has availability
     remaining = chunks_needed - chunks_before - chunks_after
     if remaining > 0:
         # Try to add more chunks before center if available
@@ -83,13 +92,13 @@ def select_chunks_for_relevance(
             additional_after = min(remaining, chunks_after_available - chunks_after)
             chunks_after += additional_after
 
-    # Select the chunks
     start_index = center_index - chunks_before
     end_index = center_index + chunks_after + 1  # +1 to include center and chunks after
 
     return all_chunks[start_index:end_index]
 
 
+@log_function_time()
 def classify_section_relevance(
     document_title: str,
     section_text: str,
@@ -97,6 +106,7 @@ def classify_section_relevance(
     llm: LLM,
     section_above_text: str | None,
     section_below_text: str | None,
+    enforce_llm_input_budget: bool = False,
 ) -> ContextExpansionType:
     """Use LLM to classify section relevance and determine context expansion type.
 
@@ -110,32 +120,60 @@ def classify_section_relevance(
     Returns:
         ContextExpansionType indicating how the section should be expanded
     """
-    # Build the prompt
-    prompt_text = DOCUMENT_CONTEXT_SELECTION_PROMPT.format(
-        document_title=document_title,
-        main_section=section_text,
-        section_above=section_above_text if section_above_text else "N/A",
-        section_below=section_below_text if section_below_text else "N/A",
-        user_query=user_query,
-    )
-
-    # Default to MAIN_SECTION_ONLY
     default_classification = ContextExpansionType.MAIN_SECTION_ONLY
 
-    # Call LLM for classification with Braintrust tracing
+    budget = SearchPromptBudget(llm) if enforce_llm_input_budget else None
+    options = (
+        budget.options
+        if budget
+        else GenerationOptions(reasoning_effort=ReasoningEffort.OFF)
+    )
+
+    def build_request(
+        main_section: str,
+        above: str | None = None,
+        below: str | None = None,
+    ) -> GenerationRequest:
+        return GenerationRequest(
+            messages=[
+                UserMessage(
+                    content=DOCUMENT_CONTEXT_SELECTION_PROMPT.format(
+                        document_title=document_title,
+                        main_section=main_section,
+                        section_above=above or "N/A",
+                        section_below=below or "N/A",
+                        user_query=user_query,
+                    )
+                )
+            ],
+            options=options,
+        )
+
+    request = build_request(section_text, section_above_text, section_below_text)
+    if (
+        budget
+        and budget.token_counter(request.model_dump_json(exclude_none=True))
+        > budget.input_tokens
+    ):
+        fit = budget.fitting_prefix(
+            len(section_text),
+            lambda end: build_request(section_text[:end]),
+            allow_slack=True,
+        )
+        if fit is None:
+            logger.warning("Search classification prompt exceeds its input budget")
+            return default_classification
+        _, request = fit
+
     try:
-        prompt_msg = UserMessage(content=prompt_text)
-        with llm_generation_span(
-            llm=llm,
-            flow=LLMFlow.CLASSIFY_SECTION_RELEVANCE,
-            input_messages=[prompt_msg],
-        ) as span_generation:
-            response = llm.invoke(
-                prompt=prompt_msg,
-                reasoning_effort=ReasoningEffort.OFF,
-            )
-            record_llm_response(span_generation, response)
-            llm_response = response.choice.message.content
+        response = llm.invoke(
+            request,
+            context=GenerationContext(
+                total_timeout_s=SECONDARY_LLM_FLOW_TIMEOUT_S,
+                flow=LLMFlow.CLASSIFY_SECTION_RELEVANCE,
+            ),
+        )
+        llm_response = response.text
 
         if not llm_response:
             logger.warning(
@@ -143,11 +181,9 @@ def classify_section_relevance(
             )
             classification = default_classification
         else:
-            # Parse the response to extract the situation number (0-3)
             numbers = re.findall(r"\b[0-3]\b", llm_response)
             if numbers:
                 situation = int(numbers[-1])
-                # Map situation number to ContextExpansionType
                 situation_to_type = {
                     0: ContextExpansionType.NOT_RELEVANT,
                     1: ContextExpansionType.MAIN_SECTION_ONLY,
@@ -179,13 +215,41 @@ def classify_section_relevance(
     return classification
 
 
+@log_function_time()
+def _parse_section_ids(llm_response: str) -> tuple[list[str], set[str]]:
+    """Read section IDs from a response like "[1, 2!, 3]" or "1, 2!, 3".
+
+    Only tokens made of digits, with an optional trailing "!", count as IDs.
+    Returns the IDs in response order and the set of IDs marked with "!".
+    """
+    text = llm_response
+    if "[" in text and "]" in text[text.index("[") :]:
+        open_idx = text.index("[")
+        text = text[open_idx + 1 : text.index("]", open_idx)]
+
+    section_ids: list[str] = []
+    sections_with_exclamation: set[str] = set()
+    for token in text.replace(",", " ").split():
+        token = token.rstrip(".")
+        has_exclamation = token.endswith("!")
+        if has_exclamation:
+            token = token[:-1]
+        if not token.isdigit():
+            continue
+        section_ids.append(token)
+        if has_exclamation:
+            sections_with_exclamation.add(token)
+    return section_ids, sections_with_exclamation
+
+
 def select_sections_for_expansion(
     sections: list[InferenceSection],
     user_query: str,
     llm: LLM,
-    max_sections: int = 10,
+    max_sections: int = MAX_SELECTED_SECTIONS,
     max_chunks_per_section: int | None = MAX_CHUNKS_FOR_RELEVANCE,
     try_to_fill_to_max: bool = False,
+    enforce_llm_input_budget: bool = False,
 ) -> tuple[list[InferenceSection], list[str] | None]:
     """Use LLM to select the most relevant document sections for expansion.
 
@@ -206,19 +270,15 @@ def select_sections_for_expansion(
     if not sections:
         return [], None
 
-    # Create a mapping of section ID to section
     section_map: dict[str, InferenceSection] = {}
     sections_dict: list[dict[str, str | int | list[str]]] = []
 
     for idx, section in enumerate(sections):
-        # Create a unique ID for each section
         section_id = f"{idx}"
         section_map[section_id] = section
 
-        # Format the section for the LLM
         chunk = section.center_chunk
 
-        # Combine primary and secondary owners for authors
         authors = None
         if chunk.primary_owners or chunk.secondary_owners:
             authors = []
@@ -227,12 +287,10 @@ def select_sections_for_expansion(
             if chunk.secondary_owners:
                 authors.extend(chunk.secondary_owners)
 
-        # Format updated_at as ISO string if available
         updated_at_str = None
         if chunk.updated_at:
             updated_at_str = chunk.updated_at.isoformat()
 
-        # Convert metadata to JSON string
         metadata_str = json.dumps(chunk.metadata)
 
         # Select only the most relevant chunks from the section to avoid flooding
@@ -264,29 +322,75 @@ def select_sections_for_expansion(
 
         sections_dict.append(section_dict)
 
-    # Build the prompt
     extra_instructions = TRY_TO_FILL_TO_MAX_INSTRUCTIONS if try_to_fill_to_max else ""
-    prompt_text = UserMessage(
-        content=DOCUMENT_SELECTION_PROMPT.format(
-            max_sections=max_sections,
-            extra_instructions=extra_instructions,
-            formatted_doc_sections=json.dumps(sections_dict, indent=2),
-            user_query=user_query,
-        )
+    budget = SearchPromptBudget(llm) if enforce_llm_input_budget else None
+    options = (
+        budget.options
+        if budget
+        else GenerationOptions(reasoning_effort=ReasoningEffort.OFF)
     )
 
-    # Call LLM for selection with Braintrust tracing
+    def build_request(
+        candidates: list[dict[str, str | int | list[str]]],
+    ) -> GenerationRequest:
+        return GenerationRequest(
+            messages=[
+                UserMessage(
+                    content=DOCUMENT_SELECTION_PROMPT.format(
+                        max_sections=max_sections,
+                        extra_instructions=extra_instructions,
+                        formatted_doc_sections=json.dumps(
+                            candidates, separators=(",", ":")
+                        ),
+                        user_query=user_query,
+                    )
+                )
+            ],
+            options=options,
+        )
+
+    num_sections = len(sections_dict)
+    if budget:
+        fit = budget.fitting_prefix(
+            num_sections, lambda end: build_request(sections_dict[:end])
+        )
+        if fit and fit[0]:
+            num_sections, request = fit
+        else:
+            num_sections = 1
+            first_section = {
+                key: sections_dict[0][key]
+                for key in ("section_id", "title", "source_type", "content")
+            }
+
+            content = str(first_section["content"])
+            for title in (first_section["title"], ""):
+                first_section["title"] = title
+                fit = budget.fitting_prefix(
+                    len(content),
+                    lambda end: build_request(
+                        [{**first_section, "content": content[:end]}]
+                    ),
+                    allow_slack=True,
+                )
+                if fit is not None:
+                    _, request = fit
+                    break
+            else:
+                logger.warning("Search selection prompt exceeds its input budget")
+                return sections[:max_sections], None
+    else:
+        request = build_request(sections_dict)
+
     try:
-        with llm_generation_span(
-            llm=llm,
-            flow=LLMFlow.SELECT_SECTIONS_FOR_EXPANSION,
-            input_messages=[prompt_text],
-        ) as span_generation:
-            response = llm.invoke(
-                prompt=[prompt_text], reasoning_effort=ReasoningEffort.OFF
-            )
-            record_llm_response(span_generation, response)
-            llm_response = response.choice.message.content
+        response = llm.invoke(
+            request,
+            context=GenerationContext(
+                total_timeout_s=SECONDARY_LLM_FLOW_TIMEOUT_S,
+                flow=LLMFlow.SELECT_SECTIONS_FOR_EXPANSION,
+            ),
+        )
+        llm_response = response.text
 
         if not llm_response:
             logger.warning(
@@ -294,64 +398,7 @@ def select_sections_for_expansion(
             )
             return sections[:max_sections], None
 
-        # Parse the response to extract section IDs
-        # Look for patterns like [1, 2, 3] or [1,2,3] with flexible whitespace/newlines
-        # Also handle unbracketed comma-separated lists like "1, 2, 3"
-        # Track which sections have "!" marker (e.g., "1, 2!, 3" or "[1, 2!, 3]")
-        section_ids = []
-        sections_with_exclamation = set()  # Track section IDs that have "!" marker
-
-        # First try to find a bracketed list
-        bracket_pattern = r"\[([^\]]+)\]"
-        bracket_match = re.search(bracket_pattern, llm_response)
-
-        if bracket_match:
-            # Extract the content between brackets
-            list_content = bracket_match.group(1)
-            # Split by comma, preserving the parts
-            parts = [part.strip() for part in list_content.split(",")]
-            for part in parts:
-                # Check if this part has an exclamation mark
-                has_exclamation = "!" in part
-                # Extract the number (digits only)
-                numbers = re.findall(r"\d+", part)
-                if numbers:
-                    section_id = numbers[0]
-                    section_ids.append(section_id)
-                    if has_exclamation:
-                        sections_with_exclamation.add(section_id)
-        else:
-            # Try to find an unbracketed comma-separated list
-            # Look for patterns like "1, 2, 3" or "1, 2!, 3"
-            # This regex finds sequences of digits optionally followed by "!" and separated by commas
-            comma_list_pattern = r"\b\d+!?\b(?:\s*,\s*\b\d+!?\b)*"
-            comma_match = re.search(comma_list_pattern, llm_response)
-
-            if comma_match:
-                # Extract the matched comma-separated list
-                list_content = comma_match.group(0)
-                parts = [part.strip() for part in list_content.split(",")]
-                for part in parts:
-                    # Check if this part has an exclamation mark
-                    has_exclamation = "!" in part
-                    # Extract the number (digits only)
-                    numbers = re.findall(r"\d+", part)
-                    if numbers:
-                        section_id = numbers[0]
-                        section_ids.append(section_id)
-                        if has_exclamation:
-                            sections_with_exclamation.add(section_id)
-            else:
-                # Fallback: try to extract all numbers from the response
-                # Also check for "!" after numbers
-                number_pattern = r"\b(\d+)(!)?\b"
-                matches = re.finditer(number_pattern, llm_response)
-                for match in matches:
-                    section_id = match.group(1)
-                    has_exclamation = match.group(2) == "!"
-                    section_ids.append(section_id)
-                    if has_exclamation:
-                        sections_with_exclamation.add(section_id)
+        section_ids, sections_with_exclamation = _parse_section_ids(llm_response)
 
         if not section_ids:
             logger.warning(
@@ -363,10 +410,8 @@ def select_sections_for_expansion(
         # Skip out-of-range IDs and don't count them toward max_sections
         selected_sections = []
         document_ids_with_exclamation = []  # Collect document_ids for sections with "!"
-        num_sections = len(sections)
 
         for section_id_str in section_ids:
-            # Convert to int
             try:
                 section_id_int = int(section_id_str)
             except ValueError:
@@ -375,7 +420,6 @@ def select_sections_for_expansion(
                 )
                 continue
 
-            # Check if in valid range
             if section_id_int < 0 or section_id_int >= num_sections:
                 logger.warning(
                     "Section ID %s is out of range [0, %s], skipping",
@@ -384,19 +428,16 @@ def select_sections_for_expansion(
                 )
                 continue
 
-            # Convert back to string for section_map lookup
             section_id = str(section_id_int)
             if section_id in section_map:
                 section = section_map[section_id]
                 selected_sections.append(section)
 
-                # If this section has an exclamation mark, collect its document_id
                 if section_id_str in sections_with_exclamation:
                     document_id = section.center_chunk.document_id
                     if document_id not in document_ids_with_exclamation:
                         document_ids_with_exclamation.append(document_id)
 
-            # Stop if we've reached max_sections valid selections
             if len(selected_sections) >= max_sections:
                 break
 
@@ -406,7 +447,6 @@ def select_sections_for_expansion(
             )
             return sections[:max_sections], None
 
-        # Collect all selected document IDs
         selected_document_ids = [
             section.center_chunk.document_id for section in selected_sections
         ]
@@ -416,13 +456,11 @@ def select_sections_for_expansion(
             len(selected_sections),
             len(sections),
             selected_document_ids,
-            document_ids_with_exclamation if document_ids_with_exclamation else [],
+            document_ids_with_exclamation or [],
         )
 
         # Return document_ids if any sections had exclamation marks, otherwise None
-        return selected_sections, (
-            document_ids_with_exclamation if document_ids_with_exclamation else None
-        )
+        return selected_sections, (document_ids_with_exclamation or None)
 
     except Exception as e:
         logger.error("Error calling LLM for document selection: %s", e)

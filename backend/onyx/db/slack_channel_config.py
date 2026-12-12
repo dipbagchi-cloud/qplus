@@ -2,18 +2,19 @@ from collections.abc import Sequence
 from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.orm import joinedload
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
-from onyx.db.constants import DEFAULT_PERSONA_SLACK_CHANNEL_NAME
-from onyx.db.constants import SLACK_BOT_PERSONA_PREFIX
-from onyx.db.models import ChannelConfig
-from onyx.db.models import Persona
-from onyx.db.models import Persona__DocumentSet
-from onyx.db.models import SlackChannelConfig
-from onyx.db.models import User
-from onyx.db.persona import mark_persona_as_deleted
-from onyx.db.persona import upsert_persona
+from onyx.db.constants import (
+    DEFAULT_PERSONA_SLACK_CHANNEL_NAME,
+    SLACK_BOT_PERSONA_PREFIX,
+)
+from onyx.db.models import (
+    ChannelConfig,
+    Persona,
+    Persona__DocumentSet,
+    SlackChannelConfig,
+)
+from onyx.db.persona import mark_persona_as_deleted, upsert_persona
 from onyx.db.tools import get_builtin_tool
 from onyx.tools.tool_implementations.search.search_tool import SearchTool
 from onyx.utils.errors import EERequiredError
@@ -23,7 +24,7 @@ from onyx.utils.variable_functionality import (
 
 
 def _build_persona_name(channel_name: str | None) -> str:
-    return f"{SLACK_BOT_PERSONA_PREFIX}{channel_name if channel_name else DEFAULT_PERSONA_SLACK_CHANNEL_NAME}"
+    return f"{SLACK_BOT_PERSONA_PREFIX}{channel_name or DEFAULT_PERSONA_SLACK_CHANNEL_NAME}"
 
 
 def _cleanup_relationships(db_session: Session, persona_id: int) -> None:
@@ -48,7 +49,6 @@ def create_slack_channel_persona(
 
     search_tool = get_builtin_tool(db_session=db_session, tool_type=SearchTool)
 
-    # create/update persona associated with the Slack channel
     persona_name = _build_persona_name(channel_name)
     persona_id_to_update = existing_persona_id
     if persona_id_to_update is None:
@@ -186,7 +186,6 @@ def update_slack_channel_config(
             f"Some or all categories with ids {standard_answer_category_ids} do not exist"
         )
 
-    # update the config
     slack_channel_config.persona_id = persona_id
     slack_channel_config.channel_config = channel_config
     slack_channel_config.standard_answer_categories = list(
@@ -202,7 +201,6 @@ def update_slack_channel_config(
 def remove_slack_channel_config(
     db_session: Session,
     slack_channel_config_id: int,
-    user: User,
 ) -> None:
     slack_channel_config = db_session.scalar(
         select(SlackChannelConfig).where(
@@ -219,16 +217,15 @@ def remove_slack_channel_config(
         existing_persona = db_session.scalar(
             select(Persona).where(Persona.id == existing_persona_id)
         )
-        # if the existing persona was one created just for use with this Slack channel,
-        # then clean it up
         if existing_persona and existing_persona.name.startswith(
             SLACK_BOT_PERSONA_PREFIX
         ):
             _cleanup_relationships(
                 db_session=db_session, persona_id=existing_persona_id
             )
+
             mark_persona_as_deleted(
-                persona_id=existing_persona_id, user=user, db_session=db_session
+                persona_id=existing_persona_id, user=None, db_session=db_session
             )
 
     db_session.delete(slack_channel_config)
@@ -278,7 +275,6 @@ def fetch_slack_channel_config_for_channel_or_default(
     if sc_config:
         return sc_config
 
-    # if none found, see if there is a default
     default_sc = db_session.scalar(
         select(SlackChannelConfig)
         .options(joinedload(SlackChannelConfig.persona))

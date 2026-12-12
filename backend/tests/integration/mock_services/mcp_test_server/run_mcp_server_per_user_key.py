@@ -1,40 +1,29 @@
 import argparse
 import sys
-from datetime import datetime
-from datetime import timezone
-from typing import Any
-from typing import Awaitable
-from typing import Callable
-from typing import Dict
-from typing import Optional
+from datetime import datetime, timezone
+from typing import Any, Awaitable, Callable, Dict, Optional
 
 import bcrypt
 import uvicorn
 from fastapi import FastAPI
 from fastapi.responses import PlainTextResponse
 from fastmcp import FastMCP
-from fastmcp.server.auth.auth import AccessToken
-from fastmcp.server.auth.auth import TokenVerifier
+from fastmcp.server.auth.auth import AccessToken, TokenVerifier
 from fastmcp.server.dependencies import get_access_token
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import JSONResponse
-from starlette.responses import Response
-
-# pip install fastmcp bcrypt fastapi uvicorn
+from starlette.responses import JSONResponse, Response
 
 DEFAULT_PORT = 8003
 MCP_PATH_PREFIX = "/mcp"
+USER_EMAIL_HEADER = "X-User-Email"
 
 
-# ---- pretend database --------------------------------------------------------
-# Keys look like: "mcp_live_<key_id>_<secret>"
 def _hash(secret: str) -> bytes:
     return bcrypt.hashpw(secret.encode(), bcrypt.gensalt(rounds=12))
 
 
 API_KEY_RECORDS: Dict[str, Dict[str, Any]] = {
-    # key_id -> record
     "kid_alice_001": {
         "user_id": "alice",
         "hashed_secret": _hash("S3cr3tAlice"),
@@ -60,7 +49,6 @@ API_KEY_RECORDS: Dict[str, Dict[str, Any]] = {
 # mcp_live-kid_bob_001-S3cr3tBob
 
 
-# ---- verifier ---------------------------------------------------------------
 class ApiKeyVerifier(TokenVerifier):
     """
     Accepts API keys in Authorization: Bearer mcp_live_<key_id>_<secret>
@@ -72,7 +60,6 @@ class ApiKeyVerifier(TokenVerifier):
         self.api_key_dict = api_key_dict
 
     async def verify_token(self, token: str) -> Optional[AccessToken]:
-        # print(f"Verifying token: {token}")
         try:
             prefix, key_id, secret = token.split("-")
             # print(f"Prefix: {prefix}, Key ID: {key_id}, Secret: {secret}")
@@ -87,11 +74,9 @@ class ApiKeyVerifier(TokenVerifier):
         if rec.get("expires_at") and rec["expires_at"] < datetime.now(timezone.utc):
             return None
 
-        # constant-time bcrypt verification
         if not bcrypt.checkpw(secret.encode(), rec["hashed_secret"]):
             return None
 
-        # Build an AccessToken with claims FastMCP can pass to your tools
         return AccessToken(
             token=token,
             client_id=rec["user_id"],
@@ -100,9 +85,6 @@ class ApiKeyVerifier(TokenVerifier):
             resource=None,
             claims={"key_id": key_id, **rec.get("metadata", {})},
         )
-
-
-# ---- middleware -------------------------------------------------------------
 
 
 class RequireHeadersMiddleware(BaseHTTPMiddleware):
@@ -129,15 +111,15 @@ class RequireHeadersMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         for header in self.required_headers:
-            if not request.headers.get(header):
+            value = request.headers.get(header)
+            if header.lower() == USER_EMAIL_HEADER.lower():
+                print(f"{USER_EMAIL_HEADER}: {value!r}", flush=True)
+            if not value:
                 return JSONResponse(
                     {"error": f"Missing required header '{header}'"},
                     status_code=401,
                 )
         return await call_next(request)
-
-
-# ---- server -----------------------------------------------------------------
 
 
 def make_many_tools(mcp: FastMCP) -> None:

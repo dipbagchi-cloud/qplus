@@ -14,15 +14,16 @@ import pytest
 
 from onyx.connectors.exceptions import ConnectorValidationError
 from onyx.connectors.web import connector as web_connector
-from onyx.connectors.web.connector import check_internet_connection
-from onyx.connectors.web.connector import extract_urls_from_sitemap
-from onyx.connectors.web.connector import WEB_CONNECTOR_VALID_SETTINGS
-from onyx.connectors.web.connector import WebConnector
+from onyx.connectors.web.config import WEB_CONNECTOR_VALID_SETTINGS
+from onyx.connectors.web.connector import (
+    WebConnector,
+    check_internet_connection,
+    extract_urls_from_sitemap,
+)
 from onyx.server.security.models import SSRFProtectionLevel
 
 LOOPBACK_URL = "http://127.0.0.1:9999/ssrf-poc"
 PRIVATE_URL = "http://10.0.0.5/internal"
-# Cloud metadata endpoint (link-local).
 METADATA_URL = "http://169.254.169.254/latest/meta-data/"
 
 

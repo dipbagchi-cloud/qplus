@@ -1,41 +1,41 @@
-import React from "react";
-import { cn } from "@opal/utils";
+import { NavLink } from "@opal/navigation";
+import { Section } from "@opal/layouts";
+import React, { useState } from "react";
+import { cn, richNodes } from "@opal/utils";
 import type { IconProps } from "@opal/types";
-import Text from "@/refresh-components/texts/Text";
-import Truncated from "@/refresh-components/texts/Truncated";
-import Link from "next/link";
+import { Text, Tooltip, type TextFont } from "@opal/components";
+import { useOverflow } from "@opal/hooks";
 import type { Route } from "next";
-import { Section } from "@/layouts/general-layouts";
 import type { WithoutStyles } from "@opal/types";
 
-const buttonClassNames = {
+const rowClassNames = {
   main: {
-    normal: "line-item-button-main",
-    emphasized: "line-item-button-main-emphasized",
+    normal: "line-item-row-main",
+    emphasized: "line-item-row-main-emphasized",
   },
   strikethrough: {
-    normal: "line-item-button-strikethrough",
-    emphasized: "line-item-button-strikethrough-emphasized",
+    normal: "line-item-row-strikethrough",
+    emphasized: "line-item-row-strikethrough-emphasized",
   },
   disabled: {
-    normal: "line-item-button-disabled",
-    emphasized: "line-item-button-disabled-emphasized",
+    normal: "line-item-row-disabled",
+    emphasized: "line-item-row-disabled-emphasized",
   },
   danger: {
-    normal: "line-item-button-danger",
-    emphasized: "line-item-button-danger-emphasized",
+    normal: "line-item-row-danger",
+    emphasized: "line-item-row-danger-emphasized",
   },
   action: {
-    normal: "line-item-button-action",
-    emphasized: "line-item-button-action-emphasized",
+    normal: "line-item-row-action",
+    emphasized: "line-item-row-action-emphasized",
   },
   muted: {
-    normal: "line-item-button-muted",
-    emphasized: "line-item-button-muted-emphasized",
+    normal: "line-item-row-muted",
+    emphasized: "line-item-row-muted-emphasized",
   },
   skeleton: {
-    normal: "line-item-button-skeleton",
-    emphasized: "line-item-button-skeleton-emphasized",
+    normal: "line-item-row-skeleton",
+    emphasized: "line-item-row-skeleton-emphasized",
   },
 } as const;
 
@@ -48,6 +48,17 @@ const textClassNames = {
   muted: "line-item-text-muted",
   skeleton: "line-item-text-skeleton",
 } as const;
+
+// Label fonts per variant. The variant classes above only set the color.
+const textFonts: Record<keyof typeof textClassNames, TextFont> = {
+  main: "main-ui-muted",
+  strikethrough: "main-ui-muted",
+  disabled: "main-ui-muted",
+  danger: "main-ui-muted",
+  action: "main-ui-action",
+  muted: "main-ui-body",
+  skeleton: "secondary-body",
+};
 
 const iconClassNames = {
   main: "line-item-icon-main",
@@ -69,7 +80,6 @@ export interface LineItemProps extends Omit<
    * (e.g. Radix Select.Item) to avoid nested focus targets.
    */
   interactive?: boolean;
-  // line-item variants
   strikethrough?: boolean;
   disabled?: boolean;
   danger?: boolean;
@@ -77,7 +87,6 @@ export interface LineItemProps extends Omit<
   muted?: boolean;
   skeleton?: boolean;
 
-  // modifier (makes the background more pronounced when selected).
   emphasized?: boolean;
 
   selected?: boolean;
@@ -122,7 +131,7 @@ export interface LineItemProps extends Omit<
  * </LineItem>
  *
  * // With right content
- * <LineItem icon={SvgKey} rightChildren={<Text as="p" text03>⌘K</Text>}>
+ * <LineItem icon={SvgKey} rightChildren={<Text as="p" color="text-03">⌘K</Text>}>
  *   Keyboard Shortcuts
  * </LineItem>
  *
@@ -185,6 +194,10 @@ export default function LineItem({
 
   const emphasisKey = emphasized ? "emphasized" : "normal";
 
+  // `overflowTooltip` takes only strings, so rich labels measure their own clamp.
+  const [richLabel, setRichLabel] = useState<HTMLElement | null>(null);
+  const richLabelOverflowing = useOverflow(richLabel);
+
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (disabled) {
       e.preventDefault();
@@ -226,23 +239,26 @@ export default function LineItem({
     props.onKeyUp?.(e);
   };
 
-  const content = (
-    <div
-      ref={ref}
-      role={interactive ? "button" : undefined}
-      tabIndex={interactive ? 0 : undefined}
-      aria-disabled={disabled || undefined}
-      className={cn(
-        "flex flex-row w-full items-start p-2 rounded-08 group/LineItem gap-2",
-        children && description ? "items-start" : "items-center",
-        buttonClassNames[variant][emphasisKey]
-      )}
-      data-selected={selected}
-      {...props}
-      onClick={handleClick}
-      onKeyDown={handleKeyDown}
-      onKeyUp={handleKeyUp}
-    >
+  const rowClassName = cn(
+    "flex flex-row w-full items-start p-2 rounded-08 group/LineItem gap-2",
+    children && description ? "items-start" : "items-center",
+    interactive && (disabled ? "cursor-not-allowed" : "cursor-pointer"),
+    rowClassNames[variant][emphasisKey]
+  );
+
+  const rowProps = {
+    ref,
+    "aria-disabled": disabled || undefined,
+    className: rowClassName,
+    "data-selected": selected,
+    ...props,
+    onClick: handleClick,
+    onKeyDown: handleKeyDown,
+    onKeyUp: handleKeyUp,
+  };
+
+  const body = (
+    <>
       {Icon && (
         <div
           className={cn(
@@ -258,13 +274,37 @@ export default function LineItem({
       <Section alignItems="start" gap={0}>
         {children ? (
           <>
-            <Section flexDirection="row" gap={0.5}>
-              <Truncated
-                mainUiMuted
-                className={cn("text-left w-full", textClassNames[variant])}
-              >
-                {children}
-              </Truncated>
+            <Section flexDirection="row" gap={2}>
+              <div className={cn("w-full min-w-0", textClassNames[variant])}>
+                {typeof children === "string" ? (
+                  <Text
+                    maxLines={1}
+                    overflowTooltip
+                    as="p"
+                    font={textFonts[variant]}
+                    color="inherit"
+                  >
+                    {children}
+                  </Text>
+                ) : (
+                  <Tooltip
+                    tooltip={children}
+                    suppressed={!richLabelOverflowing}
+                    side="top"
+                    align="start"
+                  >
+                    <Text
+                      as="p"
+                      font={textFonts[variant]}
+                      color="inherit"
+                      maxLines={1}
+                      ref={setRichLabel}
+                    >
+                      {richNodes(children)}
+                    </Text>
+                  </Tooltip>
+                )}
+              </div>
               {rightChildren && (
                 <Section alignItems="end" width="fit">
                   {rightChildren}
@@ -273,25 +313,55 @@ export default function LineItem({
             </Section>
             {description &&
               (wrapDescription ? (
-                <Text as="p" secondaryBody text03 className="text-left w-full">
-                  {description}
-                </Text>
+                <div className="w-full">
+                  <Text
+                    as="p"
+                    font="secondary-body"
+                    color="text-03"
+                    textPosition="text-start"
+                  >
+                    {description}
+                  </Text>
+                </div>
               ) : (
-                <Truncated secondaryBody text03 className="text-left w-full">
-                  {description}
-                </Truncated>
+                <div className="w-full min-w-0">
+                  <Text
+                    maxLines={1}
+                    overflowTooltip
+                    as="p"
+                    font="secondary-body"
+                    color="text-03"
+                  >
+                    {description}
+                  </Text>
+                </div>
               ))}
           </>
         ) : description ? (
-          <Section flexDirection="row" gap={0.5}>
+          <Section flexDirection="row" gap={2}>
             {wrapDescription ? (
-              <Text as="p" secondaryBody text03 className="text-left w-full">
-                {description}
-              </Text>
+              <div className="w-full">
+                <Text
+                  as="p"
+                  font="secondary-body"
+                  color="text-03"
+                  textPosition="text-start"
+                >
+                  {description}
+                </Text>
+              </div>
             ) : (
-              <Truncated secondaryBody text03 className="text-left w-full">
-                {description}
-              </Truncated>
+              <div className="w-full min-w-0">
+                <Text
+                  maxLines={1}
+                  overflowTooltip
+                  as="p"
+                  font="secondary-body"
+                  color="text-03"
+                >
+                  {description}
+                </Text>
+              </div>
             )}
             {rightChildren && (
               <Section alignItems="end" width="fit">
@@ -301,13 +371,23 @@ export default function LineItem({
           </Section>
         ) : null}
       </Section>
+    </>
+  );
+
+  const content = interactive ? (
+    <div role="button" tabIndex={0} {...rowProps}>
+      {body}
+    </div>
+  ) : (
+    <div role="presentation" {...rowProps}>
+      {body}
     </div>
   );
 
   if (!href) return content;
   return (
-    <Link href={href as Route} rel={rel} target={target}>
+    <NavLink href={href as Route} rel={rel} target={target}>
       {content}
-    </Link>
+    </NavLink>
   );
 }

@@ -106,7 +106,7 @@ func TestFinishAgentMultiline(t *testing.T) {
 
 	e := v.entries[1]
 	plain := stripANSI(e.rendered)
-	// Glamour may merge or reformat lines; just check content is present
+	// The markdown renderer may reformat blank lines; just check content is present
 	if !strings.Contains(plain, "Line one") {
 		t.Errorf("expected 'Line one' in rendered, got %q", plain)
 	}
@@ -278,12 +278,10 @@ func TestStreamMarkdownRendersOnThrottle(t *testing.T) {
 	if !strings.Contains(plain, "bold text") {
 		t.Errorf("expected rendered to contain 'bold text', got %q", plain)
 	}
-	// Should not contain raw markdown asterisks
 	if strings.Contains(plain, "**") {
 		t.Errorf("expected markdown to be rendered (no **), got %q", plain)
 	}
 
-	// Second token within throttle window: should NOT re-render
 	v.lastRenderTime = time.Now() // simulate recent render
 	prevRendered := v.streamRendered
 	v.appendToken(" more")
@@ -312,7 +310,6 @@ func TestStreamMarkdownDisabledNoRender(t *testing.T) {
 		t.Error("expected no streamRendered when streamMarkdown is disabled")
 	}
 
-	// View should show raw markdown
 	view := v.view(10)
 	plain := stripANSI(view)
 	if !strings.Contains(plain, "**bold**") {
@@ -327,7 +324,6 @@ func TestStreamMarkdownViewUsesRendered(t *testing.T) {
 
 	view := v.view(10)
 	plain := stripANSI(view)
-	// Should show rendered content, not raw **formatted**
 	if strings.Contains(plain, "**") {
 		t.Errorf("expected rendered markdown in view (no **), got %q", plain)
 	}
@@ -344,12 +340,28 @@ func TestStreamMarkdownResetOnStart(t *testing.T) {
 	v.appendToken("first")
 	v.finishAgent()
 
-	// Start second stream - state should be clean
 	v.startAgent()
 	if v.streamRendered != "" {
 		t.Error("expected streamRendered cleared on startAgent")
 	}
 	if v.lastRenderLen != 0 {
 		t.Error("expected lastRenderLen reset on startAgent")
+	}
+}
+
+func TestAgentMessageStripsControlSequences(t *testing.T) {
+	v := newViewport(80, true)
+	v.startAgent()
+	v.appendToken("safe \x1b]52;c;cm0gLXJm")
+	v.appendToken("\x07answer\x1b[2J")
+	v.finishAgent()
+
+	for _, e := range v.entries {
+		if strings.Contains(e.content, "\x1b") || strings.Contains(e.content, "\x07") {
+			t.Errorf("entry content keeps control bytes: %q", e.content)
+		}
+		if strings.Contains(e.rendered, "\x1b]") || strings.Contains(e.rendered, "\x07") {
+			t.Errorf("rendered entry keeps an OSC sequence: %q", e.rendered)
+		}
 	}
 }

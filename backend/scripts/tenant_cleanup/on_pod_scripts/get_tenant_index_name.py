@@ -10,8 +10,7 @@ Usage:
 import json
 import sys
 
-from onyx.db.engine.sql_engine import get_session_with_tenant
-from onyx.db.engine.sql_engine import SqlEngine
+from onyx.db.engine.sql_engine import SqlEngine, get_session_with_tenant
 from onyx.db.search_settings import get_current_search_settings
 
 
@@ -42,9 +41,7 @@ if __name__ == "__main__":
 
     result = get_tenant_index_name(tenant_id)
 
-    # Output result as JSON to stdout for easy parsing
     print(json.dumps(result))
 
-    # Exit with error code if failed
     if result["status"] == "error":
         sys.exit(1)

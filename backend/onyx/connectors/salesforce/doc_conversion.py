@@ -1,27 +1,24 @@
 import re
-from typing import Any
-from typing import cast
+from typing import Any, cast
 
 from onyx.configs.constants import DocumentSource
 from onyx.connectors.cross_connector_utils.miscellaneous_utils import time_str_to_utc
-from onyx.connectors.models import BasicExpertInfo
-from onyx.connectors.models import Document
-from onyx.connectors.models import ImageSection
-from onyx.connectors.models import TextSection
+from onyx.connectors.models import BasicExpertInfo, Document, ImageSection, TextSection
 from onyx.connectors.salesforce.onyx_salesforce import OnyxSalesforce
 from onyx.connectors.salesforce.sqlite_functions import OnyxSalesforceSQLite
-from onyx.connectors.salesforce.utils import ID_FIELD
-from onyx.connectors.salesforce.utils import MODIFIED_FIELD
-from onyx.connectors.salesforce.utils import NAME_FIELD
-from onyx.connectors.salesforce.utils import SalesforceObject
+from onyx.connectors.salesforce.utils import (
+    CREATED_FIELD,
+    ID_FIELD,
+    MODIFIED_FIELD,
+    NAME_FIELD,
+    SalesforceObject,
+)
 from onyx.utils.logger import setup_logger
 
 logger = setup_logger()
 
 ID_PREFIX = "SALESFORCE_"
 
-# All of these types of keys are handled by specific fields in the doc
-# conversion process (E.g. URLs) or are not useful for the user (E.g. UUIDs)
 _SF_JSON_FILTER = r"Id$|Date$|stamp$|url$"
 
 
@@ -51,7 +48,6 @@ def _clean_salesforce_dict(data: dict | list) -> dict | list:
         filtered_dict = {}
         for key, value in data.items():
             if not re.search(_SF_JSON_FILTER, key, re.IGNORECASE):
-                # remove the custom object indicator for display
                 if "__c" in key:
                     key = key[:-3]
                 if isinstance(value, (dict, list)):
@@ -105,8 +101,7 @@ def _json_to_natural_language(data: dict | list, indent: int = 0) -> str:
             else:
                 result.append(f"{indent_str}{key}: {value}")
     elif isinstance(data, list):
-        for item in data:
-            result.append(_json_to_natural_language(item, indent + 2))
+        result.extend(_json_to_natural_language(item, indent + 2) for item in data)
 
     return "\n".join(result)
 
@@ -114,9 +109,6 @@ def _json_to_natural_language(data: dict | list, indent: int = 0) -> str:
 def _extract_section(salesforce_object_data: dict[str, Any], link: str) -> TextSection:
     """Converts a dict to a TextSection"""
 
-    # Extract text from a Salesforce API response dictionary by:
-    # 1. Cleaning the dictionary
-    # 2. Converting the cleaned dictionary to natural language
     processed_dict = _clean_salesforce_dict(salesforce_object_data)
     natural_language_for_dict = _json_to_natural_language(processed_dict)
 
@@ -146,7 +138,6 @@ def _extract_primary_owner(
         display_name=user_data.get(NAME_FIELD),
     )
 
-    # Check if all fields are None
     if (
         expert_info.first_name is None
         and expert_info.last_name is None
@@ -170,6 +161,8 @@ def convert_sf_query_result_to_doc(
 
     base_url = f"https://{sf_client.sf_instance}"
     extracted_doc_updated_at = time_str_to_utc(record[MODIFIED_FIELD])
+    created_date = record.get(CREATED_FIELD)
+    extracted_doc_created_at = time_str_to_utc(created_date) if created_date else None
     extracted_semantic_identifier = record.get(NAME_FIELD) or record.get(
         ID_FIELD, "Unknown Object"
     )
@@ -194,6 +187,7 @@ def convert_sf_query_result_to_doc(
         source=DocumentSource.SALESFORCE,
         semantic_identifier=extracted_semantic_identifier,
         doc_updated_at=extracted_doc_updated_at,
+        doc_created_at=extracted_doc_created_at,
         primary_owners=primary_owner_list,
         metadata={},
     )
@@ -211,6 +205,8 @@ def convert_sf_object_to_doc(
     onyx_salesforce_id = f"{ID_PREFIX}{salesforce_id}"
     base_url = f"https://{sf_instance}"
     extracted_doc_updated_at = time_str_to_utc(object_dict[MODIFIED_FIELD])
+    created_date = object_dict.get(CREATED_FIELD)
+    extracted_doc_created_at = time_str_to_utc(created_date) if created_date else None
     extracted_semantic_identifier = object_dict.get(NAME_FIELD) or object_dict.get(
         ID_FIELD, "Unknown Object"
     )
@@ -237,6 +233,7 @@ def convert_sf_object_to_doc(
         source=DocumentSource.SALESFORCE,
         semantic_identifier=extracted_semantic_identifier,
         doc_updated_at=extracted_doc_updated_at,
+        doc_created_at=extracted_doc_created_at,
         primary_owners=primary_owner_list,
         metadata={},
     )

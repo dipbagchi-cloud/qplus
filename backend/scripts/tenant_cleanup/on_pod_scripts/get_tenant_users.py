@@ -15,8 +15,7 @@ import sys
 
 from sqlalchemy import select
 
-from onyx.db.engine.sql_engine import get_session_with_tenant
-from onyx.db.engine.sql_engine import SqlEngine
+from onyx.db.engine.sql_engine import SqlEngine, get_session_with_tenant
 from onyx.db.models import User
 
 
@@ -46,7 +45,6 @@ def get_tenant_users(tenant_id: str) -> dict:
     except Exception as e:
         error_msg = str(e)
         print(f"Error fetching users: {error_msg}", file=sys.stderr)
-        # Check if it's a schema not found error
         if "does not exist" in error_msg:
             return {
                 "status": "not_found",

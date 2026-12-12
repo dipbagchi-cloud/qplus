@@ -1,8 +1,8 @@
 import math
-from datetime import datetime
-from datetime import timezone
+from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 
+from onyx.utils.datetime import datetime_to_utc
 from onyx.utils.logger import setup_logger
 
 logger = setup_logger()
@@ -34,7 +34,6 @@ def parse_retry_after_seconds(value: str | None) -> float | None:
     if seconds is not None:
         return max(seconds, 0.0) if math.isfinite(seconds) else None
 
-    # HTTP-date form.
     try:
         retry_at = parsedate_to_datetime(text)
     except (TypeError, ValueError):
@@ -47,8 +46,7 @@ def parse_retry_after_seconds(value: str | None) -> float | None:
 
     # parsedate_to_datetime returns a naive datetime when the date carries no
     # timezone; RFC dates are GMT, so treat that as UTC.
-    if retry_at.tzinfo is None:
-        retry_at = retry_at.replace(tzinfo=timezone.utc)
+    retry_at = datetime_to_utc(retry_at)
 
     delta_seconds = (retry_at - datetime.now(timezone.utc)).total_seconds()
     return max(delta_seconds, 0.0)

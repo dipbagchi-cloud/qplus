@@ -4,11 +4,9 @@ import { Button, Pagination, SelectButton } from "@opal/components";
 import { Text } from "@opal/components";
 import { useTableSize } from "@opal/components/table/TableSizeContext";
 import { SvgEye, SvgXCircle } from "@opal/icons";
-import type { ReactNode } from "react";
-
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
+import { richNodes } from "@opal/utils";
+import { useOpalStrings, type OpalStrings } from "@opal/strings";
+import { Children, type ReactNode } from "react";
 
 type SelectionState = "none" | "partial" | "all";
 
@@ -77,21 +75,20 @@ interface FooterSummaryModeProps {
  */
 export type FooterProps = FooterSelectionModeProps | FooterSummaryModeProps;
 
-// ---------------------------------------------------------------------------
-// Footer
-// ---------------------------------------------------------------------------
-
 function getSelectionMessage(
   state: SelectionState,
   multi: boolean,
   count: number,
-  isViewingSelected: boolean
+  isViewingSelected: boolean,
+  strings: OpalStrings
 ): string {
   if (state === "none" && !isViewingSelected) {
-    return multi ? "Select items to continue" : "Select an item to continue";
+    return multi
+      ? strings.selectItemsToContinue
+      : strings.selectAnItemToContinue;
   }
-  if (!multi) return "Item selected";
-  return `${count} item${count !== 1 ? "s" : ""} selected`;
+  if (!multi) return strings.singleItemSelected;
+  return strings.selectedItemCount(count);
 }
 
 /**
@@ -101,13 +98,12 @@ function getSelectionMessage(
  */
 export default function Footer(props: FooterProps) {
   const resolvedSize = useTableSize();
-  const isSmall = resolvedSize === "md";
+  const isSmall = resolvedSize === 2.25;
   return (
     <div
       className="table-footer flex w-full items-center justify-between border-t border-border-01"
       data-size={resolvedSize}
     >
-      {/* Left side */}
       <div className="flex items-center gap-1 px-1">
         {props.mode === "selection" ? (
           <SelectionLeft
@@ -133,7 +129,6 @@ export default function Footer(props: FooterProps) {
         )}
       </div>
 
-      {/* Right side */}
       <div className="flex items-center gap-2 px-1 py-2">
         {props.mode === "selection" ? (
           <Pagination
@@ -159,10 +154,6 @@ export default function Footer(props: FooterProps) {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Footer — left-side content
-// ---------------------------------------------------------------------------
-
 interface SelectionLeftProps {
   selectionState: SelectionState;
   multiSelect: boolean;
@@ -182,14 +173,15 @@ function SelectionLeft({
   onClear,
   isSmall,
 }: SelectionLeftProps) {
+  const strings = useOpalStrings();
   const message = getSelectionMessage(
     selectionState,
     multiSelect,
     selectedCount,
-    isViewingSelected
+    isViewingSelected,
+    strings
   );
   const hasSelection = selectionState !== "none";
-  // Show buttons when items are selected OR when the view filter is active
   const showActions = hasSelection || isViewingSelected;
 
   return (
@@ -217,7 +209,7 @@ function SelectionLeft({
               icon={SvgEye}
               state={isViewingSelected ? "selected" : "empty"}
               onClick={onView}
-              tooltip="View selected"
+              tooltip={strings.viewSelected}
               size={isSmall ? "sm" : "md"}
             />
           )}
@@ -225,7 +217,7 @@ function SelectionLeft({
             <Button
               icon={SvgXCircle}
               onClick={onClear}
-              tooltip="Deselect all"
+              tooltip={strings.deselectAll}
               size={isSmall ? "sm" : "md"}
               prominence="tertiary"
             />
@@ -251,22 +243,21 @@ function SummaryLeft({
   units,
   isSmall,
 }: SummaryLeftProps) {
+  const strings = useOpalStrings();
   const suffix = units ? ` ${units}` : "";
-  const bodyFont = isSmall ? "secondary-body" : "main-ui-muted";
-  const monoFont = isSmall ? "secondary-mono" : "main-ui-mono";
+  const font = isSmall ? "secondary-body" : "main-ui-body";
+  // One text run, so words keep normal spacing. The range is an LTR isolate
+  // so "1–10" keeps its digit order in RTL copy.
+  const summary = strings.showing(
+    <bdi key="range" dir="ltr">
+      {`${strings.formatNumber(rangeStart)}–${strings.formatNumber(rangeEnd)}`}
+    </bdi>,
+    `${strings.formatNumber(totalItems)}${suffix}`
+  );
   return (
     <div className="flex flex-row items-center w-fit h-fit px-1">
-      <Text font={bodyFont} color="text-03">
-        {`Showing `}
-      </Text>
-      <Text font={monoFont} color="text-03">
-        {`${rangeStart}~${rangeEnd}`}
-      </Text>
-      <Text font={bodyFont} color="text-03">
-        {` of `}
-      </Text>
-      <Text font={monoFont} color="text-03">
-        {`${totalItems}${suffix}`}
+      <Text font={font} color="text-03">
+        {richNodes(Children.toArray(summary))}
       </Text>
     </div>
   );

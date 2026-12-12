@@ -1,0 +1,23 @@
+@reference "#reference.css";
+
+.opal-collapsible {
+  @apply flex flex-col w-full;
+}
+
+.opal-collapsible-header {
+  @apply w-full cursor-pointer select-none;
+}
+
+.opal-collapsible-header[data-disabled] {
+  @apply cursor-not-allowed;
+}
+
+.opal-collapsible-header-content {
+  @apply flex-1 min-w-0;
+}
+
+/* Keyboard focus on the fold button shows as its hover state, not the
+   browser ring. Other header controls keep their ring. */
+.opal-collapsible-fold .interactive:focus-visible {
+  outline: none;
+}

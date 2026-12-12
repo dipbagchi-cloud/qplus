@@ -5,46 +5,24 @@ import useSWR from "swr";
 import { errorHandlingFetcher } from "@/lib/fetcher";
 import { NEXT_PUBLIC_CLOUD_ENABLED } from "@/lib/constants";
 import { SWR_KEYS } from "@/lib/swr-keys";
-import { AccountType, UserStatus } from "@/lib/types";
-import type { UserRole, InvitedUserSnapshot } from "@/lib/types";
-import type {
-  UserRow,
-  UserGroupInfo,
-} from "@/refresh-pages/admin/UsersPage/interfaces";
-
-// ---------------------------------------------------------------------------
-// Backend response shape (GET /manage/users/accepted/all)
-// ---------------------------------------------------------------------------
-
-interface FullUserSnapshot {
-  id: string;
-  email: string;
-  role: UserRole;
-  account_type: AccountType;
-  is_active: boolean;
-  password_configured: boolean;
-  personal_name: string | null;
-  created_at: string;
-  updated_at: string;
-  groups: UserGroupInfo[];
-  is_scim_synced: boolean;
-}
-
-// ---------------------------------------------------------------------------
-// Converters
-// ---------------------------------------------------------------------------
+import { UserStatus } from "@/lib/types";
+import type { InvitedUserSnapshot } from "@/lib/types";
+import type { FullUserSnapshot, UserRow } from "@/views/admin/UsersPage/types";
 
 function toUserRow(snapshot: FullUserSnapshot): UserRow {
   return {
     id: snapshot.id,
     email: snapshot.email,
-    role: snapshot.role,
+    account_type: snapshot.account_type,
+    is_admin: snapshot.is_admin,
     status: snapshot.is_active ? UserStatus.ACTIVE : UserStatus.INACTIVE,
     is_active: snapshot.is_active,
     is_scim_synced: snapshot.is_scim_synced,
     personal_name: snapshot.personal_name,
+    profile_image_file_id: snapshot.profile_image_file_id,
     created_at: snapshot.created_at,
     updated_at: snapshot.updated_at,
+    last_active: snapshot.last_active ?? null,
     groups: snapshot.groups,
   };
 }
@@ -56,20 +34,19 @@ function emailToUserRow(
   return {
     id: null,
     email,
-    role: null,
+    account_type: null,
+    is_admin: false,
     status,
     is_active: false,
     is_scim_synced: false,
     personal_name: null,
+    profile_image_file_id: null,
     created_at: null,
     updated_at: null,
+    last_active: null,
     groups: [],
   };
 }
-
-// ---------------------------------------------------------------------------
-// Hook
-// ---------------------------------------------------------------------------
 
 export default function useAdminUsers() {
   const {

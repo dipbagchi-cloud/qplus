@@ -1,55 +1,56 @@
-// SessionManager — the single orchestration point for the mobile session
-// lifecycle: acquiring the Bearer token (login), revoking it (logout), keeping
-// it fresh (refresh — single-flight), and reading the current valid token.
-//
-// It composes the lower-level seams: `apiFetch` (HTTP), `tokenStore` (keychain),
-// the TanStack query cache + MMKV persister (PII purge), and `useSession`
-// (coarse status). All session mutations go through here so the
-// token-and-cache invariants live in one place. Endpoints come from the mobile
-// bearer gateway shipped in PR1 (`backend/onyx/server/auth/mobile.py`).
+import { runBrowserSso } from "@/api/auth/browserSso";
+import type { ProviderDescriptor } from "@/api/auth/providers";
 import { apiFetch } from "@/api/client";
-import { getToken, setToken } from "@/api/auth/tokenStore";
+import {
+  getInFlightRefresh,
+  setInFlightRefresh,
+} from "@/api/auth/refreshState";
+import { setToken } from "@/api/auth/tokenStore";
 import { isAuthError } from "@/api/errors";
+import { useToolQuestionUi } from "@/chat/toolQuestions";
+import { toast } from "@/hooks/useToast";
 import { persister, queryClient } from "@/query/client";
-import { useSession } from "@/state/session";
+import { getStoredServerUrl, useSession } from "@/state/session";
+import { useUserFileStore } from "@/state/userFileStore";
 
-// fastapi-users BearerTransport login/refresh response shape.
 export interface BearerTokenResponse {
   access_token: string;
   token_type: string;
 }
 
-// V1 supports only email/password. PR5 widens this union with a `browser`
-// variant routed through `runBrowserSso` (system-browser PKCE flow).
-export type LoginMethod = {
-  kind: "password";
-  email: string;
-  password: string;
-};
+export type LoginMethod =
+  | { kind: "password"; email: string; password: string }
+  | { kind: "browser"; provider: ProviderDescriptor };
 
-const LOGIN_PATH = "/api/auth/mobile/login";
-const REFRESH_PATH = "/api/auth/mobile/refresh";
-const LOGOUT_PATH = "/api/auth/mobile/logout";
+const LOGIN_PATH = "/auth/mobile/login";
+const REFRESH_PATH = "/auth/mobile/refresh";
+const LOGOUT_PATH = "/auth/mobile/logout";
+const SSO_EXCHANGE_PATH = "/auth/mobile/sso/exchange";
+// Shared (non-mobile) route; only creates the user, mints no token.
+const REGISTER_PATH = "/auth/register";
 
-// Monotonic session generation, bumped whenever the identity changes (login or
-// a local clear). An in-flight refresh captures this when it starts and only
-// applies its result if it's unchanged — so a refresh that resolves *after* a
-// logout / re-login can't resurrect a cleared session or cross-contaminate a
-// new one. (The single-flight guard below only dedupes concurrent refreshes; it
-// does nothing to order a refresh against login/logout — that's what this is for.)
+// Bumped on every identity change; a late refresh applies its result only if unchanged, so it can't resurrect a logged-out session.
 let sessionEpoch = 0;
 
-// Drop every trace of the in-memory + on-disk query cache. Done on both login
-// and logout so a new identity can never read a previous user's cached data
-// (e.g. if the prior session ended by token expiry rather than explicit logout).
+/*
+ * The epoch alone can't see an instance switch: the connect screen swaps the stored server URL
+ * without touching it, while `setToken` derives its keychain key from whatever URL is current when
+ * it writes. A refresh that outlived the switch would file the old instance's bearer under the new
+ * one's key, and every later request would hand that bearer to a different server.
+ */
+function sameSession(epoch: number, serverUrl: string | null): boolean {
+  return sessionEpoch === epoch && getStoredServerUrl() === serverUrl;
+}
+
+// userFileStore and the question answers keep data outside the Query cache, so clearing that cache alone would leak the prior user's data.
 async function purgeCache(): Promise<void> {
   queryClient.clear();
+  useUserFileStore.getState().reset();
+  useToolQuestionUi.getState().reset();
+  toast.clearAll();
   await persister.removeClient();
 }
 
-// fastapi-users `/login` expects an OAuth2 password form (`username`/`password`),
-// not JSON. URLSearchParams is sent as-is by `apiFetch` with the correct
-// `application/x-www-form-urlencoded` content type.
 function passwordForm(email: string, password: string): URLSearchParams {
   const form = new URLSearchParams();
   form.set("username", email);
@@ -57,105 +58,146 @@ function passwordForm(email: string, password: string): URLSearchParams {
   return form;
 }
 
-export async function login(method: LoginMethod): Promise<void> {
-  const res = await apiFetch<BearerTokenResponse>(LOGIN_PATH, {
-    method: "POST",
-    auth: false, // no token yet
-    body: passwordForm(method.email, method.password),
-  });
-  sessionEpoch += 1; // new identity → invalidate any in-flight refresh
-  // Install the new token BEFORE purging so any query that fires during the
-  // purge reads the *new* identity's token, never the prior user's (which would
-  // repopulate the just-cleared cache with the wrong identity's data).
-  await setToken(res.access_token);
+async function installSession(accessToken: string): Promise<void> {
+  sessionEpoch += 1;
+  // Install the new token before purging, else a query firing mid-purge repopulates the cache with the prior user's data.
+  await setToken(accessToken);
   await purgeCache();
   useSession.getState().setStatus("authed");
 }
 
-// Wipe the session locally: keychain token, in-memory cache, persisted snapshot,
-// and status. Used by logout and on an irrecoverable refresh failure.
+async function passwordLogin(email: string, password: string): Promise<string> {
+  const res = await apiFetch<BearerTokenResponse>(LOGIN_PATH, {
+    method: "POST",
+    auth: false,
+    body: passwordForm(email, password),
+  });
+  return res.access_token;
+}
+
+// Verifier rides only this TLS exchange, never the deep link.
+async function browserLogin(provider: ProviderDescriptor): Promise<string> {
+  const { code, codeVerifier } = await runBrowserSso(provider);
+  const res = await apiFetch<BearerTokenResponse>(SSO_EXCHANGE_PATH, {
+    method: "POST",
+    auth: false,
+    body: { code, code_verifier: codeVerifier },
+  });
+  return res.access_token;
+}
+
+export async function login(method: LoginMethod): Promise<void> {
+  const accessToken =
+    method.kind === "password"
+      ? await passwordLogin(method.email, method.password)
+      : await browserLogin(method.provider);
+  await installSession(accessToken);
+}
+
+// The account exists (auto-login failed, e.g. email verification required), so the UI must say "sign in", not "signup failed".
+export class PostRegisterLoginError extends Error {
+  readonly loginError: unknown;
+  constructor(loginError: unknown) {
+    super("Account created but automatic sign-in failed");
+    this.name = "PostRegisterLoginError";
+    this.loginError = loginError;
+  }
+}
+
+export async function register(params: {
+  email: string;
+  password: string;
+}): Promise<void> {
+  await apiFetch<unknown>(REGISTER_PATH, {
+    method: "POST",
+    auth: false,
+    body: { email: params.email, password: params.password },
+  });
+  try {
+    await login({
+      kind: "password",
+      email: params.email,
+      password: params.password,
+    });
+  } catch (loginError) {
+    throw new PostRegisterLoginError(loginError);
+  }
+}
+
 export async function clearLocalSession(): Promise<void> {
-  sessionEpoch += 1; // invalidate any in-flight refresh so it can't resurrect us
+  sessionEpoch += 1;
   await setToken(null);
   await purgeCache();
   useSession.getState().setStatus("anon");
 }
 
 export async function logout(): Promise<void> {
-  // Best-effort server-side revocation; the local wipe runs regardless so a
-  // network failure can't strand the user half-logged-out.
   try {
     await apiFetch<void>(LOGOUT_PATH, { method: "POST" });
   } catch (err) {
-    // Log so a failed revocation stays traceable, then fall through to the
-    // local wipe — the on-device token is cleared regardless of the outcome.
     console.warn("Mobile logout: server-side token revocation failed", err);
   }
   await clearLocalSession();
 }
 
-// Single-flight refresh: concurrent callers share one in-flight request, so a
-// burst of near-simultaneous triggers can't fan out into N refresh calls.
-let inFlightRefresh: Promise<string | null> | null = null;
-
 export function refreshToken(): Promise<string | null> {
-  if (inFlightRefresh) return inFlightRefresh;
+  const pending = getInFlightRefresh();
+  if (pending) return pending;
   const startedEpoch = sessionEpoch;
-  inFlightRefresh = (async () => {
+  const startedServerUrl = getStoredServerUrl();
+  const refresh = (async () => {
     try {
       const res = await apiFetch<BearerTokenResponse>(REFRESH_PATH, {
         method: "POST",
+        // This request *is* the in-flight refresh, so asking for a "valid" token would await its own promise.
+        auth: "stored",
       });
-      // If the session was logged out / replaced while this was in flight,
-      // discard the refreshed token rather than resurrect or mix identities.
-      if (sessionEpoch !== startedEpoch) return null;
+      /*
+       * Logged out, replaced, or pointed at another instance mid-flight: discard rather than mix
+       * identities.
+       */
+      if (!sameSession(startedEpoch, startedServerUrl)) return null;
       await setToken(res.access_token);
       useSession.getState().setStatus("authed");
       return res.access_token;
     } catch (err) {
-      // An auth error means the server already rejected our token
-      // (revoked/expired) — it's unrecoverable, so drop to a clean logged-out
-      // state, but only if this is still the same session (don't clobber one
-      // that already moved on). Transient/network errors are re-thrown so the
-      // caller keeps the existing token and can retry later.
+      // Only an auth error means the token is dead; a transient one re-throws so the caller keeps it.
       if (isAuthError(err)) {
-        if (sessionEpoch === startedEpoch) await clearLocalSession();
+        // Same reasoning: clearing here after a switch would wipe the new instance's session.
+        if (sameSession(startedEpoch, startedServerUrl)) {
+          try {
+            await clearLocalSession();
+          } catch (clearError) {
+            /*
+             * A throw in here escapes the enclosing catch, so it would reach the fire-and-forget
+             * caller as an unlogged rejection with the session half-cleared. The token is dead
+             * either way, so report it and still answer null.
+             */
+            console.warn("Mobile session clear failed", clearError);
+          }
+        }
         return null;
       }
+      /*
+       * Both callers swallow this — the refresh loop drops it, and `getValidToken` falls back to
+       * the stored token — so without a line here a session that dies from repeated failed
+       * refreshes leaves no trace. Logged at the attempt, not at the call sites: one line per
+       * refresh however many requests were waiting on it.
+       */
+      console.warn("Mobile token refresh failed", err);
       throw err;
     } finally {
-      inFlightRefresh = null;
+      setInFlightRefresh(null);
     }
   })();
-  return inFlightRefresh;
+  // Safe after the call: the IIFE can only reach its `finally` on a later microtask.
+  setInFlightRefresh(refresh);
+  return refresh;
 }
 
-// Test-only: reset the module-level session state (epoch + single-flight
-// handle) so each test starts from a known-clean slate. Without this, a test
-// that leaves `inFlightRefresh` non-null would make the next test's
-// `refreshToken()` silently reuse the stale promise. No production callers.
 export function __resetSessionStateForTests(): void {
   sessionEpoch = 0;
-  inFlightRefresh = null;
+  setInFlightRefresh(null);
 }
 
-// Returns a usable Bearer token, or null if none. The V1 session token is an
-// opaque, server-revocable value (not a JWT), so its expiry can't be read
-// client-side; getValidToken therefore returns the stored token as-is and does
-// not pre-emptively refresh. If a refresh is already in flight, callers await it
-// so everyone ends up with the freshest token (single-flight) — but a *transient*
-// refresh failure must not deny them the still-valid stored token, so we fall
-// back to it on a thrown error. Proactive foreground / pre-expiry refresh is
-// driven externally via `refreshToken` (wired to the AppState focus bridge in a
-// later PR).
-export async function getValidToken(): Promise<string | null> {
-  if (inFlightRefresh) {
-    try {
-      return await inFlightRefresh;
-    } catch {
-      // Transient refresh failure (auth failures resolve to null, not throw).
-      return getToken();
-    }
-  }
-  return getToken();
-}
+export { getValidToken } from "@/api/auth/refreshState";

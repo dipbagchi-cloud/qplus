@@ -1,38 +1,54 @@
 """Tests for Canvas connector — client, credentials, conversion."""
 
-from datetime import datetime
-from datetime import timezone
+from datetime import datetime, timezone
 from typing import Any
-from unittest.mock import MagicMock
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
+from ee.onyx.external_permissions.canvas.access import (
+    CanvasCoursePermissionContext,
+    get_announcement_permissions,
+    get_assignment_permissions,
+    get_page_permissions,
+)
+from ee.onyx.external_permissions.canvas.group_sync import (
+    _referenced_group_and_section_ids,
+)
 from onyx.access.models import ExternalAccess
 from onyx.configs.constants import DocumentSource
-from onyx.connectors.canvas.client import CanvasApiClient
-from onyx.connectors.canvas.connector import _in_time_window
-from onyx.connectors.canvas.connector import _parse_canvas_dt
-from onyx.connectors.canvas.connector import _unix_to_canvas_time
-from onyx.connectors.canvas.connector import CanvasConnector
-from onyx.connectors.canvas.connector import CanvasConnectorCheckpoint
-from onyx.connectors.canvas.connector import CanvasCourse
-from onyx.connectors.canvas.connector import CanvasStage
-from onyx.connectors.exceptions import CredentialExpiredError
-from onyx.connectors.exceptions import InsufficientPermissionsError
-from onyx.connectors.exceptions import UnexpectedValidationError
-from onyx.connectors.models import ConnectorFailure
-from onyx.connectors.models import ConnectorMissingCredentialError
-from onyx.connectors.models import Document
-from onyx.connectors.models import HierarchyNode
-from onyx.connectors.models import SlimDocument
+from onyx.connectors.canvas.client import CanvasApiClient, CanvasUnsafeUrlError
+from onyx.connectors.canvas.connector import (
+    CanvasAnnouncement,
+    CanvasAnnouncementSection,
+    CanvasAssignment,
+    CanvasAssignmentOverride,
+    CanvasConnector,
+    CanvasConnectorCheckpoint,
+    CanvasPage,
+    CanvasStage,
+    _in_time_window,
+    _parse_canvas_dt,
+    _unix_to_canvas_time,
+    canvas_all_users_group_id,
+    canvas_course_group_id,
+    canvas_group_group_id,
+    canvas_section_group_id,
+)
+from onyx.connectors.exceptions import (
+    CredentialExpiredError,
+    InsufficientPermissionsError,
+    UnexpectedValidationError,
+)
+from onyx.connectors.models import (
+    ConnectorFailure,
+    ConnectorMissingCredentialError,
+    Document,
+    DocumentFailure,
+    HierarchyNode,
+)
 from onyx.error_handling.error_codes import OnyxErrorCode
 from onyx.error_handling.exceptions import OnyxError
-from onyx.indexing.indexing_heartbeat import IndexingHeartbeatInterface
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 FAKE_BASE_URL = "https://myschool.instructure.com"
 FAKE_TOKEN = "fake-canvas-token"
@@ -54,8 +70,8 @@ def _mock_course(
 
 def _build_connector(base_url: str = FAKE_BASE_URL) -> CanvasConnector:
     """Build a connector with mocked credential validation."""
-    with patch("onyx.connectors.canvas.client.rl_requests") as mock_req:
-        mock_req.get.return_value = _mock_response(json_data=[_mock_course()])
+    with patch("requests.Session.get") as mock_req:
+        mock_req.return_value = _mock_response(json_data=[_mock_course()])
         connector = CanvasConnector(canvas_base_url=base_url)
         connector.load_credentials({"canvas_access_token": FAKE_TOKEN})
     return connector
@@ -132,7 +148,7 @@ def _make_url_dispatcher(
 ) -> Any:
     """Return a callable that dispatches mock responses based on the request URL.
 
-    Meant to be assigned to ``mock_requests.get.side_effect``.
+    Meant to be assigned to ``mock_requests.side_effect``.
     """
     api_prefix = f"{FAKE_BASE_URL}/api/v1"
 
@@ -171,11 +187,6 @@ def _run_checkpoint(
         new_checkpoint = e.value
     assert new_checkpoint is not None
     return items, new_checkpoint
-
-
-# ---------------------------------------------------------------------------
-# CanvasApiClient.__init__ tests
-# ---------------------------------------------------------------------------
 
 
 class TestCanvasApiClientInit:
@@ -233,11 +244,6 @@ class TestCanvasApiClientInit:
             )
 
 
-# ---------------------------------------------------------------------------
-# CanvasApiClient._build_url tests
-# ---------------------------------------------------------------------------
-
-
 class TestBuildUrl:
     def setup_method(self) -> None:
         self.client = CanvasApiClient(
@@ -258,11 +264,6 @@ class TestBuildUrl:
         assert result == expected
 
 
-# ---------------------------------------------------------------------------
-# CanvasApiClient._build_headers tests
-# ---------------------------------------------------------------------------
-
-
 class TestBuildHeaders:
     def setup_method(self) -> None:
         self.client = CanvasApiClient(
@@ -277,11 +278,6 @@ class TestBuildHeaders:
         assert result == expected
 
 
-# ---------------------------------------------------------------------------
-# CanvasApiClient.get tests
-# ---------------------------------------------------------------------------
-
-
 class TestGet:
     def setup_method(self) -> None:
         self.client = CanvasApiClient(
@@ -289,10 +285,10 @@ class TestGet:
             canvas_base_url=FAKE_BASE_URL,
         )
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_success_returns_json_and_next_url(self, mock_requests: MagicMock) -> None:
         next_link = f'<{FAKE_BASE_URL}/api/v1/courses?page=2>; rel="next"'
-        mock_requests.get.return_value = _mock_response(
+        mock_requests.return_value = _mock_response(
             json_data=[{"id": 1}], link_header=next_link
         )
 
@@ -304,170 +300,80 @@ class TestGet:
         assert data == expected_data
         assert next_url == expected_next
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_success_no_next_page(self, mock_requests: MagicMock) -> None:
-        mock_requests.get.return_value = _mock_response(json_data=[{"id": 1}])
+        mock_requests.return_value = _mock_response(json_data=[{"id": 1}])
 
         data, next_url = self.client.get("courses")
 
         assert data == [{"id": 1}]
         assert next_url is None
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_raises_on_error_status(self, mock_requests: MagicMock) -> None:
-        mock_requests.get.return_value = _mock_response(403, {})
+        mock_requests.return_value = _mock_response(403, {})
 
         with pytest.raises(OnyxError) as exc_info:
             self.client.get("courses")
 
         assert exc_info.value.status_code == 403
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_raises_on_404(self, mock_requests: MagicMock) -> None:
-        mock_requests.get.return_value = _mock_response(404, {})
+        mock_requests.return_value = _mock_response(404, {})
 
         with pytest.raises(OnyxError) as exc_info:
             self.client.get("courses")
 
         assert exc_info.value.status_code == 404
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_skips_params_when_using_full_url(self, mock_requests: MagicMock) -> None:
-        mock_requests.get.return_value = _mock_response(json_data=[])
+        mock_requests.return_value = _mock_response(json_data=[])
         full = f"{FAKE_BASE_URL}/api/v1/courses?page=2"
 
         self.client.get(params={"per_page": "100"}, full_url=full)
 
-        _, kwargs = mock_requests.get.call_args
+        _, kwargs = mock_requests.call_args
         assert kwargs["params"] is None
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
-    def test_error_extracts_message_from_error_dict(
-        self, mock_requests: MagicMock
+    @pytest.mark.parametrize(
+        "status_code, body",
+        [
+            (403, {"error": {"message": "Not authorized"}}),
+            (401, {"error": "Invalid access token"}),
+            (400, {"errors": [{"message": "Invalid query"}]}),
+            (500, {}),
+        ],
+    )
+    @patch("requests.Session.get")
+    def test_error_detail_holds_the_status_and_not_the_body(
+        self, mock_requests: MagicMock, status_code: int, body: dict[str, Any]
     ) -> None:
-        """Shape 1: {"error": {"message": "Not authorized"}}"""
-        mock_requests.get.return_value = _mock_response(
-            403, {"error": {"message": "Not authorized"}}
-        )
+        mock_requests.return_value = _mock_response(status_code, body)
 
         with pytest.raises(OnyxError) as exc_info:
             self.client.get("courses")
 
-        result = exc_info.value.detail
-        expected = "Not authorized"
+        assert exc_info.value.detail == f"Canvas answered HTTP {status_code}"
 
-        assert result == expected
-
-    @patch("onyx.connectors.canvas.client.rl_requests")
-    def test_error_extracts_message_from_error_string(
-        self, mock_requests: MagicMock
-    ) -> None:
-        """Shape 2: {"error": "Invalid access token"}"""
-        mock_requests.get.return_value = _mock_response(
-            401, {"error": "Invalid access token"}
-        )
-
-        with pytest.raises(OnyxError) as exc_info:
-            self.client.get("courses")
-
-        result = exc_info.value.detail
-        expected = "Invalid access token"
-
-        assert result == expected
-
-    @patch("onyx.connectors.canvas.client.rl_requests")
-    def test_error_extracts_message_from_errors_list(
-        self, mock_requests: MagicMock
-    ) -> None:
-        """Shape 3: {"errors": [{"message": "Invalid query"}]}"""
-        mock_requests.get.return_value = _mock_response(
-            400, {"errors": [{"message": "Invalid query"}]}
-        )
-
-        with pytest.raises(OnyxError) as exc_info:
-            self.client.get("courses")
-
-        result = exc_info.value.detail
-        expected = "Invalid query"
-
-        assert result == expected
-
-    @patch("onyx.connectors.canvas.client.rl_requests")
-    def test_error_dict_takes_priority_over_errors_list(
-        self, mock_requests: MagicMock
-    ) -> None:
-        """When both error shapes are present, error dict wins."""
-        mock_requests.get.return_value = _mock_response(
-            403, {"error": "Specific error", "errors": [{"message": "Generic"}]}
-        )
-
-        with pytest.raises(OnyxError) as exc_info:
-            self.client.get("courses")
-
-        result = exc_info.value.detail
-        expected = "Specific error"
-
-        assert result == expected
-
-    @patch("onyx.connectors.canvas.client.rl_requests")
-    def test_error_falls_back_to_reason_when_no_json_message(
-        self, mock_requests: MagicMock
-    ) -> None:
-        """Empty error body falls back to response.reason."""
-        mock_requests.get.return_value = _mock_response(500, {})
-
-        with pytest.raises(OnyxError) as exc_info:
-            self.client.get("courses")
-
-        result = exc_info.value.detail
-        expected = "Error"  # from _mock_response's reason for >= 300
-
-        assert result == expected
-
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_invalid_json_on_success_raises(self, mock_requests: MagicMock) -> None:
         """Invalid JSON on a 2xx response raises OnyxError."""
         resp = MagicMock()
         resp.status_code = 200
         resp.json.side_effect = ValueError("No JSON")
         resp.headers = {"Link": ""}
-        mock_requests.get.return_value = resp
+        mock_requests.return_value = resp
 
         with pytest.raises(OnyxError, match="Invalid JSON"):
             self.client.get("courses")
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
-    def test_invalid_json_on_error_falls_back_to_reason(
-        self, mock_requests: MagicMock
-    ) -> None:
-        """Invalid JSON on a 4xx response falls back to response.reason."""
-        resp = MagicMock()
-        resp.status_code = 500
-        resp.reason = "Internal Server Error"
-        resp.json.side_effect = ValueError("No JSON")
-        resp.headers = {"Link": ""}
-        mock_requests.get.return_value = resp
-
-        with pytest.raises(OnyxError) as exc_info:
-            self.client.get("courses")
-
-        result = exc_info.value.detail
-        expected = "Internal Server Error"
-
-        assert result == expected
-
-
-# ---------------------------------------------------------------------------
-# CanvasApiClient.paginate tests
-# ---------------------------------------------------------------------------
-
 
 class TestPaginate:
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_single_page(self, mock_requests: MagicMock) -> None:
-        mock_requests.get.return_value = _mock_response(
-            json_data=[{"id": 1}, {"id": 2}]
-        )
+        mock_requests.return_value = _mock_response(json_data=[{"id": 1}, {"id": 2}])
         client = CanvasApiClient(
             bearer_token=FAKE_TOKEN,
             canvas_base_url=FAKE_BASE_URL,
@@ -478,12 +384,12 @@ class TestPaginate:
         assert len(pages) == 1
         assert pages[0] == [{"id": 1}, {"id": 2}]
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_two_pages(self, mock_requests: MagicMock) -> None:
         next_link = f'<{FAKE_BASE_URL}/api/v1/courses?page=2>; rel="next"'
         page1 = _mock_response(json_data=[{"id": 1}], link_header=next_link)
         page2 = _mock_response(json_data=[{"id": 2}])
-        mock_requests.get.side_effect = [page1, page2]
+        mock_requests.side_effect = [page1, page2]
         client = CanvasApiClient(
             bearer_token=FAKE_TOKEN,
             canvas_base_url=FAKE_BASE_URL,
@@ -495,9 +401,9 @@ class TestPaginate:
         assert pages[0] == [{"id": 1}]
         assert pages[1] == [{"id": 2}]
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_empty_response(self, mock_requests: MagicMock) -> None:
-        mock_requests.get.return_value = _mock_response(json_data=[])
+        mock_requests.return_value = _mock_response(json_data=[])
         client = CanvasApiClient(
             bearer_token=FAKE_TOKEN,
             canvas_base_url=FAKE_BASE_URL,
@@ -507,117 +413,14 @@ class TestPaginate:
 
         assert pages == []
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
-    def test_error_extracts_message_from_error_dict(
-        self, mock_requests: MagicMock
-    ) -> None:
-        """Shape 1: {"error": {"message": "Not authorized"}}"""
-        mock_requests.get.return_value = _mock_response(
-            403, {"error": {"message": "Not authorized"}}
-        )
-        client = CanvasApiClient(
-            bearer_token=FAKE_TOKEN,
-            canvas_base_url=FAKE_BASE_URL,
-        )
-
-        with pytest.raises(OnyxError) as exc_info:
-            client.get("courses")
-
-        result = exc_info.value.detail
-        expected = "Not authorized"
-
-        assert result == expected
-
-    @patch("onyx.connectors.canvas.client.rl_requests")
-    def test_error_extracts_message_from_error_string(
-        self, mock_requests: MagicMock
-    ) -> None:
-        """Shape 2: {"error": "Invalid access token"}"""
-        mock_requests.get.return_value = _mock_response(
-            401, {"error": "Invalid access token"}
-        )
-        client = CanvasApiClient(
-            bearer_token=FAKE_TOKEN,
-            canvas_base_url=FAKE_BASE_URL,
-        )
-
-        with pytest.raises(OnyxError) as exc_info:
-            client.get("courses")
-
-        result = exc_info.value.detail
-        expected = "Invalid access token"
-
-        assert result == expected
-
-    @patch("onyx.connectors.canvas.client.rl_requests")
-    def test_error_extracts_message_from_errors_list(
-        self, mock_requests: MagicMock
-    ) -> None:
-        """Shape 3: {"errors": [{"message": "Invalid query"}]}"""
-        mock_requests.get.return_value = _mock_response(
-            400, {"errors": [{"message": "Invalid query"}]}
-        )
-        client = CanvasApiClient(
-            bearer_token=FAKE_TOKEN,
-            canvas_base_url=FAKE_BASE_URL,
-        )
-
-        with pytest.raises(OnyxError) as exc_info:
-            client.get("courses")
-
-        result = exc_info.value.detail
-        expected = "Invalid query"
-
-        assert result == expected
-
-    @patch("onyx.connectors.canvas.client.rl_requests")
-    def test_error_dict_takes_priority_over_errors_list(
-        self, mock_requests: MagicMock
-    ) -> None:
-        """When both error shapes are present, error dict wins."""
-        mock_requests.get.return_value = _mock_response(
-            403, {"error": "Specific error", "errors": [{"message": "Generic"}]}
-        )
-        client = CanvasApiClient(
-            bearer_token=FAKE_TOKEN,
-            canvas_base_url=FAKE_BASE_URL,
-        )
-
-        with pytest.raises(OnyxError) as exc_info:
-            client.get("courses")
-
-        result = exc_info.value.detail
-        expected = "Specific error"
-
-        assert result == expected
-
-    @patch("onyx.connectors.canvas.client.rl_requests")
-    def test_error_falls_back_to_reason_when_no_json_message(
-        self, mock_requests: MagicMock
-    ) -> None:
-        """Empty error body falls back to response.reason."""
-        mock_requests.get.return_value = _mock_response(500, {})
-        client = CanvasApiClient(
-            bearer_token=FAKE_TOKEN,
-            canvas_base_url=FAKE_BASE_URL,
-        )
-
-        with pytest.raises(OnyxError) as exc_info:
-            client.get("courses")
-
-        result = exc_info.value.detail
-        expected = "Error"  # from _mock_response's reason for >= 300
-
-        assert result == expected
-
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_invalid_json_on_success_raises(self, mock_requests: MagicMock) -> None:
         """Invalid JSON on a 2xx response raises OnyxError."""
         resp = MagicMock()
         resp.status_code = 200
         resp.json.side_effect = ValueError("No JSON")
         resp.headers = {"Link": ""}
-        mock_requests.get.return_value = resp
+        mock_requests.return_value = resp
         client = CanvasApiClient(
             bearer_token=FAKE_TOKEN,
             canvas_base_url=FAKE_BASE_URL,
@@ -625,35 +428,6 @@ class TestPaginate:
 
         with pytest.raises(OnyxError, match="Invalid JSON"):
             client.get("courses")
-
-    @patch("onyx.connectors.canvas.client.rl_requests")
-    def test_invalid_json_on_error_falls_back_to_reason(
-        self, mock_requests: MagicMock
-    ) -> None:
-        """Invalid JSON on a 4xx response falls back to response.reason."""
-        resp = MagicMock()
-        resp.status_code = 500
-        resp.reason = "Internal Server Error"
-        resp.json.side_effect = ValueError("No JSON")
-        resp.headers = {"Link": ""}
-        mock_requests.get.return_value = resp
-        client = CanvasApiClient(
-            bearer_token=FAKE_TOKEN,
-            canvas_base_url=FAKE_BASE_URL,
-        )
-
-        with pytest.raises(OnyxError) as exc_info:
-            client.get("courses")
-
-        result = exc_info.value.detail
-        expected = "Internal Server Error"
-
-        assert result == expected
-
-
-# ---------------------------------------------------------------------------
-# CanvasApiClient._parse_next_link tests
-# ---------------------------------------------------------------------------
 
 
 class TestParseNextLink:
@@ -707,11 +481,6 @@ class TestParseNextLink:
             self.client._parse_next_link(header)
 
 
-# ---------------------------------------------------------------------------
-# CanvasConnector — credential loading
-# ---------------------------------------------------------------------------
-
-
 class TestLoadCredentials:
     def _assert_load_credentials_raises(
         self,
@@ -720,14 +489,14 @@ class TestLoadCredentials:
         mock_requests: MagicMock,
     ) -> None:
         """Helper: assert load_credentials raises expected_error for a given status."""
-        mock_requests.get.return_value = _mock_response(status_code, {})
+        mock_requests.return_value = _mock_response(status_code, {})
         connector = CanvasConnector(canvas_base_url=FAKE_BASE_URL)
         with pytest.raises(expected_error):
             connector.load_credentials({"canvas_access_token": FAKE_TOKEN})
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_load_credentials_success(self, mock_requests: MagicMock) -> None:
-        mock_requests.get.return_value = _mock_response(json_data=[_mock_course()])
+        mock_requests.return_value = _mock_response(json_data=[_mock_course()])
         connector = CanvasConnector(canvas_base_url=FAKE_BASE_URL)
 
         result = connector.load_credentials({"canvas_access_token": FAKE_TOKEN})
@@ -741,22 +510,17 @@ class TestLoadCredentials:
         with pytest.raises(ConnectorMissingCredentialError):
             _ = connector.canvas_client
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_load_credentials_invalid_token(self, mock_requests: MagicMock) -> None:
         self._assert_load_credentials_raises(401, CredentialExpiredError, mock_requests)
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_load_credentials_insufficient_permissions(
         self, mock_requests: MagicMock
     ) -> None:
         self._assert_load_credentials_raises(
             403, InsufficientPermissionsError, mock_requests
         )
-
-
-# ---------------------------------------------------------------------------
-# CanvasConnector — URL normalization
-# ---------------------------------------------------------------------------
 
 
 class TestConnectorUrlNormalization:
@@ -784,20 +548,15 @@ class TestConnectorUrlNormalization:
 
         assert result == expected
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_load_credentials_insufficient_permissions(
         self, mock_requests: MagicMock
     ) -> None:
-        mock_requests.get.return_value = _mock_response(403, {})
+        mock_requests.return_value = _mock_response(403, {})
         connector = CanvasConnector(canvas_base_url=FAKE_BASE_URL)
 
         with pytest.raises(InsufficientPermissionsError):
             connector.load_credentials({"canvas_access_token": FAKE_TOKEN})
-
-
-# ---------------------------------------------------------------------------
-# CanvasConnector — document conversion
-# ---------------------------------------------------------------------------
 
 
 class TestDocumentConversion:
@@ -936,11 +695,6 @@ class TestDocumentConversion:
         assert doc.doc_updated_at is None
 
 
-# ---------------------------------------------------------------------------
-# CanvasConnector — validate_connector_settings
-# ---------------------------------------------------------------------------
-
-
 class TestValidateConnectorSettings:
     def _assert_validate_raises(
         self,
@@ -951,41 +705,36 @@ class TestValidateConnectorSettings:
         """Helper: assert validate_connector_settings raises expected_error."""
         success_resp = _mock_response(json_data=[_mock_course()])
         fail_resp = _mock_response(status_code, {})
-        mock_requests.get.side_effect = [success_resp, fail_resp]
+        mock_requests.side_effect = [success_resp, fail_resp]
         connector = CanvasConnector(canvas_base_url=FAKE_BASE_URL)
         connector.load_credentials({"canvas_access_token": FAKE_TOKEN})
         with pytest.raises(expected_error):
             connector.validate_connector_settings()
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_validate_success(self, mock_requests: MagicMock) -> None:
-        mock_requests.get.return_value = _mock_response(json_data=[_mock_course()])
+        mock_requests.return_value = _mock_response(json_data=[_mock_course()])
         connector = _build_connector()
 
         connector.validate_connector_settings()  # should not raise
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_validate_expired_credential(self, mock_requests: MagicMock) -> None:
         self._assert_validate_raises(401, CredentialExpiredError, mock_requests)
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_validate_insufficient_permissions(self, mock_requests: MagicMock) -> None:
         self._assert_validate_raises(403, InsufficientPermissionsError, mock_requests)
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_validate_unexpected_error(self, mock_requests: MagicMock) -> None:
         self._assert_validate_raises(500, UnexpectedValidationError, mock_requests)
 
 
-# ---------------------------------------------------------------------------
-# _list_* pagination tests
-# ---------------------------------------------------------------------------
-
-
 class TestListCourses:
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_single_page(self, mock_requests: MagicMock) -> None:
-        mock_requests.get.return_value = _mock_response(
+        mock_requests.return_value = _mock_response(
             json_data=[_mock_course(1), _mock_course(2, "CS201", "Data Structures")]
         )
         connector = _build_connector()
@@ -996,9 +745,9 @@ class TestListCourses:
         assert result[0].id == 1
         assert result[1].id == 2
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_empty_response(self, mock_requests: MagicMock) -> None:
-        mock_requests.get.return_value = _mock_response(json_data=[])
+        mock_requests.return_value = _mock_response(json_data=[])
         connector = _build_connector()
 
         result = connector._list_courses()
@@ -1007,9 +756,9 @@ class TestListCourses:
 
 
 class TestListPages:
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_single_page(self, mock_requests: MagicMock) -> None:
-        mock_requests.get.return_value = _mock_response(
+        mock_requests.return_value = _mock_response(
             json_data=[_mock_page(10), _mock_page(11, "Notes")]
         )
         connector = _build_connector()
@@ -1020,9 +769,9 @@ class TestListPages:
         assert result[0].page_id == 10
         assert result[1].page_id == 11
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_empty_response(self, mock_requests: MagicMock) -> None:
-        mock_requests.get.return_value = _mock_response(json_data=[])
+        mock_requests.return_value = _mock_response(json_data=[])
         connector = _build_connector()
 
         result = connector._list_pages(course_id=1)
@@ -1031,9 +780,9 @@ class TestListPages:
 
 
 class TestListAssignments:
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_single_page(self, mock_requests: MagicMock) -> None:
-        mock_requests.get.return_value = _mock_response(
+        mock_requests.return_value = _mock_response(
             json_data=[_mock_assignment(20), _mock_assignment(21, "Quiz 1")]
         )
         connector = _build_connector()
@@ -1044,9 +793,9 @@ class TestListAssignments:
         assert result[0].id == 20
         assert result[1].id == 21
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_empty_response(self, mock_requests: MagicMock) -> None:
-        mock_requests.get.return_value = _mock_response(json_data=[])
+        mock_requests.return_value = _mock_response(json_data=[])
         connector = _build_connector()
 
         result = connector._list_assignments(course_id=1)
@@ -1055,9 +804,9 @@ class TestListAssignments:
 
 
 class TestListAnnouncements:
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_single_page(self, mock_requests: MagicMock) -> None:
-        mock_requests.get.return_value = _mock_response(
+        mock_requests.return_value = _mock_response(
             json_data=[_mock_announcement(30), _mock_announcement(31, "Update")]
         )
         connector = _build_connector()
@@ -1068,9 +817,39 @@ class TestListAnnouncements:
         assert result[0].id == 30
         assert result[1].id == 31
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("onyx.connectors.canvas.connector.time.time", return_value=86400.0)
+    @patch("requests.Session.get")
+    def test_defaults_to_complete_time_range(
+        self,
+        mock_requests: MagicMock,
+        mock_time: MagicMock,
+    ) -> None:
+        mock_requests.return_value = _mock_response(json_data=[])
+        connector = _build_connector()
+
+        connector._list_announcements(course_id=1)
+
+        _, kwargs = mock_requests.call_args
+        assert kwargs["params"]["start_date"] == "1970-01-01T00:00:00Z"
+        assert kwargs["params"]["end_date"] == "1970-01-02T00:00:00Z"
+        mock_time.assert_called_once_with()
+
+    @patch("requests.Session.get")
+    def test_uses_explicit_time_range(self, mock_requests: MagicMock) -> None:
+        mock_requests.return_value = _mock_response(json_data=[])
+        connector = _build_connector()
+        start = datetime(2025, 6, 1, tzinfo=timezone.utc).timestamp()
+        end = datetime(2025, 7, 1, tzinfo=timezone.utc).timestamp()
+
+        connector._list_announcements(course_id=1, start=start, end=end)
+
+        _, kwargs = mock_requests.call_args
+        assert kwargs["params"]["start_date"] == "2025-06-01T00:00:00Z"
+        assert kwargs["params"]["end_date"] == "2025-07-01T00:00:00Z"
+
+    @patch("requests.Session.get")
     def test_empty_response(self, mock_requests: MagicMock) -> None:
-        mock_requests.get.return_value = _mock_response(json_data=[])
+        mock_requests.return_value = _mock_response(json_data=[])
         connector = _build_connector()
 
         result = connector._list_announcements(course_id=1)
@@ -1107,16 +886,11 @@ class TestCheckpoint:
         assert restored.has_more is True
 
 
-# ---------------------------------------------------------------------------
-# load_from_checkpoint tests
-# ---------------------------------------------------------------------------
-
-
 class TestLoadFromCheckpoint:
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_first_call_materializes_courses(self, mock_requests: MagicMock) -> None:
         """First call should populate course_ids and yield no documents."""
-        mock_requests.get.side_effect = _make_url_dispatcher(
+        mock_requests.side_effect = _make_url_dispatcher(
             courses=[_mock_course(1), _mock_course(2, "Data Structures", "CS201")]
         )
         connector = _build_connector()
@@ -1130,10 +904,10 @@ class TestLoadFromCheckpoint:
         assert new_cp.stage == CanvasStage.PAGES
         assert new_cp.has_more is True
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_processes_pages_stage(self, mock_requests: MagicMock) -> None:
         """Pages stage yields page documents within the time window."""
-        mock_requests.get.side_effect = _make_url_dispatcher(
+        mock_requests.side_effect = _make_url_dispatcher(
             pages=[_mock_page(10, "Syllabus", "2025-06-15T12:00:00Z")]
         )
         connector = _build_connector()
@@ -1155,13 +929,13 @@ class TestLoadFromCheckpoint:
         assert items[0].id == expected_id
         assert new_cp.stage == CanvasStage.ASSIGNMENTS
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_advances_through_all_stages(self, mock_requests: MagicMock) -> None:
         """Calling checkpoint 3 times advances pages -> assignments -> announcements -> next course."""
         page = _mock_page(10, updated_at="2025-06-15T12:00:00Z")
         assignment = _mock_assignment(20, updated_at="2025-06-15T12:00:00Z")
         announcement = _mock_announcement(30, posted_at="2025-06-15T12:00:00Z")
-        mock_requests.get.side_effect = _make_url_dispatcher(
+        mock_requests.side_effect = _make_url_dispatcher(
             pages=[page], assignments=[assignment], announcements=[announcement]
         )
         connector = _build_connector()
@@ -1174,24 +948,19 @@ class TestLoadFromCheckpoint:
             stage=CanvasStage.PAGES,
         )
 
-        # Stage 1: pages
         items1, cp = _run_checkpoint(connector, cp, start, end)
 
         assert cp.stage == CanvasStage.ASSIGNMENTS
         assert len(items1) == 1
 
-        # Stage 2: assignments
-        mock_requests.get.side_effect = _make_url_dispatcher(assignments=[assignment])
+        mock_requests.side_effect = _make_url_dispatcher(assignments=[assignment])
 
         items2, cp = _run_checkpoint(connector, cp, start, end)
 
         assert cp.stage == CanvasStage.ANNOUNCEMENTS
         assert len(items2) == 1
 
-        # Stage 3: announcements -> advances course index
-        mock_requests.get.side_effect = _make_url_dispatcher(
-            announcements=[announcement]
-        )
+        mock_requests.side_effect = _make_url_dispatcher(announcements=[announcement])
 
         items3, cp = _run_checkpoint(connector, cp, start, end)
 
@@ -1199,12 +968,12 @@ class TestLoadFromCheckpoint:
         assert cp.stage == CanvasStage.PAGES
         assert cp.has_more is False
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_filters_by_time_window(self, mock_requests: MagicMock) -> None:
         """Only documents within (start, end] are yielded."""
         old_page = _mock_page(10, updated_at="2025-01-01T00:00:00Z")
         new_page = _mock_page(11, title="New Page", updated_at="2025-06-15T12:00:00Z")
-        mock_requests.get.side_effect = _make_url_dispatcher(pages=[new_page, old_page])
+        mock_requests.side_effect = _make_url_dispatcher(pages=[new_page, old_page])
         connector = _build_connector()
         cp = CanvasConnectorCheckpoint(
             has_more=True,
@@ -1224,15 +993,13 @@ class TestLoadFromCheckpoint:
         assert isinstance(items[0], Document)
         assert items[0].id == expected_id
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_skips_announcement_without_posted_at(
         self, mock_requests: MagicMock
     ) -> None:
         announcement = _mock_announcement()
         announcement["posted_at"] = None
-        mock_requests.get.side_effect = _make_url_dispatcher(
-            announcements=[announcement]
-        )
+        mock_requests.side_effect = _make_url_dispatcher(announcements=[announcement])
         connector = _build_connector()
         cp = CanvasConnectorCheckpoint(
             has_more=True,
@@ -1321,8 +1088,8 @@ class TestLoadFromCheckpoint:
             stage=CanvasStage.PAGES,
         )
 
-        with patch("onyx.connectors.canvas.client.rl_requests") as mock_requests:
-            mock_requests.get.return_value = _mock_response(401, {})
+        with patch("requests.Session.get") as mock_requests:
+            mock_requests.return_value = _mock_response(401, {})
             with pytest.raises(CredentialExpiredError):
                 _run_checkpoint(connector, cp)
 
@@ -1343,7 +1110,7 @@ class TestLoadFromCheckpoint:
             with pytest.raises(OnyxError, match="bad next link"):
                 _run_checkpoint(connector, cp)
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_per_document_conversion_failure_yields_connector_failure(
         self, mock_requests: MagicMock
     ) -> None:
@@ -1356,7 +1123,7 @@ class TestLoadFromCheckpoint:
             "created_at": "2025-06-15T12:00:00Z",
             "updated_at": "bad-date",
         }
-        mock_requests.get.side_effect = _make_url_dispatcher(pages=[bad_page])
+        mock_requests.side_effect = _make_url_dispatcher(pages=[bad_page])
         connector = _build_connector()
         cp = CanvasConnectorCheckpoint(
             has_more=True,
@@ -1371,11 +1138,11 @@ class TestLoadFromCheckpoint:
         assert isinstance(items[0], ConnectorFailure)
         assert new_cp.stage == CanvasStage.ASSIGNMENTS
 
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch("requests.Session.get")
     def test_all_courses_done_sets_has_more_false(
         self, mock_requests: MagicMock
     ) -> None:
-        mock_requests.get.side_effect = _make_url_dispatcher()
+        mock_requests.side_effect = _make_url_dispatcher()
         connector = _build_connector()
         cp = CanvasConnectorCheckpoint(
             has_more=True, course_ids=[1], current_course_index=1
@@ -1400,14 +1167,9 @@ class TestLoadFromCheckpoint:
             _run_checkpoint(connector, cp)
 
 
-# ---------------------------------------------------------------------------
-# load_from_checkpoint_with_perm_sync tests
-# ---------------------------------------------------------------------------
-
-
 class TestLoadFromCheckpointWithPermSync:
-    @patch("onyx.connectors.canvas.connector.get_course_permissions")
-    @patch("onyx.connectors.canvas.client.rl_requests")
+    @patch.object(CanvasConnector, "_get_item_permissions")
+    @patch("requests.Session.get")
     def test_documents_have_external_access(
         self, mock_requests: MagicMock, mock_perms: MagicMock
     ) -> None:
@@ -1418,7 +1180,7 @@ class TestLoadFromCheckpointWithPermSync:
             is_public=False,
         )
         mock_perms.return_value = expected_access
-        mock_requests.get.side_effect = _make_url_dispatcher(
+        mock_requests.side_effect = _make_url_dispatcher(
             pages=[_mock_page(10, "Syllabus", "2025-06-15T12:00:00Z")]
         )
         connector = _build_connector()
@@ -1446,11 +1208,6 @@ class TestLoadFromCheckpointWithPermSync:
         assert items[0].external_access == expected_access
         assert new_cp.stage == CanvasStage.ASSIGNMENTS
         mock_perms.assert_called_once()
-
-
-# ---------------------------------------------------------------------------
-# Helper function tests
-# ---------------------------------------------------------------------------
 
 
 class TestParseCanvasDt:
@@ -1673,6 +1430,29 @@ class TestProcessItems:
         assert len(results) == 1
         assert isinstance(results[0], ConnectorFailure)
 
+    def test_permission_error_yields_connector_failure(self) -> None:
+        connector = _build_connector()
+        start = datetime(2025, 6, 1, tzinfo=timezone.utc).timestamp()
+        end = datetime(2025, 6, 30, tzinfo=timezone.utc).timestamp()
+
+        with patch.object(
+            connector,
+            "_get_item_permissions",
+            side_effect=RuntimeError("permission lookup failed"),
+        ):
+            results, early_exit = connector._process_items(
+                response=[_mock_assignment(20, "HW1", 1, "2025-06-15T12:00:00Z")],
+                stage=CanvasStage.ASSIGNMENTS,
+                course_id=1,
+                start=start,
+                end=end,
+                include_permissions=True,
+            )
+
+        assert early_exit is False
+        assert len(results) == 1
+        assert isinstance(results[0], ConnectorFailure)
+
     def test_page_early_exit_on_old_item(self) -> None:
         """Pages sorted desc — item before start triggers early exit."""
         connector = _build_connector()
@@ -1707,10 +1487,13 @@ class TestMaybeAttachPermissions:
             is_public=False,
         )
         with patch.object(
-            connector, "_get_course_permissions", return_value=expected_access
+            connector, "_get_item_permissions", return_value=expected_access
         ):
             result = connector._maybe_attach_permissions(
-                doc, course_id=1, include_permissions=True
+                doc,
+                course_id=1,
+                include_permissions=True,
+                item=CanvasPage.from_api(_mock_page(), course_id=1),
             )
 
         assert result.external_access == expected_access
@@ -1721,637 +1504,439 @@ class TestMaybeAttachPermissions:
         doc.external_access = None
 
         result = connector._maybe_attach_permissions(
-            doc, course_id=1, include_permissions=False
+            doc,
+            course_id=1,
+            include_permissions=False,
+            item=CanvasPage.from_api(_mock_page(), course_id=1),
         )
 
         assert result.external_access is None
 
 
-# ---------------------------------------------------------------------------
-# retrieve_all_slim_docs_perm_sync tests
-# ---------------------------------------------------------------------------
-
-
 class TestRetrieveAllSlimDocsPermSync:
-    @patch("onyx.connectors.canvas.connector.get_course_permissions")
-    @patch("onyx.connectors.canvas.client.rl_requests")
-    def test_yields_slim_documents_with_ids(
-        self, mock_requests: MagicMock, mock_perms: MagicMock
-    ) -> None:
-        mock_perms.return_value = ExternalAccess(
-            external_user_emails={"prof@school.edu"},
-            external_user_group_ids=set(),
-            is_public=False,
+    @patch("requests.Session.get")
+    def test_returns_docs_outside_time_window(self, mock_requests: MagicMock) -> None:
+        mock_requests.side_effect = _make_url_dispatcher(
+            courses=[_mock_course()],
+            pages=[_mock_page(10, "Old page", "2025-06-01T12:00:00Z")],
+            assignments=[
+                _mock_assignment(20, "Old assignment", 1, "2025-06-01T12:00:00Z")
+            ],
+            announcements=[
+                _mock_announcement(30, "Old announcement", 1, "2025-06-01T12:00:00Z")
+            ],
         )
-        mock_requests.get.side_effect = _make_url_dispatcher(
-            courses=[_mock_course(1)],
-            pages=[_mock_page(10)],
-            assignments=[_mock_assignment(20)],
-            announcements=[_mock_announcement(30)],
-        )
-        connector = _build_connector()
+        connector = CanvasConnector(canvas_base_url=FAKE_BASE_URL)
+        connector.load_credentials({"canvas_access_token": FAKE_TOKEN})
+        access = ExternalAccess.empty()
+        start = datetime(2025, 7, 1, tzinfo=timezone.utc).timestamp()
+        end = datetime(2025, 7, 2, tzinfo=timezone.utc).timestamp()
 
-        batches = list(connector.retrieve_all_slim_docs_perm_sync())
-        all_docs = [doc for batch in batches for doc in batch]
-        result_ids = {doc.id for doc in all_docs if isinstance(doc, SlimDocument)}
+        with patch.object(connector, "_get_item_permissions", return_value=access):
+            batches = list(connector.retrieve_all_slim_docs_perm_sync(start, end))
 
-        expected_ids = {
+        doc_ids: set[str] = set()
+        for batch in batches:
+            for item in batch:
+                if isinstance(item, HierarchyNode):
+                    continue
+                doc_ids.add(item.id)
+
+        assert doc_ids == {
             "canvas-page-1-10",
             "canvas-assignment-1-20",
             "canvas-announcement-1-30",
         }
-
-        assert result_ids == expected_ids
-
-    @patch("onyx.connectors.canvas.connector.get_course_permissions")
-    @patch("onyx.connectors.canvas.client.rl_requests")
-    def test_slim_docs_have_external_access(
-        self, mock_requests: MagicMock, mock_perms: MagicMock
-    ) -> None:
-        expected_access = ExternalAccess(
-            external_user_emails={"prof@school.edu", "ta@school.edu"},
-            external_user_group_ids=set(),
-            is_public=False,
+        announcement_call = next(
+            call
+            for call in mock_requests.call_args_list
+            if call.args[0].endswith("/announcements")
         )
-        mock_perms.return_value = expected_access
-        mock_requests.get.side_effect = _make_url_dispatcher(
-            courses=[_mock_course(1)],
-            pages=[_mock_page(10)],
-            assignments=[],
-            announcements=[],
+        assert announcement_call.kwargs["params"]["start_date"] == (
+            "2025-07-01T00:00:00Z"
         )
-        connector = _build_connector()
-
-        batches = list(connector.retrieve_all_slim_docs_perm_sync())
-        all_docs = [doc for batch in batches for doc in batch]
-
-        assert len(all_docs) == 1
-        assert isinstance(all_docs[0], SlimDocument)
-        assert all_docs[0].external_access == expected_access
-
-    @patch("onyx.connectors.canvas.connector.get_course_permissions")
-    @patch("onyx.connectors.canvas.client.rl_requests")
-    def test_batching(self, mock_requests: MagicMock, mock_perms: MagicMock) -> None:
-        mock_perms.return_value = ExternalAccess(
-            external_user_emails={"prof@school.edu"},
-            external_user_group_ids=set(),
-            is_public=False,
+        assert announcement_call.kwargs["params"]["end_date"] == (
+            "2025-07-02T00:00:00Z"
         )
-        mock_requests.get.side_effect = _make_url_dispatcher(
-            courses=[_mock_course(1)],
-            pages=[_mock_page(10), _mock_page(11, "Page 2"), _mock_page(12, "Page 3")],
-            assignments=[],
-            announcements=[],
+
+    @patch("requests.Session.get")
+    def test_permission_error_fails_sync(self, mock_requests: MagicMock) -> None:
+        mock_requests.side_effect = _make_url_dispatcher(
+            courses=[_mock_course()],
+            assignments=[
+                _mock_assignment(20, "Old assignment", 1, "2025-06-01T12:00:00Z")
+            ],
         )
-        connector = _build_connector()
-        connector.batch_size = 2
+        connector = CanvasConnector(canvas_base_url=FAKE_BASE_URL)
+        connector.load_credentials({"canvas_access_token": FAKE_TOKEN})
 
-        batches = list(connector.retrieve_all_slim_docs_perm_sync())
-
-        expected_batch_count = 2
-
-        assert len(batches) == expected_batch_count
-        assert len(batches[0]) == 2
-        assert len(batches[1]) == 1
-
-    @patch("onyx.connectors.canvas.connector.get_course_permissions")
-    @patch("onyx.connectors.canvas.client.rl_requests")
-    def test_stop_signal_after_batch_raises_runtime_error(
-        self, mock_requests: MagicMock, mock_perms: MagicMock
-    ) -> None:
-        """If callback.should_stop() flips True after a batch yields, abort."""
-        mock_perms.return_value = ExternalAccess.empty()
-        mock_requests.get.side_effect = _make_url_dispatcher(
-            courses=[_mock_course(1)],
-            pages=[_mock_page(10), _mock_page(11, "Page 2")],
-            assignments=[],
-            announcements=[],
-        )
-        connector = _build_connector()
-        connector.batch_size = 1
-
-        callback = MagicMock(spec=IndexingHeartbeatInterface)
-        callback.should_stop.side_effect = [True]  # stop after first batch
-
-        gen = connector.retrieve_all_slim_docs_perm_sync(callback=callback)
-        # First batch yields successfully.
-        first_batch = next(gen)
-        assert len(first_batch) == 1
-
-        # Stop signal is checked after batch yields → raises before next batch.
-        with pytest.raises(RuntimeError, match="Stop signal detected"):
-            next(gen)
-
-    @patch("onyx.connectors.canvas.connector.get_course_permissions")
-    def test_api_error_propagates_does_not_swallow(self, mock_perms: MagicMock) -> None:
-        """SAFETY: per-stage fetch failures MUST propagate.
-
-        If swallowed, generic_doc_sync would treat the missing items as
-        deleted and mass-revoke permissions (see connector.py comment).
-        """
-        mock_perms.return_value = ExternalAccess.empty()
-        connector = _build_connector()
-
-        with (
-            patch.object(connector, "_list_courses", return_value=[CanvasCourse(id=1)]),
-            patch.object(
-                connector, "_list_pages", side_effect=Exception("Canvas API down")
-            ),
+        with patch.object(
+            connector,
+            "_get_item_permissions",
+            side_effect=RuntimeError("permission lookup failed"),
         ):
-            with pytest.raises(Exception, match="Canvas API down"):
+            with pytest.raises(RuntimeError, match="permission lookup failed"):
                 list(connector.retrieve_all_slim_docs_perm_sync())
 
-    @patch("onyx.connectors.canvas.connector.get_course_permissions")
-    @patch("onyx.connectors.canvas.client.rl_requests")
-    def test_multi_course_per_course_perms_and_progress(
-        self, mock_requests: MagicMock, mock_perms: MagicMock
-    ) -> None:
-        """Each course gets its own permissions, progress fires per course,
-        and the trailing batch flushes with items from the last course."""
-        access_by_course = {
-            1: ExternalAccess(
-                external_user_emails={"course1@school.edu"},
-                external_user_group_ids=set(),
-                is_public=False,
+
+class TestCanvasGroupSyncHelpers:
+    def test_referenced_ids_fetch_assignments_once(self) -> None:
+        connector = MagicMock(spec=CanvasConnector)
+        connector._list_assignments.return_value = [
+            CanvasAssignment(
+                id=20,
+                name="Group override",
+                html_url=f"{FAKE_BASE_URL}/courses/1/assignments/20",
+                course_id=1,
+                overrides=[CanvasAssignmentOverride(group_id=99)],
             ),
-            2: ExternalAccess(
-                external_user_emails={"course2@school.edu"},
-                external_user_group_ids=set(),
-                is_public=False,
+            CanvasAssignment(
+                id=21,
+                name="Section override",
+                html_url=f"{FAKE_BASE_URL}/courses/1/assignments/21",
+                course_id=1,
+                overrides=[CanvasAssignmentOverride(course_section_id=10)],
             ),
-        }
-        # mock is invoked as get_course_permissions(canvas_client=..., course_id=...)
-        mock_perms.side_effect = lambda **kwargs: access_by_course[kwargs["course_id"]]
-
-        # Per-course dispatchers: pages keyed by course_id in the URL.
-        api_prefix = f"{FAKE_BASE_URL}/api/v1"
-
-        def _dispatcher(url: str, **_: Any) -> MagicMock:
-            if url == f"{api_prefix}/courses":
-                return _mock_response(json_data=[_mock_course(1), _mock_course(2)])
-            if "/courses/1/pages" in url:
-                return _mock_response(json_data=[_mock_page(10)])
-            if "/courses/2/pages" in url:
-                return _mock_response(json_data=[_mock_page(20)])
-            return _mock_response(json_data=[])
-
-        mock_requests.get.side_effect = _dispatcher
-
-        callback = MagicMock(spec=IndexingHeartbeatInterface)
-        callback.should_stop.return_value = False
-
-        connector = _build_connector()
-        batches = list(connector.retrieve_all_slim_docs_perm_sync(callback=callback))
-        all_docs = [doc for b in batches for doc in b]
-
-        # Each doc carries its own course's permissions.
-        access_by_id = {
-            doc.id: doc.external_access
-            for doc in all_docs
-            if isinstance(doc, SlimDocument)
-        }
-        assert access_by_id["canvas-page-1-10"] == access_by_course[1]
-        assert access_by_id["canvas-page-2-20"] == access_by_course[2]
-
-        # _get_course_permissions is cached, so one lookup per course.
-        assert mock_perms.call_count == 2
-
-        # Progress fires once per course.
-        progress_calls = [
-            call
-            for call in callback.progress.call_args_list
-            if call.args and call.args[0] == "canvas_perm_sync"
         ]
-        assert len(progress_calls) == 2
+        connector._list_announcements.return_value = [
+            CanvasAnnouncement(
+                id=30,
+                title="Section announcement",
+                html_url=f"{FAKE_BASE_URL}/courses/1/discussion_topics/30",
+                course_id=1,
+                is_section_specific=True,
+                sections=[CanvasAnnouncementSection(id=11)],
+            )
+        ]
 
-    @patch("onyx.connectors.canvas.connector.get_course_permissions")
-    @patch("onyx.connectors.canvas.client.rl_requests")
-    def test_batch_can_span_multiple_doc_types(
-        self, mock_requests: MagicMock, mock_perms: MagicMock
-    ) -> None:
-        """A single yielded batch can mix doc types.
-
-        The batch is not reset at the page/assignment/announcement
-        boundaries, so a partial batch of pages carries over and is
-        topped up with assignments before being flushed.
-        """
-        mock_perms.return_value = ExternalAccess.empty()
-        mock_requests.get.side_effect = _make_url_dispatcher(
-            courses=[_mock_course(1)],
-            pages=[_mock_page(10)],
-            assignments=[_mock_assignment(20)],
-            announcements=[_mock_announcement(30)],
+        indexing_start = datetime(2025, 6, 1, tzinfo=timezone.utc).timestamp()
+        group_ids, section_ids = _referenced_group_and_section_ids(
+            connector,
+            1,
+            indexing_start,
         )
-        connector = _build_connector()
-        connector.batch_size = 2
 
-        batches = list(connector.retrieve_all_slim_docs_perm_sync())
-
-        # batch_size=2: [page-10] (1, no flush) -> +assignment-20 (==2, flush);
-        # then [announcement-30] (1) flushed at the end. The first batch
-        # therefore mixes a page and an assignment.
-        assert len(batches) == 2
-        first_batch_ids = {
-            doc.id for doc in batches[0] if isinstance(doc, SlimDocument)
-        }
-        assert first_batch_ids == {"canvas-page-1-10", "canvas-assignment-1-20"}
-
-        second_batch_ids = {
-            doc.id for doc in batches[1] if isinstance(doc, SlimDocument)
-        }
-        assert second_batch_ids == {"canvas-announcement-1-30"}
-
-    @patch("onyx.connectors.canvas.connector.get_course_permissions")
-    @patch("onyx.connectors.canvas.client.rl_requests")
-    def test_no_courses_yields_nothing(
-        self, mock_requests: MagicMock, mock_perms: MagicMock
-    ) -> None:
-        """With zero courses, nothing is yielded and no permissions are fetched."""
-        mock_requests.get.side_effect = _make_url_dispatcher(courses=[])
-        connector = _build_connector()
-
-        batches = list(connector.retrieve_all_slim_docs_perm_sync())
-
-        assert batches == []
-        mock_perms.assert_not_called()
+        assert group_ids == {99}
+        assert section_ids == {10, 11}
+        connector._list_assignments.assert_called_once_with(1)
+        connector._list_announcements.assert_called_once_with(
+            1,
+            start=indexing_start,
+        )
 
 
-# ---------------------------------------------------------------------------
-# Permission cache tests
-# ---------------------------------------------------------------------------
+class TestCanvasPermissionMapping:
+    def _context(self, is_public: bool = False) -> CanvasCoursePermissionContext:
+        return CanvasCoursePermissionContext(
+            course_id=1,
+            user_id_to_email={
+                100: "teacher@school.edu",
+                200: "student1@school.edu",
+                201: "student2@school.edu",
+            },
+            section_id_to_emails={
+                10: {"student1@school.edu"},
+                11: {"student2@school.edu"},
+            },
+            staff_emails={"teacher@school.edu"},
+            is_public=is_public,
+            can_use_all_users_group=is_public,
+        )
 
+    def test_page_uses_course_group(self) -> None:
+        access = get_page_permissions(self._context())
 
-class TestGetCoursePermissions:
-    @patch("onyx.connectors.canvas.connector.get_course_permissions")
-    def test_permissions_cached(self, mock_perms: MagicMock) -> None:
-        mock_perms.return_value = ExternalAccess(
-            external_user_emails={"prof@school.edu"},
+        assert access == ExternalAccess(
+            external_user_emails=set(),
+            external_user_group_ids={canvas_course_group_id(1)},
+            is_public=False,
+        )
+
+    def test_section_announcement_uses_sections_and_staff(self) -> None:
+        announcement = CanvasAnnouncement(
+            id=30,
+            title="Section announcement",
+            html_url=f"{FAKE_BASE_URL}/courses/1/discussion_topics/30",
+            course_id=1,
+            is_section_specific=True,
+            sections=[CanvasAnnouncementSection(id=10)],
+        )
+
+        access = get_announcement_permissions(self._context(), announcement)
+
+        assert access == ExternalAccess(
+            external_user_emails={"teacher@school.edu"},
+            external_user_group_ids={canvas_section_group_id(10)},
+            is_public=False,
+        )
+
+    def test_public_section_announcement_stays_section_restricted(self) -> None:
+        announcement = CanvasAnnouncement(
+            id=30,
+            title="Section announcement",
+            html_url=f"{FAKE_BASE_URL}/courses/1/discussion_topics/30",
+            course_id=1,
+            is_section_specific=True,
+            sections=[CanvasAnnouncementSection(id=10)],
+        )
+
+        access = get_announcement_permissions(
+            self._context(is_public=True), announcement
+        )
+
+        assert access == ExternalAccess(
+            external_user_emails={"teacher@school.edu"},
+            external_user_group_ids={canvas_section_group_id(10)},
+            is_public=False,
+        )
+
+    def test_student_override_assignment_resolves_emails_and_staff(self) -> None:
+        assignment = CanvasAssignment(
+            id=20,
+            name="Student override",
+            html_url=f"{FAKE_BASE_URL}/courses/1/assignments/20",
+            course_id=1,
+            only_visible_to_overrides=True,
+            overrides=[CanvasAssignmentOverride(student_ids=[201])],
+        )
+
+        access = get_assignment_permissions(self._context(), assignment)
+
+        assert access == ExternalAccess(
+            external_user_emails={"teacher@school.edu", "student2@school.edu"},
             external_user_group_ids=set(),
             is_public=False,
         )
-        connector = _build_connector()
 
-        result1 = connector._get_course_permissions(1)
-        result2 = connector._get_course_permissions(1)
+    def test_public_override_assignment_stays_override_restricted(self) -> None:
+        assignment = CanvasAssignment(
+            id=20,
+            name="Student override",
+            html_url=f"{FAKE_BASE_URL}/courses/1/assignments/20",
+            course_id=1,
+            only_visible_to_overrides=True,
+            overrides=[CanvasAssignmentOverride(student_ids=[201])],
+        )
 
-        assert result1 == result2
-        mock_perms.assert_called_once()
+        access = get_assignment_permissions(self._context(is_public=True), assignment)
 
-    @patch("onyx.connectors.canvas.connector.get_course_permissions")
-    def test_returns_none_when_ce(self, mock_perms: MagicMock) -> None:
-        """When not EE, get_course_permissions returns None."""
-        mock_perms.return_value = None
-        connector = _build_connector()
+        assert access == ExternalAccess(
+            external_user_emails={"teacher@school.edu", "student2@school.edu"},
+            external_user_group_ids=set(),
+            is_public=False,
+        )
 
-        result = connector._get_course_permissions(1)
+    def test_group_override_assignment_uses_canvas_group_and_staff(self) -> None:
+        assignment = CanvasAssignment(
+            id=21,
+            name="Group override",
+            html_url=f"{FAKE_BASE_URL}/courses/1/assignments/21",
+            course_id=1,
+            only_visible_to_overrides=True,
+            overrides=[CanvasAssignmentOverride(group_id=99)],
+        )
 
-        assert result is None
+        access = get_assignment_permissions(self._context(), assignment)
+
+        assert access == ExternalAccess(
+            external_user_emails={"teacher@school.edu"},
+            external_user_group_ids={canvas_group_group_id(99)},
+            is_public=False,
+        )
+
+    def test_public_course_uses_all_users_group_without_is_public(self) -> None:
+        access = get_page_permissions(self._context(is_public=True))
+
+        assert access == ExternalAccess(
+            external_user_emails=set(),
+            external_user_group_ids={
+                canvas_course_group_id(1),
+                canvas_all_users_group_id(),
+            },
+            is_public=False,
+        )
 
 
 # ---------------------------------------------------------------------------
-# EE access — get_course_permissions (enrollment API)
+# reindex: single-item fetches must match the crawl listing filters
 # ---------------------------------------------------------------------------
 
-
-def _mock_enrollment(
-    login_id: str = "student@school.edu",
-    email: str | None = None,
-    enrollment_type: str = "StudentEnrollment",
-) -> dict[str, Any]:
-    """Create a mock Canvas enrollment API response entry."""
-    user: dict[str, Any] = {"login_id": login_id}
-    if email is not None:
-        user["email"] = email
-    return {
-        "type": enrollment_type,
-        "user": user,
-    }
+_FUTURE = "2999-01-01T00:00:00Z"
 
 
-@pytest.mark.usefixtures("enable_ee")
-class TestEEGetCoursePermissions:
-    def test_extracts_emails_from_login_id(self) -> None:
-        """Emails are extracted from user.login_id."""
-        from ee.onyx.external_permissions.canvas.access import get_course_permissions
+def _reindex_one(doc_id: str, item_payload: dict[str, Any]) -> list[Any]:
+    connector = _build_connector()
+    api_prefix = f"{FAKE_BASE_URL}/api/v1"
 
-        client = MagicMock(spec=CanvasApiClient)
-        client.paginate.return_value = iter(
-            [
-                [
-                    _mock_enrollment(
-                        "prof@school.edu", enrollment_type="TeacherEnrollment"
-                    ),
-                    _mock_enrollment(
-                        "student@school.edu", enrollment_type="StudentEnrollment"
-                    ),
-                ],
-            ]
+    def _dispatcher(url: str, **_kwargs: Any) -> MagicMock:
+        if url == f"{api_prefix}/courses":
+            return _mock_response(json_data=[_mock_course()])
+        return _mock_response(json_data=item_payload)
+
+    failure = ConnectorFailure(
+        failed_document=DocumentFailure(document_id=doc_id),
+        failure_message="synthetic",
+    )
+    with patch("requests.Session.get") as mock_requests:
+        mock_requests.side_effect = _dispatcher
+        return list(connector.reindex([failure]))
+
+
+def _published_announcement(**overrides: Any) -> dict[str, Any]:
+    payload = _mock_announcement()
+    payload.update({"is_announcement": True, "published": True})
+    payload.update(overrides)
+    return payload
+
+
+class TestReindexListingParity:
+    @pytest.mark.parametrize(
+        "doc_id,payload",
+        [
+            ("canvas-page-1-10", {**_mock_page(), "published": True}),
+            ("canvas-assignment-1-20", {**_mock_assignment(), "published": True}),
+            ("canvas-announcement-1-30", _published_announcement()),
+            (
+                "canvas-announcement-1-30",
+                _published_announcement(delayed_post_at="2025-05-01T00:00:00Z"),
+            ),
+        ],
+    )
+    def test_listed_item_is_reindexed(
+        self, doc_id: str, payload: dict[str, Any]
+    ) -> None:
+        results = _reindex_one(doc_id, payload)
+
+        assert len(results) == 1
+        assert isinstance(results[0], Document)
+        assert results[0].id == doc_id
+
+    @pytest.mark.parametrize(
+        "doc_id,payload",
+        [
+            ("canvas-page-1-10", {**_mock_page(), "published": False}),
+            ("canvas-page-1-10", _mock_page()),
+            ("canvas-assignment-1-20", {**_mock_assignment(), "published": False}),
+            (
+                "canvas-assignment-1-20",
+                {**_mock_assignment(), "published": True, "workflow_state": "deleted"},
+            ),
+            ("canvas-announcement-1-30", _published_announcement(published=False)),
+            (
+                "canvas-announcement-1-30",
+                _published_announcement(workflow_state="post_delayed"),
+            ),
+            (
+                "canvas-announcement-1-30",
+                _published_announcement(delayed_post_at=_FUTURE, posted_at=None),
+            ),
+            (
+                "canvas-announcement-1-30",
+                _published_announcement(delayed_post_at=_FUTURE),
+            ),
+            (
+                "canvas-announcement-1-30",
+                _published_announcement(is_announcement=False),
+            ),
+        ],
+    )
+    def test_unlisted_item_yields_failure(
+        self, doc_id: str, payload: dict[str, Any]
+    ) -> None:
+        results = _reindex_one(doc_id, payload)
+
+        assert len(results) == 1
+        assert isinstance(results[0], ConnectorFailure)
+        assert results[0].failed_document is not None
+        assert results[0].failed_document.document_id == doc_id
+
+
+_API_PREFIX = f"{FAKE_BASE_URL}/api/v1"
+_BAD_PAGE_ID = "canvas-page-1-10"
+_GOOD_PAGE_ID = "canvas-page-1-11"
+
+
+def _reindex_pages(
+    bad_page_response: MagicMock,
+    users_self_status: int,
+    users_self_response: MagicMock | None = None,
+) -> list[Any]:
+    """Reindex a bad page, then a good page. users/self answers with
+    users_self_response if given, else with users_self_status."""
+    connector = _build_connector()
+
+    def _dispatcher(url: str, **_kwargs: Any) -> MagicMock:
+        if url == f"{_API_PREFIX}/courses":
+            return _mock_response(json_data=[_mock_course()])
+        if url == f"{_API_PREFIX}/users/self":
+            return users_self_response or _mock_response(users_self_status, {"id": 1})
+        if url == f"{_API_PREFIX}/courses/1/pages/10":
+            return bad_page_response
+        return _mock_response(json_data={**_mock_page(page_id=11), "published": True})
+
+    failures = [
+        ConnectorFailure(
+            failed_document=DocumentFailure(document_id=doc_id),
+            failure_message="synthetic",
+        )
+        for doc_id in (_BAD_PAGE_ID, _GOOD_PAGE_ID)
+    ]
+    with patch("requests.Session.get") as mock_requests:
+        mock_requests.side_effect = _dispatcher
+        return list(connector.reindex(failures))
+
+
+def _assert_bad_failed_good_indexed(results: list[Any]) -> None:
+    assert len(results) == 2
+    assert isinstance(results[0], ConnectorFailure)
+    assert results[0].failed_document is not None
+    assert results[0].failed_document.document_id == _BAD_PAGE_ID
+    assert isinstance(results[1], Document)
+    assert results[1].id == _GOOD_PAGE_ID
+
+
+class TestReindexErrorScope:
+    @pytest.mark.parametrize("status_code", [401, 403])
+    def test_item_denied_with_valid_token_fails_one_target(
+        self, status_code: int
+    ) -> None:
+        denied = _mock_response(
+            status_code, {"errors": [{"message": "user not authorized"}]}
         )
 
-        result = get_course_permissions(client, course_id=1)
+        _assert_bad_failed_good_indexed(_reindex_pages(denied, users_self_status=200))
 
-        expected_emails = {"prof@school.edu", "student@school.edu"}
-
-        assert result.external_user_emails == expected_emails
-        assert result.is_public is False
-        assert result.external_user_group_ids == set()
-
-    def test_uses_email_when_no_login_id(self) -> None:
-        """When only user.email is set (no login_id), the email is used."""
-        from ee.onyx.external_permissions.canvas.access import get_course_permissions
-
-        client = MagicMock(spec=CanvasApiClient)
-        client.paginate.return_value = iter(
-            [[{"type": "StudentEnrollment", "user": {"email": "fallback@school.edu"}}]]
+    def test_rejected_token_stops_the_run(self) -> None:
+        rejected = _mock_response(
+            401, {"errors": [{"message": "Invalid access token."}]}
         )
 
-        result = get_course_permissions(client, course_id=1)
+        with pytest.raises(CredentialExpiredError):
+            _reindex_pages(rejected, users_self_status=401)
 
-        expected_emails = {"fallback@school.edu"}
+    def test_invalid_json_fails_one_target(self) -> None:
+        malformed = _mock_response()
+        malformed.json.side_effect = ValueError("not json")
 
-        assert result.external_user_emails == expected_emails
-
-    def test_skips_users_without_email(self) -> None:
-        """Users with no login_id or email are skipped."""
-        from ee.onyx.external_permissions.canvas.access import get_course_permissions
-
-        client = MagicMock(spec=CanvasApiClient)
-        client.paginate.return_value = iter(
-            [
-                [
-                    _mock_enrollment("valid@school.edu"),
-                    {"type": "StudentEnrollment", "user": {}},
-                ],
-            ]
+        _assert_bad_failed_good_indexed(
+            _reindex_pages(malformed, users_self_status=200)
         )
 
-        result = get_course_permissions(client, course_id=1)
+    def test_off_host_redirect_stops_the_run(self) -> None:
+        redirect = _mock_response(302)
+        redirect.headers = {"Location": "https://evil.example.com/steal"}
+        redirect.url = f"{_API_PREFIX}/courses/1/pages/10"
 
-        expected_emails = {"valid@school.edu"}
+        with pytest.raises(CanvasUnsafeUrlError):
+            _reindex_pages(redirect, users_self_status=200)
 
-        assert result.external_user_emails == expected_emails
+    def test_off_host_redirect_on_token_probe_stops_the_run(self) -> None:
+        denied = _mock_response(403, {"errors": [{"message": "user not authorized"}]})
+        probe_redirect = _mock_response(302)
+        probe_redirect.headers = {"Location": "https://evil.example.com/steal"}
+        probe_redirect.url = f"{_API_PREFIX}/users/self"
 
-    def test_deduplicates_emails(self) -> None:
-        """Same email appearing twice is deduplicated."""
-        from ee.onyx.external_permissions.canvas.access import get_course_permissions
-
-        client = MagicMock(spec=CanvasApiClient)
-        client.paginate.return_value = iter(
-            [
-                [
-                    _mock_enrollment("same@school.edu"),
-                    _mock_enrollment("same@school.edu", enrollment_type="TaEnrollment"),
-                ],
-            ]
-        )
-
-        result = get_course_permissions(client, course_id=1)
-
-        expected_emails = {"same@school.edu"}
-
-        assert result.external_user_emails == expected_emails
-
-    def test_paginates_via_next_url(self) -> None:
-        """Follows pagination links to collect all enrollments."""
-        from ee.onyx.external_permissions.canvas.access import get_course_permissions
-
-        client = MagicMock(spec=CanvasApiClient)
-        client.paginate.return_value = iter(
-            [
-                [_mock_enrollment("page1@school.edu")],
-                [_mock_enrollment("page2@school.edu")],
-            ]
-        )
-
-        result = get_course_permissions(client, course_id=1)
-
-        expected_emails = {"page1@school.edu", "page2@school.edu"}
-
-        assert result.external_user_emails == expected_emails
-        assert client.paginate.call_count == 1
-
-    def test_empty_enrollments_returns_empty_access(self) -> None:
-        """No enrollments returns ExternalAccess.empty()."""
-        from ee.onyx.external_permissions.canvas.access import get_course_permissions
-
-        client = MagicMock(spec=CanvasApiClient)
-        client.paginate.return_value = iter([])
-
-        result = get_course_permissions(client, course_id=1)
-
-        assert result == ExternalAccess.empty()
-
-    def test_api_error_returns_empty_access(self) -> None:
-        """API failure returns ExternalAccess.empty() (safe fallback)."""
-        from ee.onyx.external_permissions.canvas.access import get_course_permissions
-
-        client = MagicMock(spec=CanvasApiClient)
-        client.paginate.side_effect = Exception("Canvas API down")
-
-        result = get_course_permissions(client, course_id=1)
-
-        assert result == ExternalAccess.empty()
-
-    def test_skips_login_id_without_at_sign(self) -> None:
-        """login_id like 'jdoe123' (bare username, not an email) is filtered out.
-
-        login_id is the Canvas pseudonym — not format-constrained. Institutions
-        that don't use email-as-username will surface bare usernames or SIS
-        ids here, which we must not treat as emails.
-        """
-        from ee.onyx.external_permissions.canvas.access import get_course_permissions
-
-        client = MagicMock(spec=CanvasApiClient)
-        client.paginate.return_value = iter(
-            [
-                [
-                    _mock_enrollment("jdoe123"),  # bare username
-                    _mock_enrollment("00123456"),  # SIS id
-                    _mock_enrollment("real@school.edu"),
-                ],
-            ]
-        )
-
-        result = get_course_permissions(client, course_id=1)
-
-        assert result.external_user_emails == {"real@school.edu"}
-
-    def test_email_field_preferred_over_login_id(self) -> None:
-        """When both email and login_id are present, email wins."""
-        from ee.onyx.external_permissions.canvas.access import get_course_permissions
-
-        client = MagicMock(spec=CanvasApiClient)
-        client.paginate.return_value = iter(
-            [
-                [
-                    _mock_enrollment(
-                        login_id="loginid@school.edu",
-                        email="primary@school.edu",
-                    )
-                ],
-            ]
-        )
-
-        result = get_course_permissions(client, course_id=1)
-
-        assert result.external_user_emails == {"primary@school.edu"}
-
-
-# ---------------------------------------------------------------------------
-# canvas_doc_sync — EE orchestrator wrapping generic_doc_sync
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.usefixtures("enable_ee")
-class TestCanvasDocSync:
-    @staticmethod
-    def _mock_cc_pair() -> MagicMock:
-        from onyx.db.models import ConnectorCredentialPair
-        from onyx.utils.sensitive import make_mock_sensitive_value
-
-        cc_pair = MagicMock(spec=ConnectorCredentialPair)
-        cc_pair.connector = MagicMock()
-        cc_pair.connector.connector_specific_config = {
-            "canvas_base_url": FAKE_BASE_URL,
-        }
-        cc_pair.connector.indexing_start = None
-        cc_pair.credential.credential_json = make_mock_sensitive_value(
-            {"canvas_access_token": FAKE_TOKEN}
-        )
-        return cc_pair
-
-    def test_instantiates_connector_with_config_and_loads_creds(self) -> None:
-        """CanvasConnector is built from connector_specific_config and creds are loaded."""
-        from ee.onyx.external_permissions.canvas.doc_sync import canvas_doc_sync
-
-        cc_pair = self._mock_cc_pair()
-        with patch(
-            "ee.onyx.external_permissions.canvas.doc_sync.CanvasConnector"
-        ) as mock_cls:
-            mock_connector = MagicMock(spec=CanvasConnector)
-            mock_connector.retrieve_all_slim_docs_perm_sync.return_value = iter([])
-            mock_cls.return_value = mock_connector
-
-            list(
-                canvas_doc_sync(
-                    cc_pair=cc_pair,
-                    fetch_all_existing_docs_fn=MagicMock(return_value=[]),
-                    fetch_all_existing_docs_ids_fn=MagicMock(return_value=[]),
-                )
+        with pytest.raises(CanvasUnsafeUrlError):
+            _reindex_pages(
+                denied, users_self_status=200, users_self_response=probe_redirect
             )
-
-            result_kwargs = mock_cls.call_args.kwargs
-            expected_kwargs = {"canvas_base_url": FAKE_BASE_URL}
-
-            assert result_kwargs == expected_kwargs
-            mock_connector.load_credentials.assert_called_once_with(
-                {"canvas_access_token": FAKE_TOKEN}
-            )
-
-    def test_passes_indexing_start_as_timestamp(self) -> None:
-        """When indexing_start is set, it's forwarded as start=timestamp."""
-        from ee.onyx.external_permissions.canvas.doc_sync import canvas_doc_sync
-
-        indexing_start_dt = datetime(2025, 6, 1, tzinfo=timezone.utc)
-        cc_pair = self._mock_cc_pair()
-        cc_pair.connector.indexing_start = indexing_start_dt
-
-        with patch(
-            "ee.onyx.external_permissions.canvas.doc_sync.CanvasConnector"
-        ) as mock_cls:
-            mock_connector = MagicMock(spec=CanvasConnector)
-            mock_connector.retrieve_all_slim_docs_perm_sync.return_value = iter([])
-            mock_cls.return_value = mock_connector
-
-            list(
-                canvas_doc_sync(
-                    cc_pair=cc_pair,
-                    fetch_all_existing_docs_fn=MagicMock(return_value=[]),
-                    fetch_all_existing_docs_ids_fn=MagicMock(return_value=[]),
-                )
-            )
-
-            result_start = (
-                mock_connector.retrieve_all_slim_docs_perm_sync.call_args.kwargs[
-                    "start"
-                ]
-            )
-            expected_start = indexing_start_dt.timestamp()
-
-            assert result_start == expected_start
-
-    def test_passes_none_when_no_indexing_start(self) -> None:
-        """When indexing_start is None, start=None is forwarded."""
-        from ee.onyx.external_permissions.canvas.doc_sync import canvas_doc_sync
-
-        cc_pair = self._mock_cc_pair()
-        cc_pair.connector.indexing_start = None
-
-        with patch(
-            "ee.onyx.external_permissions.canvas.doc_sync.CanvasConnector"
-        ) as mock_cls:
-            mock_connector = MagicMock(spec=CanvasConnector)
-            mock_connector.retrieve_all_slim_docs_perm_sync.return_value = iter([])
-            mock_cls.return_value = mock_connector
-
-            list(
-                canvas_doc_sync(
-                    cc_pair=cc_pair,
-                    fetch_all_existing_docs_fn=MagicMock(return_value=[]),
-                    fetch_all_existing_docs_ids_fn=MagicMock(return_value=[]),
-                )
-            )
-
-            result_start = (
-                mock_connector.retrieve_all_slim_docs_perm_sync.call_args.kwargs[
-                    "start"
-                ]
-            )
-
-            assert result_start is None
-
-    def test_handles_missing_credential_json(self) -> None:
-        """When credential_json is None, load_credentials is called with {}."""
-        from ee.onyx.external_permissions.canvas.doc_sync import canvas_doc_sync
-
-        cc_pair = self._mock_cc_pair()
-        cc_pair.credential.credential_json = None
-
-        with patch(
-            "ee.onyx.external_permissions.canvas.doc_sync.CanvasConnector"
-        ) as mock_cls:
-            mock_connector = MagicMock(spec=CanvasConnector)
-            mock_connector.retrieve_all_slim_docs_perm_sync.return_value = iter([])
-            mock_cls.return_value = mock_connector
-
-            list(
-                canvas_doc_sync(
-                    cc_pair=cc_pair,
-                    fetch_all_existing_docs_fn=MagicMock(return_value=[]),
-                    fetch_all_existing_docs_ids_fn=MagicMock(return_value=[]),
-                )
-            )
-
-            mock_connector.load_credentials.assert_called_once_with({})
-
-
-# ---------------------------------------------------------------------------
-# sync_params registration
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.usefixtures("enable_ee")
-class TestSyncParamsRegistration:
-    def test_canvas_registered_to_canvas_doc_sync(self) -> None:
-        """DocumentSource.CANVAS dispatches to canvas_doc_sync.
-
-        Guards against accidental dict-key typos in sync_params.py.
-        """
-        from ee.onyx.external_permissions.canvas.doc_sync import canvas_doc_sync
-        from ee.onyx.external_permissions.sync_params import _SOURCE_TO_SYNC_CONFIG
-
-        config = _SOURCE_TO_SYNC_CONFIG[DocumentSource.CANVAS]
-        assert config.doc_sync_config is not None
-        assert config.doc_sync_config.doc_sync_func is canvas_doc_sync
-        # Canvas has no group sync — permissions are user-email-only.
-        assert config.group_sync_config is None

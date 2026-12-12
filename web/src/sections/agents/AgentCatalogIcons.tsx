@@ -10,14 +10,14 @@ import {
   Video,
 } from "lucide-react";
 import {
-  SvgGithub,
+  SvgGitHub,
   SvgGmail,
   SvgGoogleCalendar,
   SvgGoogleDrive,
-  SvgHubspot,
+  SvgHubSpot,
   SvgJira,
   SvgNotion,
-  SvgSharepoint,
+  SvgSharePoint,
   SvgSlack,
   SvgTeams,
 } from "@opal/logos";
@@ -52,7 +52,7 @@ const TOOL_TILES: Record<string, ToolTileMeta> = {
   sharepoint: {
     label: "SharePoint",
     bg: "bg-[#036C70] text-white",
-    icon: <SvgSharepoint size={14} />,
+    icon: <SvgSharePoint size={14} />,
   },
   web: {
     label: "Web Search",
@@ -77,7 +77,7 @@ const TOOL_TILES: Record<string, ToolTileMeta> = {
   hubspot: {
     label: "HubSpot / CRM",
     bg: "bg-[#FF5C35] text-white",
-    icon: <SvgHubspot size={14} />,
+    icon: <SvgHubSpot size={14} />,
   },
   jira: {
     label: "Jira / Azure DevOps",
@@ -102,7 +102,7 @@ const TOOL_TILES: Record<string, ToolTileMeta> = {
   github: {
     label: "GitHub",
     bg: "bg-[#181717] text-white",
-    icon: <SvgGithub size={14} />,
+    icon: <SvgGitHub size={14} />,
   },
   slack: {
     label: "Slack",

@@ -17,8 +17,7 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 
 from onyx.db.enums import AccountType
-from onyx.db.models import User__UserGroup
-from onyx.db.models import UserGroup
+from onyx.db.models import User__UserGroup, UserGroup
 from onyx.db.users import assign_user_to_default_groups__no_commit
 
 
@@ -158,7 +157,6 @@ def test_integrity_error_race_condition_handled() -> None:
     db_session.flush.side_effect = IntegrityError(None, None, Exception("duplicate"))
     user = _mock_user()
 
-    # Should not raise
     assign_user_to_default_groups__no_commit(db_session, user)
 
     savepoint.rollback.assert_called_once()

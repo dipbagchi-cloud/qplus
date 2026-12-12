@@ -6,8 +6,54 @@ from onyx.configs.constants import DocumentSource
 from onyx.tools.tool_implementations.open_url.open_url_tool import _url_lookup_variants
 from onyx.tools.tool_implementations.open_url.url_normalization import (
     _detect_source_type,
+    normalize_url,
+    normalize_url_candidates,
 )
-from onyx.tools.tool_implementations.open_url.url_normalization import normalize_url
+
+# A native Google Doc is indexed under the docs.google.com/document/d form regardless
+# of the URL shape the user pastes, so every form must offer it as a candidate.
+_GDRIVE_ID = "1RXOtmTndA5HXj-V5HoEF0gJaHb8Dc_ivSpb3Xcm1qzU"
+_GDRIVE_DOC_ID = f"https://docs.google.com/document/d/{_GDRIVE_ID}"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        # type-ambiguous file/d form (the reported bug)
+        f"https://drive.google.com/file/d/{_GDRIVE_ID}",
+        f"https://drive.google.com/file/d/{_GDRIVE_ID}/view",
+        f"https://docs.google.com/document/u/0/d/{_GDRIVE_ID}/edit",
+        f"https://drive.google.com/open?id={_GDRIVE_ID}",
+        f"{_GDRIVE_DOC_ID}/edit?usp=sharing",
+    ],
+)
+def test_google_drive_candidates_include_native_doc_form(url: str) -> None:
+    """Every Drive URL form must yield the native-doc canonical id as a candidate."""
+    candidates = normalize_url_candidates(url, source_type=DocumentSource.GOOGLE_DRIVE)
+    assert _GDRIVE_DOC_ID in candidates
+
+
+def test_google_drive_candidates_cover_all_type_forms() -> None:
+    """A type-ambiguous file/d URL should offer doc, sheet, slide, Google Form,
+    and file forms."""
+    candidates = normalize_url_candidates(
+        f"https://drive.google.com/file/d/{_GDRIVE_ID}",
+        source_type=DocumentSource.GOOGLE_DRIVE,
+    )
+    assert set(candidates) >= {
+        _GDRIVE_DOC_ID,
+        f"https://docs.google.com/spreadsheets/d/{_GDRIVE_ID}",
+        f"https://docs.google.com/presentation/d/{_GDRIVE_ID}",
+        f"https://docs.google.com/forms/d/{_GDRIVE_ID}",
+        f"https://drive.google.com/file/d/{_GDRIVE_ID}",
+    }
+
+
+def test_non_drive_candidates_fall_back_to_single_value() -> None:
+    """Non-connector URLs return just the default-normalized value."""
+    assert normalize_url_candidates("https://example.com/some/page?a=1#x") == [
+        "https://example.com/some/page"
+    ]
 
 
 @pytest.mark.parametrize(
@@ -63,7 +109,6 @@ def test_google_drive_normalization(url: str, expected: str) -> None:
             "https://app.notion.com/p/Page-1234567890abcdef1234567890abcdef#fedcba0987654321fedcba0987654321",
             "12345678-90ab-cdef-1234-567890abcdef",
         ),
-        # Edge case: URL with title prefix but valid UUID
         (
             "https://www.notion.so/My-Page-abc123def456ghi789jkl012mno345pq",
             None,  # May not extract correctly if UUID is incomplete
@@ -199,12 +244,25 @@ def test_sharepoint_normalization(url: str, expected: str) -> None:
         ("https://gitlab.com/owner/repo", DocumentSource.GITLAB),
         ("https://example.sharepoint.com/sites/Site", DocumentSource.SHAREPOINT),
         ("https://workspace.slack.com/archives/C123/p456", DocumentSource.SLACK),
+        ("https://notslack.com/archives/C123/p456", None),
         ("https://example.com/doc", None),  # Unknown source
     ],
 )
 def test_detect_source_type(url: str, expected_source: DocumentSource | None) -> None:
     """Test source type detection from URL patterns."""
     assert _detect_source_type(url) == expected_source
+
+
+def test_detect_source_type_follows_govslack(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With SLACK_API_URL on GovSlack, GovSlack links are Slack documents."""
+    from onyx.configs import slack_configs
+
+    monkeypatch.setattr(slack_configs, "SLACK_DOMAIN", "slack-gov.com")
+    assert (
+        _detect_source_type("https://acme.slack-gov.com/archives/C123/p456")
+        == DocumentSource.SLACK
+    )
+    assert _detect_source_type("https://workspace.slack.com/archives/C123/p456") is None
 
 
 @pytest.mark.parametrize(
@@ -257,7 +315,6 @@ def test_normalize_url_with_auto_detection(
 )
 def test_default_normalizer(url: str, expected: str) -> None:
     """Test default normalizer for connectors without custom normalizers."""
-    # Use a source type that doesn't have a custom normalizer
     result = normalize_url(url, source_type=DocumentSource.WEB)
     assert result == expected
 
@@ -271,7 +328,6 @@ def test_normalize_url_returns_none_for_invalid_url() -> None:
 def test_normalize_url_with_unknown_source_type() -> None:
     """Test that normalize_url falls back to default for unknown source types."""
     url = "https://example.com/doc?query=param"
-    # Use a source type that doesn't have a custom normalizer
     result = normalize_url(url, source_type=DocumentSource.WEB)
     assert result == "https://example.com/doc"
 
@@ -289,14 +345,12 @@ def test_url_lookup_variants_strips_query_and_fragment() -> None:
     variants = _url_lookup_variants("https://example.com/path?a=1#section")
     assert "https://example.com/path" in variants
     assert "https://example.com/path/" in variants
-    # Should not include query/fragment variants
     assert "https://example.com/path?a=1" not in variants
     assert "https://example.com/path#section" not in variants
 
 
 def test_url_lookup_variants_handles_normalized_urls() -> None:
     """Test that variants work correctly with already-normalized URLs."""
-    # Test with a Google Drive URL that's already normalized
     variants = _url_lookup_variants("https://docs.google.com/document/d/abc123def456")
     assert "https://docs.google.com/document/d/abc123def456" in variants
     assert "https://docs.google.com/document/d/abc123def456/" in variants

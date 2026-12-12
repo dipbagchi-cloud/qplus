@@ -4,15 +4,15 @@ import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Route } from "next";
 import { Check, Search, Users, X } from "lucide-react";
-import Modal from "@/refresh-components/Modal";
-import { useModal } from "@/refresh-components/contexts/ModalContext";
+import { Modal } from "@opal/components";
+import { useModal } from "@opal/components";
 import {
   createWorkspace,
   searchWorkspaceUsers,
   WorkspaceMemberRole,
   WorkspaceUserSearchResult,
 } from "@/lib/workspaces/svc";
-import { toast } from "@/hooks/useToast";
+import { toast } from "@opal/layouts";
 import { cn } from "@opal/utils";
 
 interface SelectedMember extends WorkspaceUserSearchResult {

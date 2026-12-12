@@ -18,17 +18,18 @@ from scripts.debugging.opensearch.embedding_io import load_query_embedding_from_
 from onyx.configs.chat_configs import NUM_RETURNED_HITS
 from onyx.context.search.enums import QueryType
 from onyx.context.search.models import IndexFilters
-from onyx.db.engine.sql_engine import get_session_with_current_tenant
-from onyx.db.engine.sql_engine import SqlEngine
+from onyx.db.engine.sql_engine import SqlEngine, get_session_with_current_tenant
 from onyx.db.search_settings import get_current_search_settings
-from onyx.document_index.interfaces_new import TenantState
+from onyx.document_index.interfaces import TenantState
 from onyx.document_index.opensearch.opensearch_document_index import (
     OpenSearchDocumentIndex,
 )
 from onyx.indexing.models import IndexingSetting
 from shared_configs.configs import MULTI_TENANT
-from shared_configs.contextvars import CURRENT_TENANT_ID_CONTEXTVAR
-from shared_configs.contextvars import get_current_tenant_id
+from shared_configs.contextvars import (
+    CURRENT_TENANT_ID_CONTEXTVAR,
+    get_current_tenant_id,
+)
 
 DEFAULT_N = 50
 
@@ -103,7 +104,7 @@ def main() -> None:
         tenant_state=tenant_state,
         index_name=search_settings.index_name,
         embedding_dim=indexing_setting.final_embedding_dim,
-        embedding_precision=indexing_setting.embedding_precision,
+        vector_quantization=indexing_setting.vector_quantization,
     )
     filters = IndexFilters(
         access_control_list=[],
@@ -116,7 +117,6 @@ def main() -> None:
             query=args.query,
             query_embedding=embedding,
             final_keywords=None,
-            # This arg doesn't do anything right now.
             query_type=QueryType.KEYWORD,
             filters=filters,
             num_to_retrieve=NUM_RETURNED_HITS,
@@ -145,7 +145,6 @@ def main() -> None:
         results = search_callable()
         elapsed_ms = (time.perf_counter() - start) * 1000
         latencies.append(elapsed_ms)
-        # Print the current iteration and its elapsed time on the same line.
         print(
             f"  [{i:>{len(str(args.n))}}] {elapsed_ms:7.1f} ms  ({len(results)} results) (top result doc ID, chunk idx: {results[0].document_id if results else 'N/A'}, {results[0].chunk_id if results else 'N/A'})",
             end="\r",

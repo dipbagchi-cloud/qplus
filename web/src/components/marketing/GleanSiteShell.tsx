@@ -8,7 +8,6 @@ import { SvgOnyxLogoTyped } from "@opal/logos";
 import { SvgArrowRight, SvgMenu, SvgX } from "@opal/icons";
 import { useSettings } from "@/lib/settings/hooks";
 import { useUser } from "@/providers/UserProvider";
-import { UserRole } from "@/lib/types";
 import { cn } from "@opal/utils";
 
 const MarketingScrollContext =
@@ -35,7 +34,7 @@ export default function GleanSiteShell({
 }) {
   const pathname = usePathname();
   const settings = useSettings();
-  const { user } = useUser();
+  const { user, isAdmin } = useUser();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
@@ -49,7 +48,6 @@ export default function GleanSiteShell({
   const isAuthenticated = Boolean(
     user && user.is_active && !user.is_anonymous_user
   );
-  const isAdmin = user?.role === UserRole.ADMIN;
 
   return (
     <MarketingScrollContext.Provider value={scrollContainerRef}>
@@ -116,7 +114,7 @@ export default function GleanSiteShell({
               <>
                 {isAdmin && (
                   <Link
-                    href="/admin/indexing/status"
+                    href="/admin/indexing-status"
                     className="px-4 py-2 rounded-full text-sm font-semibold text-[#242422] border border-[#CFC9B8] bg-white hover:bg-[#EFEBE0] transition-colors"
                   >
                     Admin Console
@@ -333,7 +331,7 @@ export default function GleanSiteShell({
                 Launch Workspace
               </Link>
               <Link
-                href="/admin/indexing/status"
+                href="/admin/indexing-status"
                 className="text-sm text-white/80 hover:text-[#D8FD49] transition-colors"
               >
                 Admin Console

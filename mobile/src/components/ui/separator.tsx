@@ -1,5 +1,3 @@
-// react-native-reusables `separator` primitive, vendored and reconciled to Onyx tokens
-// (RNR default `bg-border` → `bg-border-01`).
 import { cn } from "@/lib/utils";
 import * as SeparatorPrimitive from "@rn-primitives/separator";
 

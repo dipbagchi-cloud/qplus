@@ -5,43 +5,61 @@ import traceback
 from time import sleep
 
 import psutil
-from celery import Celery
-from celery import shared_task
-from celery import Task
+from celery import Celery, Task, shared_task
 
 from onyx.background.celery.apps.app_base import task_logger
-from onyx.background.celery.memory_monitoring import emit_process_memory
-from onyx.background.celery.memory_monitoring import start_memory_observer
-from onyx.background.celery.memory_monitoring import stop_memory_observer
-from onyx.background.celery.tasks.docprocessing.heartbeat import start_heartbeat
-from onyx.background.celery.tasks.docprocessing.heartbeat import stop_heartbeat
+from onyx.background.celery.memory_monitoring import (
+    emit_process_memory,
+    start_memory_observer,
+    stop_memory_observer,
+)
+from onyx.background.celery.tasks.docfetching.worker_shutdown import (
+    is_worker_shutting_down,
+)
+from onyx.background.celery.tasks.docprocessing.heartbeat import (
+    start_heartbeat,
+    stop_heartbeat,
+)
 from onyx.background.celery.tasks.docprocessing.tasks import ConnectorIndexingLogBuilder
 from onyx.background.celery.tasks.docprocessing.utils import IndexingCallback
-from onyx.background.celery.tasks.models import DocProcessingContext
-from onyx.background.celery.tasks.models import IndexingWatchdogTerminalStatus
-from onyx.background.celery.tasks.models import SimpleJobResult
-from onyx.background.indexing.job_client import SimpleJob
-from onyx.background.indexing.job_client import SimpleJobClient
-from onyx.background.indexing.job_client import SimpleJobException
-from onyx.background.indexing.run_docfetching import run_docfetching_entrypoint
+from onyx.background.celery.tasks.models import (
+    DocProcessingContext,
+    IndexingWatchdogTerminalStatus,
+    SimpleJobResult,
+)
+from onyx.background.indexing.job_client import (
+    SimpleJob,
+    SimpleJobClient,
+    SimpleJobException,
+)
+from onyx.background.indexing.run_docfetching import (
+    mark_attempt_failed_unless_terminal,
+    run_docfetching_entrypoint,
+)
 from onyx.configs.app_configs import INDEXING_WORKER_MEMORY_LIMIT_MB
-from onyx.configs.constants import CELERY_INDEXING_WATCHDOG_CONNECTOR_TIMEOUT
-from onyx.configs.constants import CELERY_INDEXING_WATCHDOG_SIGTERM_GRACE_SECONDS
-from onyx.configs.constants import OnyxCeleryTask
+from onyx.configs.constants import (
+    CELERY_INDEXING_WATCHDOG_CONNECTOR_TIMEOUT,
+    CELERY_INDEXING_WATCHDOG_SIGTERM_GRACE_SECONDS,
+    OnyxCeleryTask,
+)
 from onyx.connectors.exceptions import ConnectorValidationError
 from onyx.db.connector_credential_pair import get_connector_credential_pair_from_id
 from onyx.db.engine.sql_engine import get_session_with_current_tenant
-from onyx.db.enums import IndexingStatus
-from onyx.db.index_attempt import get_index_attempt
-from onyx.db.index_attempt import mark_attempt_canceled
-from onyx.db.index_attempt import mark_attempt_failed
+from onyx.db.enums import ConnectorCredentialPairStatus, IndexingStatus
+from onyx.db.index_attempt import (
+    get_index_attempt,
+    mark_attempt_canceled,
+    mark_attempt_failed,
+    mark_attempt_interrupted,
+)
 from onyx.db.indexing_coordination import IndexingCoordination
 from onyx.redis.redis_connector import RedisConnector
 from onyx.server.metrics.connector_health_metrics import on_index_attempt_status_change
+from onyx.utils.fleet_telemetry import EXIT_FLUSH_SECONDS, stop_telemetry
 from onyx.utils.logger import setup_logger
+from onyx.utils.os_reaper import reap_children_before_exit
 from onyx.utils.variable_functionality import global_version
-from shared_configs.configs import SENTRY_CELERY_TRACES_SAMPLE_RATE
-from shared_configs.configs import SENTRY_DSN
+from shared_configs.configs import SENTRY_CELERY_TRACES_SAMPLE_RATE, SENTRY_DSN
 
 logger = setup_logger()
 
@@ -85,7 +103,6 @@ def _verify_indexing_attempt(
                 code=IndexingWatchdogTerminalStatus.FENCE_MISMATCH.code,
             )
 
-        # Check for cancellation
         if IndexingCoordination.check_cancellation_requested(
             db_session, index_attempt_id
         ):
@@ -119,7 +136,6 @@ def docfetching_task(
     This will cause the primary worker to abort the indexing attempt and clean up.
     """
 
-    # Start heartbeat for this indexing attempt
     heartbeat_thread, stop_event = start_heartbeat(index_attempt_id)
     # One-shot allocation-site report if memory nears the watchdog limit
     memory_observer = start_memory_observer(index_attempt_id)
@@ -144,8 +160,12 @@ def _docfetching_task(
     # the entrypoint, we init Sentry here.
     if SENTRY_DSN:
         from onyx.configs.sentry import init_sentry
+        from onyx.utils.telemetry import get_or_generate_uuid
 
-        init_sentry(traces_sample_rate=SENTRY_CELERY_TRACES_SAMPLE_RATE)
+        init_sentry(
+            traces_sample_rate=SENTRY_CELERY_TRACES_SAMPLE_RATE,
+            instance_id_resolver=get_or_generate_uuid,
+        )
     else:
         logger.debug("Sentry DSN not provided, skipping Sentry initialization")
 
@@ -159,7 +179,6 @@ def _docfetching_task(
 
     redis_connector = RedisConnector(tenant_id, cc_pair_id)
 
-    # TODO: remove all fences, cause all signals to be set in postgres
     if redis_connector.delete.fenced:
         raise SimpleJobException(
             f"Indexing will not start because connector deletion is in progress: "
@@ -178,8 +197,6 @@ def _docfetching_task(
             code=IndexingWatchdogTerminalStatus.BLOCKED_BY_STOP_SIGNAL.code,
         )
 
-    # Verify the indexing attempt exists and is valid
-    # This replaces the Redis fence payload waiting
     _verify_indexing_attempt(index_attempt_id, cc_pair_id, search_settings_id)
 
     try:
@@ -202,7 +219,6 @@ def _docfetching_task(
                     code=IndexingWatchdogTerminalStatus.INDEX_ATTEMPT_MISMATCH.code,
                 )
 
-        # define a callback class
         callback = IndexingCallback(
             redis_connector,
         )
@@ -215,7 +231,6 @@ def _docfetching_task(
             search_settings_id,
         )
 
-        # This is where the heavy/real work happens
         run_docfetching_entrypoint(
             app,
             index_attempt_id,
@@ -225,14 +240,15 @@ def _docfetching_task(
             callback=callback,
         )
 
-    except ConnectorValidationError:
+    except ConnectorValidationError as e:
+        mark_attempt_failed_unless_terminal(index_attempt_id, e)
         raise SimpleJobException(
             f"Indexing task failed: attempt={index_attempt_id} "
             f"tenant={tenant_id} "
             f"cc_pair={cc_pair_id} "
             f"search_settings={search_settings_id}",
             code=IndexingWatchdogTerminalStatus.CONNECTOR_VALIDATION_ERROR.code,
-        )
+        ) from e
 
     except Exception as e:
         logger.exception(
@@ -242,16 +258,8 @@ def _docfetching_task(
             cc_pair_id,
             search_settings_id,
         )
-
-        # special bulletproofing ... truncate long exception messages
-        # for exception types that require more args, this will fail
-        # thus the try/except
-        try:
-            sanitized_e = type(e)(str(e)[:1024])
-            sanitized_e.__traceback__ = e.__traceback__
-            raise sanitized_e
-        except Exception:
-            raise e
+        mark_attempt_failed_unless_terminal(index_attempt_id, e)
+        raise
 
     logger.info(
         "Indexing spawned task finished: attempt=%s cc_pair=%s search_settings=%s",
@@ -259,6 +267,10 @@ def _docfetching_task(
         cc_pair_id,
         search_settings_id,
     )
+    # os._exit bypasses the drain and telemetry flush in _initializer's finally,
+    # so do both here. The flush wait is bounded.
+    reap_children_before_exit()
+    stop_telemetry(flush_timeout=EXIT_FLUSH_SECONDS)
     os._exit(0)  # ensure process exits cleanly
 
 
@@ -288,6 +300,14 @@ def process_job_result(
         index_attempt = get_index_attempt(db_session, index_attempt_id)
         if index_attempt and index_attempt.total_batches is not None:
             ignore_exitcode = True
+        stop_requested = index_attempt is not None and (
+            index_attempt.cancellation_requested
+            or index_attempt.connector_credential_pair.status
+            in (
+                ConnectorCredentialPairStatus.PAUSED,
+                ConnectorCredentialPairStatus.DELETING,
+            )
+        )
 
     if ignore_exitcode:
         result.status = IndexingWatchdogTerminalStatus.SUCCEEDED
@@ -301,13 +321,20 @@ def process_job_result(
         if result.exit_code is not None:
             result.status = IndexingWatchdogTerminalStatus.from_code(result.exit_code)
 
+        # A requested stop seen before the run started is not a failure.
+        if (
+            result.status == IndexingWatchdogTerminalStatus.BLOCKED_BY_STOP_SIGNAL
+            and stop_requested
+        ):
+            return result
+
         job_level_exception = job.exception()
         result.exception_str = f"Docfetching returned exit code {result.exit_code} with exception: {job_level_exception}"
 
     return result
 
 
-@shared_task(
+@shared_task(  # ty: ignore[invalid-argument-type]
     name=OnyxCeleryTask.CONNECTOR_DOC_FETCHING_TASK,
     bind=True,
     acks_late=False,
@@ -340,7 +367,7 @@ def docfetching_proxy_task(
     2) upserts documents to postgres (index_doc_batch_prepare)
     3) chunks each document (optionally adds context for contextual rag)
     4) embeds chunks (embed_chunks_with_failure_handling) via a call to the model server
-    5) write chunks to vespa (write_chunks_to_vector_db_with_backoff)
+    5) write chunks to the document index (write_chunks_to_vector_db_with_backoff)
     6) update document and indexing metadata in postgres
     7) pulls all document IDs from the source and compares those IDs to locally stored documents and deletes
     all locally stored IDs missing from the most recently pulled document ID list
@@ -384,7 +411,6 @@ def docfetching_proxy_task(
     NOTE: we try/except all db access in this function because as a watchdog, this function
     needs to be extremely stable.
     """
-    # TODO: remove dependence on Redis
     start = time.monotonic()
 
     result = SimpleJobResult()
@@ -460,7 +486,6 @@ def docfetching_proxy_task(
         )
     )
 
-    # Track the last time memory info was emitted
     last_memory_emit_time = 0.0
 
     # Set when the memory limit trips; reused for the post-loop re-mark
@@ -494,6 +519,46 @@ def docfetching_proxy_task(
 
             time.monotonic()
 
+            # Worker shutting down (SIGTERM). Mark the attempt INTERRUPTED before
+            # terminating so the subprocess can't write a competing status, then
+            # stop it. A fresh attempt resumes from checkpoint on the next beat.
+            if is_worker_shutting_down():
+                result.status = (
+                    IndexingWatchdogTerminalStatus.TERMINATED_BY_WORKER_SHUTDOWN
+                )
+                try:
+                    with get_session_with_current_tenant() as db_session:
+                        attempt = get_index_attempt(db_session, index_attempt_id)
+                        if attempt and not attempt.status.is_terminal():
+                            mark_attempt_interrupted(
+                                index_attempt_id,
+                                db_session,
+                                "Indexing worker shutting down (deploy or "
+                                "autoscaling). The attempt resumes automatically "
+                                "from the last checkpoint.",
+                            )
+                except Exception:
+                    task_logger.exception(
+                        log_builder.build(
+                            "Indexing watchdog - transient exception marking index "
+                            "attempt as interrupted on worker shutdown"
+                        )
+                    )
+                try:
+                    job.terminate_and_wait(
+                        CELERY_INDEXING_WATCHDOG_SIGTERM_GRACE_SECONDS
+                    )
+                except Exception:
+                    task_logger.exception(
+                        log_builder.build(
+                            "Indexing watchdog - exception while terminating "
+                            "subprocess on worker shutdown"
+                        )
+                    )
+                if job.process is not None:
+                    result.exit_code = job.process.exitcode
+                break
+
             # if the job is done, clean up and break
             if job.done():
                 try:
@@ -508,9 +573,8 @@ def docfetching_proxy_task(
                     )
                 finally:
                     job.release()
-                    break
+                break
 
-            # log the memory usage for tracking down memory leaks / connector-specific memory issues
             pid = job.process.pid
             if pid is not None:
                 # Only emit memory info once per minute (60 seconds)
@@ -649,11 +713,18 @@ def docfetching_proxy_task(
             result.exception_str = str(e)
         else:
             result.exception_str = traceback.format_exc()
+        try:
+            job.terminate_and_wait(CELERY_INDEXING_WATCHDOG_SIGTERM_GRACE_SECONDS)
+        except Exception:
+            task_logger.exception(
+                log_builder.build(
+                    "Indexing watchdog - exception while terminating subprocess "
+                    "after a watchdog exception"
+                )
+            )
 
-    # handle exit and reporting
     elapsed = time.monotonic() - start
     if result.exception_str is not None:
-        # print with exception
         try:
             with get_session_with_current_tenant() as db_session:
                 attempt = get_index_attempt(db_session, ctx.index_attempt_id)
@@ -699,7 +770,7 @@ def docfetching_proxy_task(
     if result.status == IndexingWatchdogTerminalStatus.TERMINATED_BY_SIGNAL:
         try:
             with get_session_with_current_tenant() as db_session:
-                logger.exception(
+                logger.error(
                     "Marking attempt %s as canceled due to termination signal",
                     index_attempt_id,
                 )
@@ -716,6 +787,22 @@ def docfetching_proxy_task(
             )
 
         job.terminate_and_wait(CELERY_INDEXING_WATCHDOG_SIGTERM_GRACE_SECONDS)
+    elif result.status == IndexingWatchdogTerminalStatus.BLOCKED_BY_STOP_SIGNAL:
+        # The docprocessing monitor may have canceled the attempt already.
+        try:
+            with get_session_with_current_tenant() as db_session:
+                mark_attempt_canceled(
+                    index_attempt_id,
+                    db_session,
+                    "Canceled before the run started: a cancel or stop was requested.",
+                    unless_terminal=True,
+                )
+        except Exception:
+            task_logger.exception(
+                log_builder.build(
+                    "Indexing watchdog - transient exception marking index attempt as canceled"
+                )
+            )
     elif result.status == IndexingWatchdogTerminalStatus.TERMINATED_BY_ACTIVITY_TIMEOUT:
         try:
             with get_session_with_current_tenant() as db_session:
@@ -741,6 +828,10 @@ def docfetching_proxy_task(
         # successful completion in the spawned process before we noticed). The
         # subprocess has been killed in the watchdog loop above; no further DB
         # writes are needed here.
+        pass
+    elif result.status == IndexingWatchdogTerminalStatus.TERMINATED_BY_WORKER_SHUTDOWN:
+        # already marked INTERRUPTED in the loop (best-effort). The heartbeat
+        # watchdog is the fallback if that write failed, so nothing to do here.
         pass
     elif result.status == IndexingWatchdogTerminalStatus.TERMINATED_BY_MEMORY_LIMIT:
         # subprocess already terminated in the watchdog loop. Re-mark in case the

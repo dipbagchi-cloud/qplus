@@ -1,37 +1,42 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Callable
-from collections.abc import Iterator
-from datetime import datetime
-from datetime import timezone
-from typing import Any
-from typing import TYPE_CHECKING
+from collections.abc import Callable, Iterator
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Any
 
 from typing_extensions import override
 
-from onyx.configs.app_configs import INDEX_BATCH_SIZE
-from onyx.configs.app_configs import REQUEST_TIMEOUT_SECONDS
+from onyx.configs.app_configs import INDEX_BATCH_SIZE, REQUEST_TIMEOUT_SECONDS
 from onyx.configs.constants import DocumentSource
-from onyx.connectors.bitbucket.utils import build_auth_client
-from onyx.connectors.bitbucket.utils import list_repositories
-from onyx.connectors.bitbucket.utils import map_pr_to_document
-from onyx.connectors.bitbucket.utils import paginate
-from onyx.connectors.bitbucket.utils import PR_LIST_RESPONSE_FIELDS
-from onyx.connectors.bitbucket.utils import SLIM_PR_LIST_RESPONSE_FIELDS
-from onyx.connectors.exceptions import CredentialExpiredError
-from onyx.connectors.exceptions import InsufficientPermissionsError
-from onyx.connectors.exceptions import UnexpectedValidationError
-from onyx.connectors.interfaces import CheckpointedConnector
-from onyx.connectors.interfaces import CheckpointOutput
-from onyx.connectors.interfaces import SecondsSinceUnixEpoch
-from onyx.connectors.interfaces import SlimConnectorWithPermSync
-from onyx.connectors.models import ConnectorCheckpoint
-from onyx.connectors.models import ConnectorFailure
-from onyx.connectors.models import ConnectorMissingCredentialError
-from onyx.connectors.models import DocumentFailure
-from onyx.connectors.models import HierarchyNode
-from onyx.connectors.models import SlimDocument
+from onyx.connectors.bitbucket.utils import (
+    PR_LIST_RESPONSE_FIELDS,
+    SLIM_PR_LIST_RESPONSE_FIELDS,
+    build_auth_client,
+    list_repositories,
+    map_pr_to_document,
+    paginate,
+    parse_bitbucket_datetime,
+)
+from onyx.connectors.exceptions import (
+    CredentialExpiredError,
+    InsufficientPermissionsError,
+    UnexpectedValidationError,
+)
+from onyx.connectors.interfaces import (
+    CheckpointedConnector,
+    CheckpointOutput,
+    SecondsSinceUnixEpoch,
+    SlimConnectorWithPermSync,
+)
+from onyx.connectors.models import (
+    ConnectorCheckpoint,
+    ConnectorFailure,
+    ConnectorMissingCredentialError,
+    DocumentFailure,
+    HierarchyNode,
+    SlimDocument,
+)
 from onyx.indexing.indexing_heartbeat import IndexingHeartbeatInterface
 from onyx.utils.logger import setup_logger
 
@@ -194,7 +199,6 @@ class BitbucketConnector(
         new_checkpoint = copy.deepcopy(checkpoint)
 
         with self._client() as client:
-            # Materialize target repositories once
             if not new_checkpoint.repos_queue:
                 # Preserve explicit order; otherwise ensure deterministic ordering
                 repos_list = list(self._iter_target_repositories(client))
@@ -248,7 +252,6 @@ class BitbucketConnector(
                         exception=e,
                     )
 
-            # Advance to next repository (if any) and set has_more accordingly
             new_checkpoint.current_repo_index += 1
             new_checkpoint.next_url = None
             new_checkpoint.has_more = new_checkpoint.current_repo_index < len(repos)
@@ -287,13 +290,19 @@ class BitbucketConnector(
                 ):
                     pr_id = pr["id"]
                     doc_id = f"{DocumentSource.BITBUCKET.value}:{self.workspace}:{slug}:pr:{pr_id}"
-                    batch.append(SlimDocument(id=doc_id))
+                    batch.append(
+                        SlimDocument(
+                            id=doc_id,
+                            doc_created_at=parse_bitbucket_datetime(
+                                pr.get("created_on")
+                            ),
+                        )
+                    )
                     if len(batch) >= self.batch_size:
                         yield batch
                         batch = []
                         if callback:
                             if callback.should_stop():
-                                # Note: this is not actually used for permission sync yet, just pruning
                                 raise RuntimeError(
                                     "bitbucket_pr_sync: Stop signal detected"
                                 )
@@ -330,7 +339,6 @@ class BitbucketConnector(
                         f"Unexpected Bitbucket error (status={resp.status_code})."
                     )
         except Exception as e:
-            # Network or other unexpected errors
             if isinstance(
                 e,
                 (

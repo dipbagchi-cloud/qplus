@@ -1,26 +1,29 @@
 import time
 
-from celery import shared_task
-from celery import Task
+from celery import Task, shared_task
 from celery.exceptions import SoftTimeLimitExceeded
 from redis.lock import Lock as RedisLock
 
-from ee.onyx.server.tenants.product_gating import get_gated_tenants
+from ee.onyx.server.tenants.deleting_tenants import get_deleting_tenants
+from ee.onyx.server.tenants.product_gating import get_paused_tenants
 from onyx.background.celery.apps.app_base import task_logger
 from onyx.background.celery.tasks.beat_schedule import BEAT_EXPIRES_DEFAULT
-from onyx.configs.constants import CELERY_GENERIC_BEAT_LOCK_TIMEOUT
-from onyx.configs.constants import ONYX_CLOUD_TENANT_ID
-from onyx.configs.constants import OnyxCeleryPriority
-from onyx.configs.constants import OnyxCeleryTask
-from onyx.configs.constants import OnyxRedisLocks
+from onyx.configs.constants import (
+    CELERY_GENERIC_BEAT_LOCK_TIMEOUT,
+    ONYX_CLOUD_TENANT_ID,
+    OnyxCeleryPriority,
+    OnyxCeleryTask,
+    OnyxRedisLocks,
+)
 from onyx.db.engine.tenant_utils import get_all_tenant_ids
-from onyx.redis.redis_pool import get_redis_client
-from onyx.redis.redis_pool import redis_lock_dump
-from onyx.redis.redis_tenant_work_gating import cleanup_expired
-from onyx.redis.redis_tenant_work_gating import get_active_tenants
-from onyx.redis.redis_tenant_work_gating import observe_active_set_size
-from onyx.redis.redis_tenant_work_gating import record_full_fanout_cycle
-from onyx.redis.redis_tenant_work_gating import record_gate_decision
+from onyx.redis.redis_pool import get_redis_client, redis_lock_dump
+from onyx.redis.redis_tenant_work_gating import (
+    cleanup_expired,
+    get_active_tenants,
+    observe_active_set_size,
+    record_full_fanout_cycle,
+    record_gate_decision,
+)
 from onyx.redis.tenant_redis_client import TenantRedisClient
 from onyx.server.runtime.onyx_runtime import OnyxRuntime
 from shared_configs.configs import IGNORED_SYNCING_TENANT_LIST
@@ -66,7 +69,7 @@ def _should_bypass_gate_for_full_fanout(
     return elapsed
 
 
-@shared_task(
+@shared_task(  # ty: ignore[invalid-argument-type]
     name=OnyxCeleryTask.CLOUD_BEAT_TASK_GENERATOR,
     ignore_result=True,
     trail=False,
@@ -99,10 +102,10 @@ def cloud_beat_task_generator(
     tenant_ids: list[str] = []
     num_processed_tenants = 0
     num_skipped_gated = 0
+    num_skipped_deleting = 0
     num_would_skip_work_gate = 0
     num_skipped_work_gate = 0
 
-    # Tenant-work-gating read path. Resolve once per invocation.
     gate_enabled = False
     gate_enforce = False
     full_fanout_cycle = False
@@ -155,11 +158,19 @@ def cloud_beat_task_generator(
         # do no useful work on gated tenants and just waste DB connections fanning out
         # to ~10k+ inactive tenants. A small number of cleanup tasks (connector deletion,
         # checkpoint/index attempt cleanup) need to run on gated tenants and pass
-        # `skip_gated=False` from the beat schedule.
-        gated_tenants: set[str] = get_gated_tenants() if skip_gated else set()
+        # `skip_gated=False` from the beat schedule. A playground tenant in its
+        # read-only week is skipped the same way: nothing syncs or indexes while
+        # its data waits for deletion.
+        # `num_skipped_gated` counts both, under its old log name.
+        paused_tenants: set[str] = get_paused_tenants() if skip_gated else set()
+        # Every task skips a tenant whose data is being deleted.
+        deleting_tenants = get_deleting_tenants()
 
         for tenant_id in tenant_ids:
-            if tenant_id in gated_tenants:
+            if tenant_id in deleting_tenants:
+                num_skipped_deleting += 1
+                continue
+            if tenant_id in paused_tenants:
                 num_skipped_gated += 1
                 continue
 
@@ -168,13 +179,9 @@ def cloud_beat_task_generator(
                 lock_beat.reacquire()
                 last_lock_time = current_time
 
-            # needed in the cloud
             if IGNORED_SYNCING_TENANT_LIST and tenant_id in IGNORED_SYNCING_TENANT_LIST:
                 continue
 
-            # Tenant work gate: if the feature is on, check membership. Skip
-            # unmarked tenants when enforce=True AND we're not in a full-
-            # fanout cycle. Always log/emit the shadow counter.
             if work_gated and gate_enabled and not full_fanout_cycle:
                 would_skip = (
                     active_tenants is not None and tenant_id not in active_tenants
@@ -189,9 +196,9 @@ def cloud_beat_task_generator(
 
             self.app.send_task(
                 task_name,
-                kwargs=dict(
-                    tenant_id=tenant_id,
-                ),
+                kwargs={
+                    "tenant_id": tenant_id,
+                },
                 queue=queue,
                 priority=priority,
                 expires=expires,
@@ -220,6 +227,7 @@ def cloud_beat_task_generator(
         f"task={task_name} "
         f"num_processed_tenants={num_processed_tenants} "
         f"num_skipped_gated={num_skipped_gated} "
+        f"num_skipped_deleting={num_skipped_deleting} "
         f"num_would_skip_work_gate={num_would_skip_work_gate} "
         f"num_skipped_work_gate={num_skipped_work_gate} "
         f"full_fanout_cycle={full_fanout_cycle} "

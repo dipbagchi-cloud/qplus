@@ -15,11 +15,13 @@ import pytest
 from onyx.configs.constants import ONYX_CLOUD_TENANT_ID
 from onyx.redis import redis_tenant_work_gating as twg
 from onyx.redis.redis_pool import get_redis_client
-from onyx.redis.redis_tenant_work_gating import _SET_KEY
-from onyx.redis.redis_tenant_work_gating import cleanup_expired
-from onyx.redis.redis_tenant_work_gating import get_active_tenants
-from onyx.redis.redis_tenant_work_gating import mark_tenant_active
-from onyx.redis.redis_tenant_work_gating import maybe_mark_tenant_active
+from onyx.redis.redis_tenant_work_gating import (
+    _SET_KEY,
+    cleanup_expired,
+    get_active_tenants,
+    mark_tenant_active,
+    maybe_mark_tenant_active,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -61,11 +63,9 @@ def test_mark_refreshes_timestamp() -> None:
     with patch.object(twg, "_now_ms", return_value=base_ms + 5000):
         assert get_active_tenants(ttl_seconds=1) == set()
 
-    # Refresh at t=5s.
     with patch.object(twg, "_now_ms", return_value=base_ms + 5000):
         mark_tenant_active("tenant_a")
 
-    # Read at t=5s with a 1s TTL — refreshed write is inside the window.
     with patch.object(twg, "_now_ms", return_value=base_ms + 5000):
         assert get_active_tenants(ttl_seconds=1) == {"tenant_a"}
 
@@ -78,11 +78,9 @@ def test_get_active_tenants_filters_by_ttl() -> None:
     with patch.object(twg, "_now_ms", return_value=base_ms):
         mark_tenant_active("tenant_old")
 
-    # Read 5 seconds later with a 1-second TTL — tenant_old is outside.
     with patch.object(twg, "_now_ms", return_value=base_ms + 5000):
         assert get_active_tenants(ttl_seconds=1) == set()
 
-    # Read 5 seconds later with a 10-second TTL — tenant_old is inside.
     with patch.object(twg, "_now_ms", return_value=base_ms + 5000):
         assert get_active_tenants(ttl_seconds=10) == {"tenant_old"}
 
@@ -144,7 +142,6 @@ def test_noop_when_multi_tenant_false() -> None:
         assert get_active_tenants(ttl_seconds=60) is None
         assert cleanup_expired(ttl_seconds=60) == 0
 
-    # Verify nothing was written while MULTI_TENANT was False.
     assert get_active_tenants(ttl_seconds=60) == set()
 
 

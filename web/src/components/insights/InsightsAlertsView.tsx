@@ -6,7 +6,7 @@ import { SettingsLayouts } from "@opal/layouts";
 import { Button } from "@opal/components";
 import { SvgBell, SvgPlusCircle, SvgTrash } from "@opal/icons";
 import { errorHandlingFetcher } from "@/lib/fetcher";
-import { toast } from "@/hooks/useToast";
+import { toast } from "@opal/layouts";
 import { ThreeDotsLoader } from "@/components/Loading";
 import { cn } from "@opal/utils";
 import type { InsightsAlertsResponse } from "./types";

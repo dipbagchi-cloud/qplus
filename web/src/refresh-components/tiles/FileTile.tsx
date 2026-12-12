@@ -1,17 +1,11 @@
 import type { FunctionComponent } from "react";
-
-import { noProp } from "@/lib/utils";
-import { cn } from "@opal/utils";
+import { useTranslations } from "next-intl";
+import { Button, Text } from "@opal/components";
+import { cn, clickOnKeyDown } from "@opal/utils";
 import { SvgMaximize2, SvgTextLines, SvgX } from "@opal/icons";
 import type { IconProps } from "@opal/types";
 import { Hoverable } from "@opal/core";
-import IconButton from "../buttons/IconButton";
-import Text from "../texts/Text";
-import Truncated from "../texts/Truncated";
-
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
+import { noProp } from "@/lib/utils";
 
 export type FileTileState = "default" | "processing" | "disabled";
 
@@ -24,19 +18,16 @@ interface FileTileProps {
   state?: FileTileState;
 }
 
-// ---------------------------------------------------------------------------
-// RemoveButton (internal)
-// ---------------------------------------------------------------------------
-
 interface RemoveButtonProps {
   onRemove: () => void;
 }
 
 function RemoveButton({ onRemove }: RemoveButtonProps) {
+  const t = useTranslations("common.fileTile");
   return (
     <div
       className={cn(
-        "absolute -left-1 -top-1 z-10",
+        "absolute -start-1 -top-1 z-10",
         "pointer-events-none focus-within:pointer-events-auto"
       )}
     >
@@ -47,8 +38,8 @@ function RemoveButton({ onRemove }: RemoveButtonProps) {
             e.stopPropagation();
             onRemove();
           }}
-          title="Remove"
-          aria-label="Remove"
+          title={t("removeButton.label")}
+          aria-label={t("removeButton.label")}
           className={cn(
             "h-4 w-4",
             "flex items-center justify-center",
@@ -63,10 +54,6 @@ function RemoveButton({ onRemove }: RemoveButtonProps) {
   );
 }
 
-// ---------------------------------------------------------------------------
-// FileTile
-// ---------------------------------------------------------------------------
-
 export default function FileTile({
   title,
   description,
@@ -75,99 +62,142 @@ export default function FileTile({
   onOpen,
   state = "default",
 }: FileTileProps) {
+  const t = useTranslations("common.fileTile");
   const Icon = icon ?? SvgTextLines;
   const isMuted = state === "processing" || state === "disabled";
+  const canOpen = !!onOpen && state !== "disabled";
+
+  const tileClassName = cn(
+    // One size for every tile, so a row of tiles lines up.
+    "relative w-60 max-w-full h-full",
+    "border rounded-12 p-1",
+    "flex flex-row items-center",
+    "transition-colors duration-150",
+    isMuted
+      ? "bg-background-neutral-02 border-border-01"
+      : "bg-background-tint-00 border-border-01",
+    state !== "disabled" && "hover:border-border-02",
+    state === "default" && "hover:bg-background-tint-02",
+    onOpen && state !== "disabled" && "cursor-pointer"
+  );
+
+  const tileBody = (
+    <>
+      {onRemove && <RemoveButton onRemove={onRemove} />}
+
+      <div
+        className={cn(
+          "shrink-0 h-9 w-9 rounded-08",
+          "flex items-center justify-center",
+          isMuted ? "bg-background-neutral-03" : "bg-background-tint-01"
+        )}
+      >
+        <Icon
+          size={16}
+          className={cn(isMuted ? "stroke-text-01" : "stroke-text-02")}
+        />
+      </div>
+
+      {(title || description || onOpen) && (
+        <div className="min-w-0 flex ps-1 w-full justify-between h-full">
+          {isMuted ? (
+            <div className="flex flex-col min-w-0">
+              {title && (
+                <div
+                  className={cn(
+                    "text-text-02",
+                    state === "processing" && "hover:text-text-03"
+                  )}
+                >
+                  <Text
+                    maxLines={1}
+                    overflowTooltip
+                    as="p"
+                    font="secondary-action"
+                    color="inherit"
+                  >
+                    {title}
+                  </Text>
+                </div>
+              )}
+              {description && (
+                <div
+                  className={cn(
+                    "text-text-02",
+                    state === "processing" && "hover:text-text-03"
+                  )}
+                >
+                  <Text
+                    font="secondary-body"
+                    color="inherit"
+                    maxLines={1}
+                    overflowTooltip
+                  >
+                    {description}
+                  </Text>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-col min-w-0">
+              {title && (
+                <Text
+                  maxLines={1}
+                  overflowTooltip
+                  as="p"
+                  font="secondary-action"
+                  color="text-04"
+                >
+                  {title}
+                </Text>
+              )}
+              {description && (
+                <Text
+                  font="secondary-body"
+                  color="text-03"
+                  maxLines={1}
+                  overflowTooltip
+                >
+                  {description}
+                </Text>
+              )}
+            </div>
+          )}
+          {onOpen && (
+            <div className="h-full">
+              <Button
+                size="xs"
+                prominence="internal"
+                icon={SvgMaximize2}
+                onClick={noProp(onOpen)}
+              />
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
 
   return (
     <Hoverable.Root group="fileTile" width="fit">
-      <div
-        onClick={onOpen && state !== "disabled" ? () => onOpen() : undefined}
-        className={cn(
-          "relative min-w-30 max-w-60 h-full",
-          "border rounded-12 p-1",
-          "flex flex-row items-center",
-          "transition-colors duration-150",
-          // Outer container bg + border per state
-          isMuted
-            ? "bg-background-neutral-02 border-border-01"
-            : "bg-background-tint-00 border-border-01",
-          // Hover overrides (disabled gets none)
-          state !== "disabled" && "hover:border-border-02",
-          state === "default" && "hover:bg-background-tint-02",
-          // Clickable cursor when onOpen is provided and not disabled
-          onOpen && state !== "disabled" && "cursor-pointer"
-        )}
-      >
-        {onRemove && <RemoveButton onRemove={onRemove} />}
-
+      {canOpen ? (
+        // The tile holds its own remove and open buttons, so it stays a div
+        // with button semantics rather than a <button> wrapping a <button>.
         <div
-          className={cn(
-            "shrink-0 h-9 w-9 rounded-08",
-            "flex items-center justify-center",
-            isMuted ? "bg-background-neutral-03" : "bg-background-tint-01"
-          )}
+          role="button"
+          tabIndex={0}
+          aria-label={t("open.ariaLabel", {
+            title: title ?? t("file.fallback"),
+          })}
+          onKeyDown={clickOnKeyDown(onOpen)}
+          onClick={() => onOpen()}
+          className={tileClassName}
         >
-          <Icon
-            size={16}
-            className={cn(isMuted ? "stroke-text-01" : "stroke-text-02")}
-          />
+          {tileBody}
         </div>
-
-        {(title || description || onOpen) && (
-          <div className="min-w-0 flex pl-1 w-full justify-between h-full">
-            {isMuted ? (
-              <div className="flex flex-col min-w-0">
-                {title && (
-                  <Truncated
-                    secondaryAction
-                    text02
-                    className={cn(
-                      "truncate",
-                      state === "processing" && "hover:text-text-03"
-                    )}
-                  >
-                    {title}
-                  </Truncated>
-                )}
-                {description && (
-                  <Text
-                    secondaryBody
-                    text02
-                    className={cn(
-                      "line-clamp-2",
-                      state === "processing" && "hover:text-text-03"
-                    )}
-                  >
-                    {description}
-                  </Text>
-                )}
-              </div>
-            ) : (
-              <div className="flex flex-col min-w-0">
-                {title && (
-                  <Truncated secondaryAction text04 className="truncate">
-                    {title}
-                  </Truncated>
-                )}
-                {description && (
-                  <Text secondaryBody text03 className="line-clamp-2">
-                    {description}
-                  </Text>
-                )}
-              </div>
-            )}
-            {onOpen && (
-              <div className="h-full">
-                <IconButton
-                  small
-                  icon={SvgMaximize2}
-                  onClick={noProp(onOpen)}
-                />
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+      ) : (
+        <div className={tileClassName}>{tileBody}</div>
+      )}
     </Hoverable.Root>
   );
 }

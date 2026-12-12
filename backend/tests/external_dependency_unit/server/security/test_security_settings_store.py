@@ -13,15 +13,19 @@ from sqlalchemy.orm import Session
 from onyx.db.engine.sql_engine import get_session_with_current_tenant
 from onyx.db.models import SecuritySettings as SecuritySettingsRow
 from onyx.server.security import store as security_store
-from onyx.server.security.models import SecuritySettingsOverrides
-from onyx.server.security.store import _build_env_defaults
-from onyx.server.security.store import _install_cache_for_test
-from onyx.server.security.store import apply_patch
-from onyx.server.security.store import get_security_settings
-from onyx.server.security.store import invalidate_security_cache
+from onyx.server.security.models import (
+    IncognitoAvailability,
+    SecuritySettingsOverrides,
+)
+from onyx.server.security.store import (
+    _build_env_defaults,
+    _install_cache_for_test,
+    apply_patch,
+    get_security_settings,
+    invalidate_security_cache,
+)
 from shared_configs.configs import POSTGRES_DEFAULT_SCHEMA
 from shared_configs.contextvars import CURRENT_TENANT_ID_CONTEXTVAR
-from tests.external_dependency_unit.constants import TEST_TENANT_ID
 
 
 def _delete_security_settings_row() -> None:
@@ -36,14 +40,14 @@ def _clean_db_and_cache(
     tenant_context: None,  # noqa: ARG001 — requested for side-effect (tenant contextvar)
 ) -> Generator[None, None, None]:
     _delete_security_settings_row()
-    invalidate_security_cache(TEST_TENANT_ID)
+    invalidate_security_cache(POSTGRES_DEFAULT_SCHEMA)
     # Reset to a real-clock cache so fake-clock tests don't leak state across.
     import time as _time
 
     _install_cache_for_test(ttl=10.0, timer=_time.monotonic)
     yield
     _delete_security_settings_row()
-    invalidate_security_cache(TEST_TENANT_ID)
+    invalidate_security_cache(POSTGRES_DEFAULT_SCHEMA)
 
 
 def test_empty_db_returns_env_defaults() -> None:
@@ -63,13 +67,33 @@ def test_partial_overrides_only_overrides_specified_fields() -> None:
     env = _build_env_defaults()
 
     assert effective.user_directory_admin_only is True
-    # All other fields fall back to env.
     assert effective.track_external_idp_expiry == env.track_external_idp_expiry
     assert effective.mask_credential_prefix == env.mask_credential_prefix
     assert effective.valid_email_domains == env.valid_email_domains
     assert effective.password_min_length == env.password_min_length
     assert effective.password_max_length == env.password_max_length
     assert effective.password_require_uppercase == env.password_require_uppercase
+
+
+def test_every_override_field_has_a_column_or_kv_backing() -> None:
+    """upsert_overrides only writes fields with a matching row column, so an
+    override without one echoes from PUT but vanishes on the next read."""
+    kv_backed = set(security_store.KV_BACKED_OVERRIDE_KEYS)
+    missing = [
+        name
+        for name in SecuritySettingsOverrides.model_fields
+        if name not in kv_backed and not hasattr(SecuritySettingsRow, name)
+    ]
+    assert not missing
+
+
+def test_incognito_availability_round_trips_through_the_store() -> None:
+    apply_patch(
+        SecuritySettingsOverrides(incognito_availability=IncognitoAvailability.GROUPS),
+        present_keys={"incognito_availability"},
+    )
+    effective = get_security_settings()
+    assert effective.incognito_availability is IncognitoAvailability.GROUPS
 
 
 def test_cache_hits_avoid_db_reads() -> None:
@@ -140,8 +164,9 @@ def test_thread_safe_concurrent_reads() -> None:
 
     def worker() -> None:
         try:
-            for _ in range(50):
-                results.append(get_security_settings().user_directory_admin_only)
+            results.extend(
+                get_security_settings().user_directory_admin_only for _ in range(50)
+            )
         except BaseException as e:  # noqa: BLE001
             errors.append(e)
 
@@ -158,7 +183,7 @@ def test_effective_settings_are_frozen() -> None:
     """Cached SecuritySettings instances must be immutable from caller code."""
     settings = get_security_settings()
     with pytest.raises(ValidationError):
-        settings.user_directory_admin_only = True  # type: ignore[misc]
+        settings.user_directory_admin_only = True  # ty: ignore[invalid-assignment]
 
 
 def test_pre_tenant_returns_env_defaults_without_raising(
@@ -203,6 +228,6 @@ def test_db_error_falls_back_to_env_defaults() -> None:
         "_load_raw_overrides_unlocked",
         side_effect=RuntimeError("simulated DB outage"),
     ):
-        invalidate_security_cache(TEST_TENANT_ID)
+        invalidate_security_cache(POSTGRES_DEFAULT_SCHEMA)
         effective = get_security_settings()
         assert effective == _build_env_defaults()

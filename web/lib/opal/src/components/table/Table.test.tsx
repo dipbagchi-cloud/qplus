@@ -1,0 +1,254 @@
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  userEvent,
+  waitFor,
+} from "@tests/setup/test-utils";
+import { Table, type TableColumn } from "@opal/components";
+import { SvgUser } from "@opal/icons";
+
+interface Row {
+  id: string;
+  name: string;
+}
+
+const ROWS: Row[] = ["a", "b", "c"].map((id) => ({ id, name: `Row ${id}` }));
+const COLUMNS: TableColumn<Row>[] = [
+  { kind: "data", field: "name", title: "Name" },
+];
+
+function renderTable(props: Partial<Parameters<typeof Table<Row>>[0]>) {
+  const { container } = render(
+    <Table
+      items={ROWS}
+      columns={COLUMNS}
+      getRowId={(row) => row.id}
+      {...props}
+    />
+  );
+  return {
+    footer: container.querySelector(".table-footer"),
+    header: container.querySelector("thead"),
+  };
+}
+
+describe("Table header, footer and paging", () => {
+  it("shows every row and no footer by default", () => {
+    const { footer } = renderTable({});
+    expect(screen.getAllByText(/^Row /)).toHaveLength(3);
+    expect(footer).toBeNull();
+  });
+
+  it("brings the footer when the rows fill more than one page", () => {
+    const { footer } = renderTable({ pageSize: 2 });
+    expect(screen.getAllByText(/^Row /)).toHaveLength(2);
+    expect(footer).not.toBeNull();
+  });
+
+  it("goes back to the last page when the caller's rows shrink", () => {
+    const { rerender } = render(
+      <Table
+        items={ROWS}
+        columns={COLUMNS}
+        getRowId={(row) => row.id}
+        pageSize={2}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(screen.getByText("Row c")).toBeInTheDocument();
+
+    rerender(
+      <Table
+        items={ROWS.slice(0, 1)}
+        columns={COLUMNS}
+        getRowId={(row) => row.id}
+        pageSize={2}
+      />
+    );
+    expect(screen.getByText("Row a")).toBeInTheDocument();
+  });
+
+  it("shows every row with pageSize false, even with a footer", () => {
+    renderTable({ pageSize: false, footer: true });
+    expect(screen.getAllByText(/^Row /)).toHaveLength(3);
+  });
+
+  it("shows the default footer with footer true", () => {
+    const { footer } = renderTable({ footer: true });
+    expect(footer).not.toBeNull();
+  });
+
+  it("hides the header row with header false", () => {
+    expect(renderTable({}).header?.querySelector("tr")).not.toBeNull();
+    expect(
+      renderTable({ header: false }).header?.querySelector("tr") ?? null
+    ).toBeNull();
+  });
+});
+
+describe("Table selection", () => {
+  it("single-select ignores a click on an ineligible row", () => {
+    const onSelectionChange = jest.fn();
+    render(
+      <Table
+        items={ROWS}
+        columns={[
+          {
+            kind: "qualifier",
+            selectDisabledReason: (row) => (row.id === "b" ? "Locked" : null),
+          },
+          ...COLUMNS,
+        ]}
+        getRowId={(row) => row.id}
+        selectionBehavior="single-select"
+        onSelectionChange={onSelectionChange}
+      />
+    );
+    fireEvent.click(screen.getByText("Row b"));
+    expect(onSelectionChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Row a"));
+    expect(onSelectionChange).toHaveBeenLastCalledWith(new Set(["a"]));
+  });
+
+  it("disables Select all when no row can be selected", () => {
+    render(
+      <Table
+        items={ROWS}
+        columns={[
+          { kind: "qualifier", selectDisabledReason: () => "Locked" },
+          ...COLUMNS,
+        ]}
+        getRowId={(row) => row.id}
+        selectionBehavior="multi-select"
+      />
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "Select all" })
+    ).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("disables Select all when the search hides every row that can be selected", () => {
+    render(
+      <Table
+        items={ROWS}
+        columns={[
+          {
+            kind: "qualifier",
+            selectDisabledReason: (row: Row) =>
+              row.id === "a" ? null : "Locked",
+          },
+          ...COLUMNS,
+        ]}
+        getRowId={(row) => row.id}
+        selectionBehavior="multi-select"
+        query="Row b"
+      />
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "Select all" })
+    ).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("shows why a row cannot be selected", async () => {
+    const user = userEvent.setup();
+    render(
+      <Table
+        items={ROWS}
+        columns={[
+          {
+            kind: "qualifier",
+            selectLabel: (row) => `Select ${row.name}`,
+            selectDisabledReason: (row) =>
+              row.id === "b" ? "Row b is locked." : null,
+          },
+          ...COLUMNS,
+        ]}
+        getRowId={(row) => row.id}
+        selectionBehavior="multi-select"
+      />
+    );
+
+    const blocked = screen.getByRole("checkbox", { name: "Select Row b" });
+    expect(blocked).toHaveAttribute("aria-disabled", "true");
+    expect(blocked).toHaveAccessibleDescription("Row b is locked.");
+    expect(
+      screen.getByRole("checkbox", { name: "Select Row a" })
+    ).not.toHaveAccessibleDescription();
+
+    await user.hover(blocked);
+    await waitFor(() => {
+      expect(screen.getByRole("tooltip")).toHaveTextContent("Row b is locked.");
+    });
+  });
+
+  it("lets the keyboard reach the reason of a row that cannot be selected", async () => {
+    const user = userEvent.setup();
+    const onSelectionChange = jest.fn();
+    render(
+      <Table
+        items={ROWS}
+        columns={[
+          {
+            kind: "qualifier",
+            content: "icon",
+            icon: () => SvgUser,
+            selectLabel: (row) => `Select ${row.name}`,
+            selectDisabledReason: (row) =>
+              row.id === "b" ? "Row b is locked." : null,
+          },
+          ...COLUMNS,
+        ]}
+        getRowId={(row) => row.id}
+        selectionBehavior="multi-select"
+        onSelectionChange={onSelectionChange}
+      />
+    );
+
+    const blocked = screen.getByRole("checkbox", { name: "Select Row b" });
+    for (let step = 0; step < 10 && document.activeElement !== blocked; step++)
+      await user.tab();
+    expect(blocked).toHaveFocus();
+    expect(blocked).toHaveAttribute("aria-disabled", "true");
+    await waitFor(() => {
+      expect(screen.getByRole("tooltip")).toHaveTextContent("Row b is locked.");
+    });
+
+    await user.keyboard(" ");
+    await user.keyboard("{Enter}");
+    expect(onSelectionChange).not.toHaveBeenCalled();
+    expect(blocked).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("keeps a focused checkbox focused when its row's reason comes and goes", () => {
+    function renderWithReason(reason: string | null) {
+      return (
+        <Table
+          items={ROWS}
+          columns={[
+            {
+              kind: "qualifier",
+              selectLabel: (row) => `Select ${row.name}`,
+              selectDisabledReason: (row) => (row.id === "b" ? reason : null),
+            },
+            ...COLUMNS,
+          ]}
+          getRowId={(row) => row.id}
+          selectionBehavior="multi-select"
+        />
+      );
+    }
+    const { rerender } = render(renderWithReason("Row b is locked."));
+    const checkbox = screen.getByRole("checkbox", { name: "Select Row b" });
+    act(() => checkbox.focus());
+
+    rerender(renderWithReason(null));
+    expect(checkbox).toHaveFocus();
+    expect(checkbox).not.toHaveAttribute("aria-disabled");
+
+    rerender(renderWithReason("Row b is locked."));
+    expect(checkbox).toHaveFocus();
+    expect(checkbox).toHaveAttribute("aria-disabled", "true");
+  });
+});

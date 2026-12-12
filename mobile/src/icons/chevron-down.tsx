@@ -9,14 +9,10 @@ const SvgChevronDown = ({ size = 16, ...props }: IconProps) => (
     viewBox="0 0 16 16"
     fill="none"
     stroke="currentColor"
+    strokeWidth={1.5}
     {...props}
   >
-    <Path
-      d="M4 6L8 10L12 6"
-      strokeWidth={1.6}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
+    <Path d="M4 6L8 10L12 6" strokeLinecap="round" strokeLinejoin="round" />
   </Svg>
 );
 

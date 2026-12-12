@@ -1,22 +1,13 @@
-from datetime import datetime
-from datetime import timedelta
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 
-from onyx.external_apps.token_utils import needs_refresh
-from onyx.external_apps.token_utils import stamp_expires_at
+from onyx.external_apps.token_utils import needs_refresh, stamp_expires_at
 
 _NOW = datetime(2026, 5, 29, 12, 0, 0, tzinfo=timezone.utc)
-
-
-# ---------------------------------------------------------------------------
-# stamp_expires_at
-# ---------------------------------------------------------------------------
 
 
 def test_stamp_expires_at_computes_absolute_instant() -> None:
     stamped = stamp_expires_at({"access_token": "a", "expires_in": 3600}, _NOW)
     assert stamped["expires_at"] == (_NOW + timedelta(seconds=3600)).isoformat()
-    # original fields preserved
     assert stamped["access_token"] == "a"
 
 
@@ -40,11 +31,6 @@ def test_stamp_expires_at_bad_expires_in_stamps_already_expired() -> None:
     assert needs_refresh(stamped, _NOW) is True
 
 
-# ---------------------------------------------------------------------------
-# needs_refresh
-# ---------------------------------------------------------------------------
-
-
 def test_needs_refresh_fresh_token_is_false() -> None:
     expires_at = (_NOW + timedelta(hours=1)).isoformat()
     assert needs_refresh({"expires_at": expires_at}, _NOW) is False
@@ -56,7 +42,6 @@ def test_needs_refresh_expired_token_is_true() -> None:
 
 
 def test_needs_refresh_within_skew_is_true() -> None:
-    # 60s left, default skew is 120s → refresh early.
     expires_at = (_NOW + timedelta(seconds=60)).isoformat()
     assert needs_refresh({"expires_at": expires_at}, _NOW) is True
 
@@ -81,7 +66,6 @@ def test_needs_refresh_unparseable_expires_at_is_true() -> None:
 
 
 def test_needs_refresh_non_string_expires_at_is_true() -> None:
-    # A truthy non-string value also fails parsing → treat as needing refresh.
     assert needs_refresh({"expires_at": 1234567890}, _NOW) is True
 
 

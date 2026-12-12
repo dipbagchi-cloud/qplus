@@ -1,50 +1,59 @@
-import re
 from collections.abc import Generator
 from datetime import datetime
-from datetime import timezone
-from typing import Any
-from typing import cast
-from typing import Optional
-from urllib.parse import parse_qs
-from urllib.parse import urlparse
+from itertools import islice
+from typing import Any, cast
 
-import requests
 from pydantic import BaseModel
 from typing_extensions import override
 
-from onyx.configs.app_configs import INDEX_BATCH_SIZE
-from onyx.configs.app_configs import NOTION_CONNECTOR_DISABLE_RECURSIVE_PAGE_LOOKUP
+from onyx.configs.app_configs import (
+    INDEX_BATCH_SIZE,
+    NOTION_CONNECTOR_DISABLE_RECURSIVE_PAGE_LOOKUP,
+)
 from onyx.configs.constants import DocumentSource
-from onyx.connectors.cross_connector_utils.rate_limit_wrapper import rl_requests
-from onyx.connectors.exceptions import ConnectorValidationError
-from onyx.connectors.exceptions import CredentialExpiredError
-from onyx.connectors.exceptions import InsufficientPermissionsError
-from onyx.connectors.exceptions import UnexpectedValidationError
-from onyx.connectors.interfaces import GenerateDocumentsOutput
-from onyx.connectors.interfaces import LoadConnector
-from onyx.connectors.interfaces import NormalizationResult
-from onyx.connectors.interfaces import PollConnector
-from onyx.connectors.interfaces import SecondsSinceUnixEpoch
-from onyx.connectors.models import ConnectorMissingCredentialError
-from onyx.connectors.models import Document
-from onyx.connectors.models import HierarchyNode
-from onyx.connectors.models import ImageSection
-from onyx.connectors.models import TextSection
+from onyx.connectors.credentials_provider import OnyxStaticCredentialsProvider
+from onyx.connectors.exceptions import (
+    ConnectorValidationError,
+    CredentialExpiredError,
+    InsufficientPermissionsError,
+    UnexpectedValidationError,
+)
+from onyx.connectors.interfaces import (
+    GenerateDocumentsOutput,
+    GenerateSlimDocumentOutput,
+    LoadConnector,
+    NormalizationResult,
+    PollConnector,
+    SecondsSinceUnixEpoch,
+    SlimConnector,
+)
+from onyx.connectors.models import (
+    ConnectorMissingCredentialError,
+    Document,
+    HierarchyNode,
+    ImageSection,
+    SlimDocument,
+    TextSection,
+)
+from onyx.connectors.notion.config import page_id_from_url
+from onyx.connectors.notion.models import NotionSearchObjectType
+from onyx.connectors.notion.source_operations import (
+    NotionApiError,
+    NotionSourceOperations,
+)
 from onyx.db.enums import HierarchyNodeType
+from onyx.indexing.indexing_heartbeat import IndexingHeartbeatInterface
 from onyx.utils.batching import batch_generator
+from onyx.utils.datetime import datetime_to_utc
 from onyx.utils.logger import setup_logger
 from onyx.utils.retry_wrapper import retry_builder
 
 logger = setup_logger()
 
-_NOTION_PAGE_SIZE = 100
-_NOTION_CALL_TIMEOUT = 30  # 30 seconds
 _MAX_PAGES = 1000
 
 
 # TODO: Pages need to have their metadata ingested
-
-
 class NotionPage(BaseModel):
     """Represents a Notion Page object"""
 
@@ -55,10 +64,8 @@ class NotionPage(BaseModel):
     properties: dict[str, Any]
     url: str
 
-    database_name: str | None = None  # Only applicable to the database type page (wiki)
-    parent: dict[str, Any] | None = (
-        None  # Raw parent object from API for hierarchy tracking
-    )
+    database_name: str | None = None
+    parent: dict[str, Any] | None = None
 
 
 class NotionDataSource(BaseModel):
@@ -71,19 +78,11 @@ class NotionDataSource(BaseModel):
 class NotionBlock(BaseModel):
     """Represents a Notion Block object"""
 
-    id: str  # Used for the URL
+    id: str
     text: str
     # In a plaintext representation of the page, how this block should be joined
     # with the existing text up to this point, separated out from text for clarity
     prefix: str
-
-
-class NotionSearchResponse(BaseModel):
-    """Represents the response from the Notion Search API"""
-
-    results: list[dict[str, Any]]
-    next_cursor: Optional[str]
-    has_more: bool = False
 
 
 class BlockReadOutput(BaseModel):
@@ -92,6 +91,9 @@ class BlockReadOutput(BaseModel):
     blocks: list[NotionBlock]
     child_page_ids: list[str]
     hierarchy_nodes: list[HierarchyNode]
+    # Whether any text was found. In slim mode `blocks` is not retained, so this
+    # carries the "would the page produce content" signal for the emit predicate.
+    has_content: bool = False
 
 
 class _ProcessBlock(BaseModel):
@@ -116,7 +118,18 @@ class _FinalizeBlock(BaseModel):
 _BlockWorkItem = _ProcessBlock | _FinalizeBlock
 
 
-class NotionConnector(LoadConnector, PollConnector):
+def _is_error_response(error: NotionApiError) -> bool:
+    """True for an error status other than a rate limit. Network errors,
+    exhausted rate-limit waits and bad success bodies propagate, as they did
+    before the gateway."""
+    return (
+        error.status_code is not None
+        and error.status_code >= 400
+        and not error.is_rate_limited
+    )
+
+
+class NotionConnector(LoadConnector, PollConnector, SlimConnector):
     """Notion Page connector that reads all Notion pages
     this integration has been granted access to.
 
@@ -132,12 +145,9 @@ class NotionConnector(LoadConnector, PollConnector):
     ) -> None:
         """Initialize with parameters."""
         self.batch_size = batch_size
-        self.headers = {
-            "Content-Type": "application/json",
-            "Notion-Version": "2026-03-11",
-        }
+        self._source_operations: NotionSourceOperations | None = None
         self.indexed_pages: set[str] = set()
-        self.root_page_id = root_page_id
+        self.root_page_id = (root_page_id or "").strip() or None
         # if enabled, will recursively index child pages as they are found rather
         # relying entirely on the `search` API. We have received reports that the
         # `search` API misses many pages - in those cases, this might need to be
@@ -147,82 +157,44 @@ class NotionConnector(LoadConnector, PollConnector):
         # very large, this may not be practical.
         self.recursive_index_enabled = recursive_index_enabled or self.root_page_id
 
-        # Hierarchy tracking state
         self.seen_hierarchy_node_raw_ids: set[str] = set()
         self.workspace_id: str | None = None
         self.workspace_name: str | None = None
-        # Maps child page IDs to their containing page ID (discovered in _read_blocks).
-        # Used to resolve block_id parent types to the actual containing page.
         self._child_page_parent_map: dict[str, str] = {}
-        # Maps data_source_id -> database_id (populated in _read_pages_from_database).
-        # Used to resolve data_source_id parent types back to the database.
         self._data_source_to_database_map: dict[str, str] = {}
+        # Page IDs that are parents of standalone databases (discovered via the search
+        # API in _yield_database_hierarchy_nodes). These pages must emit a hierarchy
+        # node in _read_pages even if they have no block-detected children, so that the
+        # STUB created for them during database upsert gets promoted.
+        self._database_parent_page_ids: set[str] = set()
+
+    @property
+    def source_operations(self) -> NotionSourceOperations:
+        if self._source_operations is None:
+            raise ConnectorMissingCredentialError("Notion")
+        return self._source_operations
 
     @classmethod
     @override
     def normalize_url(cls, url: str) -> NormalizationResult:
         """Normalize a Notion URL to extract the page ID (UUID format)."""
-        parsed = urlparse(url)
-        netloc = parsed.netloc.lower()
-
-        if not (
-            "notion.so" in netloc
-            or "notion.site" in netloc
-            or "app.notion.com" in netloc
-        ):
-            return NormalizationResult(normalized_url=None, use_default=False)
-
-        # Extract page ID from path (format: "Title-PageID")
-        path_last = parsed.path.split("/")[-1]
-        candidate = path_last.split("-")[-1] if "-" in path_last else path_last
-
-        # Clean and format as UUID
-        candidate = re.sub(r"[^0-9a-fA-F-]", "", candidate)
-        cleaned = candidate.replace("-", "")
-
-        if len(cleaned) == 32 and re.fullmatch(r"[0-9a-fA-F]{32}", cleaned):
-            normalized_uuid = (
-                f"{cleaned[0:8]}-{cleaned[8:12]}-{cleaned[12:16]}-{cleaned[16:20]}-{cleaned[20:]}"
-            ).lower()
-            return NormalizationResult(
-                normalized_url=normalized_uuid, use_default=False
-            )
-
-        # Try query params
-        params = parse_qs(parsed.query)
-        for key in ("p", "page_id"):
-            if key in params and params[key]:
-                candidate = params[key][0].replace("-", "")
-                if len(candidate) == 32 and re.fullmatch(r"[0-9a-fA-F]{32}", candidate):
-                    normalized_uuid = (
-                        f"{candidate[0:8]}-{candidate[8:12]}-{candidate[12:16]}-{candidate[16:20]}-{candidate[20:]}"
-                    ).lower()
-                    return NormalizationResult(
-                        normalized_url=normalized_uuid, use_default=False
-                    )
-
-        return NormalizationResult(normalized_url=None, use_default=False)
+        return NormalizationResult(
+            normalized_url=page_id_from_url(url), use_default=False
+        )
 
     @retry_builder(tries=3, delay=1, backoff=2)
     def _fetch_child_blocks(
         self, block_id: str, cursor: str | None = None
     ) -> dict[str, Any] | None:
         """Fetch all child blocks via the Notion API."""
-        logger.debug("Fetching children of block with ID '%s'", block_id)
-        block_url = f"https://api.notion.com/v1/blocks/{block_id}/children"
-        query_params = None if not cursor else {"start_cursor": cursor}
-        res = rl_requests.get(
-            block_url,
-            headers=self.headers,
-            params=query_params,
-            timeout=_NOTION_CALL_TIMEOUT,
-        )
         try:
-            res.raise_for_status()
-        except Exception as e:
-            if res.status_code == 404:
-                # this happens when a page is not shared with the integration
-                # in this case, we should just ignore the page
+            return self.source_operations.get_block_children(
+                block_id=block_id, start_cursor=cursor
+            )
+        except NotionApiError as e:
+            if not _is_error_response(e):
+                raise
+            if e.status_code == 404:
                 logger.error(
                     "Unable to access block with ID '%s'. "
                     "This is likely due to the block not being shared "
@@ -233,14 +205,13 @@ class NotionConnector(LoadConnector, PollConnector):
             else:
                 logger.exception(
                     "Error fetching blocks with status code %s: %s",
-                    res.status_code,
-                    res.json(),
+                    e.status_code,
+                    e,
                 )
 
             # This can occasionally happen, the reason is unknown and cannot be reproduced on our internal Notion
             # Assuming this will not be a critical loss of data
             return None
-        return res.json()
 
     def _fetch_all_child_blocks(self, block_id: str) -> list[dict[str, Any]]:
         """Fetch all child blocks of `block_id` across pagination, in order.
@@ -262,25 +233,18 @@ class NotionConnector(LoadConnector, PollConnector):
     @retry_builder(tries=3, delay=1, backoff=2)
     def _fetch_page(self, page_id: str) -> NotionPage:
         """Fetch a page from its ID via the Notion API, retry with database if page fetch fails."""
-        logger.debug("Fetching page for ID '%s'", page_id)
-        page_url = f"https://api.notion.com/v1/pages/{page_id}"
-        res = rl_requests.get(
-            page_url,
-            headers=self.headers,
-            timeout=_NOTION_CALL_TIMEOUT,
-        )
         try:
-            res.raise_for_status()
-        except Exception as e:
+            page_data = self.source_operations.get_page(page_id=page_id)
+        except NotionApiError as e:
+            if not _is_error_response(e):
+                raise
             logger.warning(
                 "Failed to fetch page, trying database for ID '%s'. Exception: %s",
                 page_id,
                 e,
             )
-            # Try fetching as a database if page fetch fails, this happens if the page is set to a wiki
-            # it becomes a database from the notion perspective
             return self._fetch_database_as_page(page_id)
-        return NotionPage(**res.json())
+        return NotionPage(**page_data)
 
     @retry_builder(tries=3, delay=1, backoff=2)
     def _fetch_database_as_page(self, database_id: str) -> NotionPage:
@@ -290,18 +254,12 @@ class NotionConnector(LoadConnector, PollConnector):
         `properties` (schema moved to individual data sources).
         """
         logger.debug("Fetching database for ID '%s' as a page", database_id)
-        database_url = f"https://api.notion.com/v1/databases/{database_id}"
-        res = rl_requests.get(
-            database_url,
-            headers=self.headers,
-            timeout=_NOTION_CALL_TIMEOUT,
-        )
         try:
-            res.raise_for_status()
-        except Exception as e:
-            logger.exception("Error fetching database as page - %s", res.json())
-            raise e
-        db_data = res.json()
+            db_data = self.source_operations.get_database(database_id=database_id)
+        except NotionApiError as e:
+            if _is_error_response(e):
+                logger.exception("Error fetching database as page - %s", e)
+            raise
         database_name = db_data.get("title")
         database_name = (
             database_name[0].get("text", {}).get("content") if database_name else None
@@ -317,15 +275,12 @@ class NotionConnector(LoadConnector, PollConnector):
     ) -> list[NotionDataSource]:
         """Fetch the list of data sources for a database."""
         logger.debug("Fetching data sources for database '%s'", database_id)
-        res = rl_requests.get(
-            f"https://api.notion.com/v1/databases/{database_id}",
-            headers=self.headers,
-            timeout=_NOTION_CALL_TIMEOUT,
-        )
         try:
-            res.raise_for_status()
-        except Exception as e:
-            if res.status_code in (403, 404):
+            db_data = self.source_operations.get_database(database_id=database_id)
+        except NotionApiError as e:
+            if not _is_error_response(e):
+                raise
+            if e.status_code in (403, 404):
                 logger.error(
                     "Unable to access database with ID '%s'. "
                     "This is likely due to the database not being shared "
@@ -334,10 +289,9 @@ class NotionConnector(LoadConnector, PollConnector):
                     e,
                 )
                 return []
-            logger.exception("Error fetching database - %s", res.json())
-            raise e
+            logger.exception("Error fetching database - %s", e)
+            raise
 
-        db_data = res.json()
         data_sources = db_data.get("data_sources", [])
         return [
             NotionDataSource(id=ds["id"], name=ds.get("name", ""))
@@ -350,19 +304,14 @@ class NotionConnector(LoadConnector, PollConnector):
         self, data_source_id: str, cursor: str | None = None
     ) -> dict[str, Any]:
         """Query a data source via POST /v1/data_sources/{id}/query."""
-        logger.debug("Querying data source '%s'", data_source_id)
-        url = f"https://api.notion.com/v1/data_sources/{data_source_id}/query"
-        body = None if not cursor else {"start_cursor": cursor}
-        res = rl_requests.post(
-            url,
-            headers=self.headers,
-            json=body,
-            timeout=_NOTION_CALL_TIMEOUT,
-        )
         try:
-            res.raise_for_status()
-        except Exception as e:
-            if res.status_code in (403, 404):
+            return self.source_operations.query_data_source(
+                data_source_id=data_source_id, start_cursor=cursor
+            )
+        except NotionApiError as e:
+            if not _is_error_response(e):
+                raise
+            if e.status_code in (403, 404):
                 logger.error(
                     "Unable to access data source with ID '%s'. "
                     "This is likely due to it not being shared "
@@ -371,20 +320,13 @@ class NotionConnector(LoadConnector, PollConnector):
                     e,
                 )
                 return {"results": [], "next_cursor": None}
-            logger.exception("Error querying data source - %s", res.json())
-            raise e
-        return res.json()
+            logger.exception("Error querying data source - %s", e)
+            raise
 
     @retry_builder(tries=3, delay=1, backoff=2)
     def _fetch_workspace_info(self) -> tuple[str, str]:
         """Fetch workspace ID and name from the bot user endpoint."""
-        res = rl_requests.get(
-            "https://api.notion.com/v1/users/me",
-            headers=self.headers,
-            timeout=_NOTION_CALL_TIMEOUT,
-        )
-        res.raise_for_status()
-        data = res.json()
+        data = self.source_operations.get_bot_user()
         bot = data.get("bot", {})
         # workspace_id may be in bot object, fallback to user id
         workspace_id = bot.get("workspace_id", data.get("id"))
@@ -405,7 +347,7 @@ class NotionConnector(LoadConnector, PollConnector):
         self.seen_hierarchy_node_raw_ids.add(self.workspace_id)
         return HierarchyNode(
             raw_node_id=self.workspace_id,
-            raw_parent_id=None,  # Parent is SOURCE (auto-created by system)
+            raw_parent_id=None,
             display_name=self.workspace_name or "Notion Workspace",
             link=f"https://notion.so/{self.workspace_id.replace('-', '')}",
             node_type=HierarchyNodeType.WORKSPACE,
@@ -423,7 +365,7 @@ class NotionConnector(LoadConnector, PollConnector):
             page_id: The page's own ID, used to look up block_id parents in our cache
         """
         if not parent:
-            return self.workspace_id  # Default to workspace if no parent info
+            return self.workspace_id
 
         parent_type = parent.get("type")
 
@@ -512,13 +454,12 @@ class NotionConnector(LoadConnector, PollConnector):
                 if (
                     "name" in sub_inner_dict
                     and isinstance(sub_inner_dict["name"], str)
-                    and type_name not in ("title",)
+                    and type_name != "title"
                 ):
                     return sub_inner_dict["name"]
 
                 sub_inner_dict = sub_inner_dict[type_name]
 
-                # If the innermost layer is None, the value is not set
                 if not sub_inner_dict:
                     return None
 
@@ -543,8 +484,6 @@ class NotionConnector(LoadConnector, PollConnector):
                     return f"Until {end}"
 
                 if "id" in sub_inner_dict:
-                    # This is not useful to index, it's a reference to another Notion object
-                    # and this ID value in plaintext is useless outside of the Notion context
                     logger.debug("Skipping Notion object id field property")
                     return None
 
@@ -559,8 +498,6 @@ class NotionConnector(LoadConnector, PollConnector):
             try:
                 inner_value = _recurse_properties(prop)
             except Exception as e:
-                # This is not a critical failure, these properties are not the actual contents of the page
-                # more similar to metadata
                 logger.warning("Error recursing properties for %s: %s", prop_name, e)
                 continue
             # Not a perfect way to format Notion database tables but there's no perfect representation
@@ -575,6 +512,7 @@ class NotionConnector(LoadConnector, PollConnector):
         database_id: str,
         database_parent_raw_id: str | None = None,
         database_name: str | None = None,
+        is_slim: bool = False,
     ) -> BlockReadOutput:
         """Returns blocks, page IDs, and hierarchy nodes from a database.
 
@@ -582,10 +520,13 @@ class NotionConnector(LoadConnector, PollConnector):
             database_id: The ID of the database
             database_parent_raw_id: The raw ID of the database's parent (containing page or workspace)
             database_name: The name of the database (from child_database block title)
+            is_slim: When True (pruning enumeration), row text is not retained —
+                only IDs, hierarchy nodes, and the has_content signal
         """
         result_blocks: list[NotionBlock] = []
         result_pages: list[str] = []
         hierarchy_nodes: list[HierarchyNode] = []
+        has_content = False
 
         # Create hierarchy node for this database if not already yielded.
         # Notion URLs omit dashes from UUIDs: https://notion.so/17ab3186873d418fb899c3f6a43f68de
@@ -619,9 +560,11 @@ class NotionConnector(LoadConnector, PollConnector):
                     obj_type = result["object"]
                     text = self._properties_to_str(result.get("properties", {}))
                     if text:
-                        result_blocks.append(
-                            NotionBlock(id=obj_id, text=text, prefix="\n")
-                        )
+                        has_content = True
+                        if not is_slim:
+                            result_blocks.append(
+                                NotionBlock(id=obj_id, text=text, prefix="\n")
+                            )
 
                     if not self.recursive_index_enabled:
                         continue
@@ -649,9 +592,12 @@ class NotionConnector(LoadConnector, PollConnector):
                             obj_id,
                             database_parent_raw_id=database_id,
                             database_name=nested_db_name,
+                            is_slim=is_slim,
                         )
                         result_pages.extend(nested_output.child_page_ids)
                         hierarchy_nodes.extend(nested_output.hierarchy_nodes)
+                        # NOTE: nested blocks/text are intentionally dropped,
+                        # matching the full path — so no has_content from nested
 
                 if data["next_cursor"] is None:
                     break
@@ -662,10 +608,14 @@ class NotionConnector(LoadConnector, PollConnector):
             blocks=result_blocks,
             child_page_ids=result_pages,
             hierarchy_nodes=hierarchy_nodes,
+            has_content=has_content,
         )
 
     def _read_blocks(
-        self, base_block_id: str, containing_page_id: str | None = None
+        self,
+        base_block_id: str,
+        containing_page_id: str | None = None,
+        is_slim: bool = False,
     ) -> BlockReadOutput:
         """Reads all child blocks for the specified block.
 
@@ -677,14 +627,16 @@ class NotionConnector(LoadConnector, PollConnector):
             containing_page_id: The ID of the page that contains this block tree.
                 Used to correctly map child pages/databases to their parent page
                 rather than intermediate block IDs.
+            is_slim: When True (pruning enumeration), traverses identically but
+                skips all text collection — only IDs and hierarchy nodes.
         """
         # Constant for the whole traversal; recursion passed it down unchanged.
         page_id = containing_page_id or base_block_id
         result_blocks: list[NotionBlock] = []
         child_pages: list[str] = []
         hierarchy_nodes: list[HierarchyNode] = []
+        has_content = False
 
-        # Ancestors currently being expanded.
         open_block_ids: set[str] = {base_block_id}
 
         # A block's "finalize" (its own db content + text) is pushed before its
@@ -711,13 +663,15 @@ class NotionConnector(LoadConnector, PollConnector):
                     db_title = result_obj.get("title", "")
                     db_output = self._read_pages_from_database(
                         result_block_id,
-                        database_parent_raw_id=page_id,  # Parent is the containing page
+                        database_parent_raw_id=page_id,
                         database_name=db_title or None,
+                        is_slim=is_slim,
                     )
                     # A database on a page often looks like a table, we need to include it for the contents
                     # of the page but the children (cells) should be processed as other Documents
                     result_blocks.extend(db_output.blocks)
                     hierarchy_nodes.extend(db_output.hierarchy_nodes)
+                    has_content = has_content or db_output.has_content
 
                     if self.recursive_index_enabled:
                         child_pages.extend(db_output.child_page_ids)
@@ -794,6 +748,11 @@ class NotionConnector(LoadConnector, PollConnector):
                     )
                 )
 
+            # Slim: record that text exists but don't carry it through the stack
+            if is_slim and text_parts:
+                has_content = True
+                text_parts = []
+
             will_recurse = False
             if result["has_children"]:
                 if result_type == "child_page":
@@ -831,6 +790,7 @@ class NotionConnector(LoadConnector, PollConnector):
             blocks=result_blocks,
             child_page_ids=child_pages,
             hierarchy_nodes=hierarchy_nodes,
+            has_content=bool(result_blocks) or has_content,
         )
 
     def _read_page_title(self, page: NotionPage) -> str | None:
@@ -838,7 +798,7 @@ class NotionConnector(LoadConnector, PollConnector):
         page_title = None
         if hasattr(page, "database_name") and page.database_name:
             return page.database_name
-        for _, prop in page.properties.items():
+        for prop in page.properties.values():
             if prop["type"] == "title" and len(prop["title"]) > 0:
                 page_title = " ".join([t["plain_text"] for t in prop["title"]]).strip()
                 break
@@ -848,6 +808,7 @@ class NotionConnector(LoadConnector, PollConnector):
     def _read_pages(
         self,
         pages: list[NotionPage],
+        is_slim: bool = False,
     ) -> Generator[Document | HierarchyNode, None, None]:
         """Reads pages for rich text content and generates Documents and HierarchyNodes
 
@@ -862,9 +823,17 @@ class NotionConnector(LoadConnector, PollConnector):
         """
         # Iterative (was recursive `yield from`) to avoid overflowing on deep
         # child-page chains. Child batches pushed in reverse to keep their order.
-        stack: list[list[NotionPage]] = [pages]
+        # Discovered children are stored as ID batches and only fetched when
+        # popped, so the stack never holds full page objects for the whole
+        # workspace (a prior source of OOMs on large workspaces).
+        stack: list[list[NotionPage] | list[str]] = [pages]
         while stack:
-            current_pages = stack.pop()
+            batch = stack.pop()
+            current_pages = [
+                self._fetch_page(item) if isinstance(item, str) else item
+                for item in batch
+                if not (isinstance(item, str) and item in self.indexed_pages)
+            ]
             all_child_page_ids: list[str] = []
             for page in current_pages:
                 if page.id in self.indexed_pages:
@@ -874,7 +843,7 @@ class NotionConnector(LoadConnector, PollConnector):
                     continue
 
                 logger.info("Reading page with ID '%s', with url %s", page.id, page.url)
-                block_output = self._read_blocks(page.id)
+                block_output = self._read_blocks(page.id, is_slim=is_slim)
                 all_child_page_ids.extend(block_output.child_page_ids)
 
                 # okay to mark here since there's no way for this to not succeed
@@ -885,9 +854,14 @@ class NotionConnector(LoadConnector, PollConnector):
                 page_title = raw_page_title or f"Untitled Page with ID {page.id}"
                 parent_raw_id = self._get_parent_raw_id(page.parent, page_id=page.id)
 
-                # If this page has children (pages or databases), yield it as a hierarchy node FIRST
-                # This ensures parent nodes are created before child documents reference them
-                if block_output.child_page_ids or block_output.hierarchy_nodes:
+                # Yield as a hierarchy node if this page has block-detected children,
+                # OR if it was discovered as the parent of a standalone database (in
+                # which case a STUB exists for it and needs to be promoted here).
+                if (
+                    block_output.child_page_ids
+                    or block_output.hierarchy_nodes
+                    or page.id in self._database_parent_page_ids
+                ):
                     hierarchy_node = self._maybe_yield_hierarchy_node(
                         raw_node_id=page.id,
                         raw_parent_id=parent_raw_id,
@@ -901,6 +875,23 @@ class NotionConnector(LoadConnector, PollConnector):
                 # Yield database hierarchy nodes discovered in this page's blocks
                 for db_node in block_output.hierarchy_nodes:
                     yield db_node
+
+                if is_slim:
+                    # Same emit/skip predicate as the full build below; yields a
+                    # content-less Document that retrieve_all_slim_docs converts
+                    if block_output.has_content or raw_page_title:
+                        yield Document(
+                            id=page.id,
+                            sections=[],
+                            source=DocumentSource.NOTION,
+                            semantic_identifier=page_title,
+                            doc_created_at=datetime_to_utc(
+                                datetime.fromisoformat(page.created_time)
+                            ),
+                            metadata={},
+                            parent_hierarchy_raw_node_id=parent_raw_id,
+                        )
+                    continue
 
                 if not block_output.blocks:
                     if not raw_page_title:
@@ -948,9 +939,12 @@ class NotionConnector(LoadConnector, PollConnector):
                         sections=cast(list[TextSection | ImageSection], sections),
                         source=DocumentSource.NOTION,
                         semantic_identifier=page_title,
-                        doc_updated_at=datetime.fromisoformat(
-                            page.last_edited_time
-                        ).astimezone(timezone.utc),
+                        doc_updated_at=datetime_to_utc(
+                            datetime.fromisoformat(page.last_edited_time)
+                        ),
+                        doc_created_at=datetime_to_utc(
+                            datetime.fromisoformat(page.created_time)
+                        ),
                         metadata={},
                         parent_hierarchy_raw_node_id=parent_raw_id,
                     )
@@ -961,7 +955,7 @@ class NotionConnector(LoadConnector, PollConnector):
                 # calls to `_fetch_page` for pages we've already indexed
                 child_batches = [
                     [
-                        self._fetch_page(page_id)
+                        page_id
                         for page_id in child_page_batch_ids
                         if page_id not in self.indexed_pages
                     ]
@@ -972,21 +966,6 @@ class NotionConnector(LoadConnector, PollConnector):
                 # Reversed so the first batch (and its subtree) is processed first.
                 stack.extend(reversed(child_batches))
 
-    @retry_builder(tries=3, delay=1, backoff=2)
-    def _search_notion(self, query_dict: dict[str, Any]) -> NotionSearchResponse:
-        """Search for pages from a Notion database. Includes some small number of
-        retries to handle misc, flakey failures."""
-        logger.debug("Searching for pages in Notion with query_dict: %s", query_dict)
-        res = rl_requests.post(
-            "https://api.notion.com/v1/search",
-            headers=self.headers,
-            json=query_dict,
-            timeout=_NOTION_CALL_TIMEOUT,
-        )
-        res.raise_for_status()
-        return NotionSearchResponse(**res.json())
-
-    # The | Document is needed for mypy type checking
     def _yield_database_hierarchy_nodes(
         self,
     ) -> Generator[HierarchyNode | Document, None, None]:
@@ -1000,15 +979,11 @@ class NotionConnector(LoadConnector, PollConnector):
         database_id as the hierarchy node key and deduplicate via
         _maybe_yield_hierarchy_node.
         """
-        query_dict: dict[str, Any] = {
-            "filter": {"property": "object", "value": "data_source"},
-            "page_size": _NOTION_PAGE_SIZE,
-        }
-        pages_seen = 0
-        while pages_seen < _MAX_PAGES:
-            db_res = self._search_notion(query_dict)
+        search_pages = self.source_operations.iter_search(
+            object_type=NotionSearchObjectType.DATA_SOURCE
+        )
+        for db_res in islice(search_pages, _MAX_PAGES):
             for ds in db_res.results:
-                # Extract the parent database_id from the data source's parent
                 ds_parent = ds.get("parent", {})
                 db_id = ds_parent.get("database_id")
                 if not db_id:
@@ -1020,7 +995,6 @@ class NotionConnector(LoadConnector, PollConnector):
                     continue
                 self._data_source_to_database_map[ds_id] = db_id
 
-                # Fetch the database to get its actual name and parent
                 try:
                     db_page = self._fetch_database_as_page(db_id)
                     db_name = db_page.database_name or f"Database {db_id}"
@@ -1028,7 +1002,18 @@ class NotionConnector(LoadConnector, PollConnector):
                     db_url = (
                         db_page.url or f"https://notion.so/{db_id.replace('-', '')}"
                     )
-                except requests.exceptions.RequestException as e:
+                    # Track page parents so _read_pages can emit their hierarchy nodes
+                    # even when those pages have no block-detected children.
+                    db_parent = db_page.parent
+                    if (
+                        db_parent
+                        and db_parent.get("type") == "page_id"
+                        and parent_raw_id
+                    ):
+                        self._database_parent_page_ids.add(parent_raw_id)
+                except NotionApiError as e:
+                    if e.is_rate_limited:
+                        raise
                     logger.warning(
                         "Could not fetch database '%s', "
                         "defaulting to workspace root. Error: %s",
@@ -1051,11 +1036,6 @@ class NotionConnector(LoadConnector, PollConnector):
                 if node:
                     yield node
 
-            if not db_res.has_more:
-                break
-            query_dict["start_cursor"] = db_res.next_cursor
-            pages_seen += 1
-
     def _filter_pages_by_time(
         self,
         pages: list[dict[str, Any]],
@@ -1075,14 +1055,13 @@ class NotionConnector(LoadConnector, PollConnector):
         """
         filtered_pages: list[NotionPage] = []
         for page in pages:
-            # Parse ISO 8601 timestamp and convert to UTC epoch time
             timestamp = page[filter_field].replace(".000Z", "+00:00")
             compare_time = datetime.fromisoformat(timestamp).timestamp()
             if compare_time > start and compare_time <= end:
                 filtered_pages += [NotionPage(**page)]
         return filtered_pages
 
-    def _recursive_load(self) -> GenerateDocumentsOutput:
+    def _recursive_load(self, is_slim: bool = False) -> GenerateDocumentsOutput:
         if self.root_page_id is None or not self.recursive_index_enabled:
             raise RuntimeError(
                 "Recursive page lookup is not enabled, but we are trying to recursively load pages. This should never happen."
@@ -1098,24 +1077,28 @@ class NotionConnector(LoadConnector, PollConnector):
             self.root_page_id,
         )
         pages = [self._fetch_page(page_id=self.root_page_id)]
-        yield from batch_generator(self._read_pages(pages), self.batch_size)
+        yield from batch_generator(
+            self._read_pages(pages, is_slim=is_slim), self.batch_size
+        )
 
     def load_credentials(self, credentials: dict[str, Any]) -> dict[str, Any] | None:
-        """Applies integration token to headers"""
-        self.headers["Authorization"] = (
-            f"Bearer {credentials['notion_integration_token']}"
+        self._source_operations = NotionSourceOperations(
+            credentials_provider=OnyxStaticCredentialsProvider(
+                None, DocumentSource.NOTION.value, credentials
+            )
         )
         return None
 
-    def load_from_state(self) -> GenerateDocumentsOutput:
-        """Loads all page data from a Notion workspace.
+    def _load_all_pages(self, is_slim: bool) -> GenerateDocumentsOutput:
+        """Shared enumeration behind load_from_state and retrieve_all_slim_docs.
 
-        Returns:
-            list[Document]: list of documents.
+        In slim mode the identical traversal runs, but no content is retained
+        and content-less Documents are yielded (converted to SlimDocuments by
+        retrieve_all_slim_docs).
         """
         # TODO: remove once Notion search issue is discovered
         if self.recursive_index_enabled and self.root_page_id:
-            yield from self._recursive_load()
+            yield from self._recursive_load(is_slim=is_slim)
             return
 
         # Yield workspace hierarchy node FIRST before any pages
@@ -1128,18 +1111,43 @@ class NotionConnector(LoadConnector, PollConnector):
             self._yield_database_hierarchy_nodes(), self.batch_size
         )
 
-        query_dict: dict[str, Any] = {
-            "filter": {"property": "object", "value": "page"},
-            "page_size": _NOTION_PAGE_SIZE,
-        }
-        while True:
-            db_res = self._search_notion(query_dict)
+        for db_res in self.source_operations.iter_search(
+            object_type=NotionSearchObjectType.PAGE
+        ):
             pages = [NotionPage(**page) for page in db_res.results]
-            yield from batch_generator(self._read_pages(pages), self.batch_size)
-            if db_res.has_more:
-                query_dict["start_cursor"] = db_res.next_cursor
-            else:
-                break
+            yield from batch_generator(
+                self._read_pages(pages, is_slim=is_slim), self.batch_size
+            )
+
+    def load_from_state(self) -> GenerateDocumentsOutput:
+        """Loads all page data from a Notion workspace.
+
+        Returns:
+            list[Document]: list of documents.
+        """
+        return self._load_all_pages(is_slim=False)
+
+    def retrieve_all_slim_docs(
+        self,
+        start: SecondsSinceUnixEpoch | None = None,  # noqa: ARG002
+        end: SecondsSinceUnixEpoch | None = None,  # noqa: ARG002
+        callback: IndexingHeartbeatInterface | None = None,  # noqa: ARG002
+    ) -> GenerateSlimDocumentOutput:
+        """Used by pruning to enumerate all live page IDs without retaining page
+        content in memory. start/end are ignored: pruning needs the full
+        universe — time-filtering would prune everything outside the window.
+        """
+        for batch in self._load_all_pages(is_slim=True):
+            yield [
+                item
+                if isinstance(item, HierarchyNode)
+                else SlimDocument(
+                    id=item.id,
+                    parent_hierarchy_raw_node_id=item.parent_hierarchy_raw_node_id,
+                    doc_created_at=item.doc_created_at,
+                )
+                for item in batch
+            ]
 
     def poll_source(
         self, start: SecondsSinceUnixEpoch, end: SecondsSinceUnixEpoch
@@ -1167,54 +1175,33 @@ class NotionConnector(LoadConnector, PollConnector):
             self._yield_database_hierarchy_nodes(), self.batch_size
         )
 
-        query_dict: dict[str, Any] = {
-            "page_size": _NOTION_PAGE_SIZE,
-            "sort": {"timestamp": "last_edited_time", "direction": "descending"},
-            "filter": {"property": "object", "value": "page"},
-        }
-        while True:
-            db_res = self._search_notion(query_dict)
+        for db_res in self.source_operations.iter_search(
+            object_type=NotionSearchObjectType.PAGE, sort_by_last_edited=True
+        ):
             pages = self._filter_pages_by_time(
                 db_res.results, start, end, filter_field="last_edited_time"
             )
-            if len(pages) > 0:
-                yield from batch_generator(self._read_pages(pages), self.batch_size)
-                if db_res.has_more:
-                    query_dict["start_cursor"] = db_res.next_cursor
-                else:
-                    break
-            else:
+            if not pages:
                 break
+            yield from batch_generator(self._read_pages(pages), self.batch_size)
 
     def validate_connector_settings(self) -> None:
-        if not self.headers.get("Authorization"):
+        if self._source_operations is None:
             raise ConnectorMissingCredentialError("Notion credentials not loaded.")
 
         try:
-            # We'll do a minimal search call (page_size=1) to confirm accessibility
             if self.root_page_id:
-                # If root_page_id is set, fetch the specific page
-                res = rl_requests.get(
-                    f"https://api.notion.com/v1/pages/{self.root_page_id}",
-                    headers=self.headers,
-                    timeout=_NOTION_CALL_TIMEOUT,
-                )
+                self._source_operations.get_page(page_id=self.root_page_id)
             else:
-                # If root_page_id is not set, perform a minimal search
-                test_query = {
-                    "filter": {"property": "object", "value": "page"},
-                    "page_size": 1,
-                }
-                res = rl_requests.post(
-                    "https://api.notion.com/v1/search",
-                    headers=self.headers,
-                    json=test_query,
-                    timeout=_NOTION_CALL_TIMEOUT,
+                next(
+                    self._source_operations.iter_search(
+                        object_type=NotionSearchObjectType.PAGE, page_size=1
+                    ),
+                    None,
                 )
-            res.raise_for_status()
 
-        except requests.exceptions.HTTPError as http_err:
-            status_code = http_err.response.status_code if http_err.response else None
+        except NotionApiError as api_err:
+            status_code = api_err.status_code
 
             if status_code == 401:
                 raise CredentialExpiredError(
@@ -1230,13 +1217,14 @@ class NotionConnector(LoadConnector, PollConnector):
                     "Notion resource not found or not shared with the integration (HTTP 404)."
                 )
             elif status_code == 429:
-                raise ConnectorValidationError(
+                # Transient: must not pause a valid connector.
+                raise UnexpectedValidationError(
                     "Validation failed due to Notion rate-limits being exceeded (HTTP 429). Please try again later."
-                )
+                ) from api_err
             else:
                 raise UnexpectedValidationError(
-                    f"Unexpected Notion HTTP error (status={status_code}): {http_err}"
-                ) from http_err
+                    f"Unexpected Notion HTTP error (status={status_code}): {api_err}"
+                ) from api_err
 
         except Exception as exc:
             raise UnexpectedValidationError(

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import useSWR from "swr";
 import { SettingsLayouts } from "@opal/layouts";
-import { Button, Switch, Text } from "@opal/components";
+import { Button, InputSwitch, Text } from "@opal/components";
 import {
   SvgAlertTriangle,
   SvgCheckCircle,
@@ -11,7 +11,7 @@ import {
   SvgRefreshCw,
 } from "@opal/icons";
 import { errorHandlingFetcher } from "@/lib/fetcher";
-import { toast } from "@/hooks/useToast";
+import { toast } from "@opal/layouts";
 import { ADMIN_ROUTES } from "@/lib/admin-routes";
 import { cn, markdown } from "@opal/utils";
 
@@ -271,7 +271,8 @@ export default function KnowledgeGraphAdminPage() {
         icon={route.icon}
         title={route.title}
         description="Configure Knowledge Graph vendor settings, entity schemas, and source statistics."
-        rightChildren={
+        divider
+      >
           <div
             role="tablist"
             aria-label="Knowledge Graph sections"
@@ -301,9 +302,7 @@ export default function KnowledgeGraphAdminPage() {
               </button>
             ))}
           </div>
-        }
-        divider
-      />
+      </SettingsLayouts.Header>
 
       <SettingsLayouts.Body>
         <div className="flex flex-col gap-5">
@@ -409,7 +408,7 @@ export default function KnowledgeGraphAdminPage() {
                 <div className="qcore-card-elevated p-6 flex flex-col gap-5">
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-01 pb-4">
                     <div className="flex flex-col gap-0.5">
-                      <Text as="h2" font="heading-h3" color="text-05">
+                      <Text as="h2" font="heading-section" color="text-05">
                         Vendor &amp; Coverage Settings
                       </Text>
                       <Text as="p" font="secondary-body" color="text-03">
@@ -595,7 +594,7 @@ export default function KnowledgeGraphAdminPage() {
                                 <span className="text-sm font-bold text-text-05">
                                   {entity.name}
                                 </span>
-                                <Switch
+                                <InputSwitch
                                   checked={entity.active}
                                   onCheckedChange={() =>
                                     selectedSourceKey &&

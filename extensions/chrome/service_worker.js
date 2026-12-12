@@ -1,11 +1,19 @@
 import {
-  DEFAULT_ONYX_DOMAIN,
   CHROME_SPECIFIC_STORAGE_KEYS,
   ACTIONS,
+  BROWSER_MESSAGES,
   SIDE_PANEL_PATH,
+  SIDE_PANEL_PORT,
 } from "./src/utils/constants.js";
+import {
+  getOnyxDomain,
+  getUseOnyxAsDefaultNewTab,
+  setUseOnyxAsDefaultNewTab,
+  isNewTabOverrideChange,
+} from "./src/utils/storage.js";
+import * as browserRelay from "./src/browser/relay.js";
+import { handleEvent as handleDebuggerEvent } from "./src/browser/driver.js";
 
-// Track side panel state per window
 const sidePanelOpenState = new Map();
 
 // Open welcome page on first install
@@ -15,7 +23,7 @@ chrome.runtime.onInstalled.addListener((details) => {
       { [CHROME_SPECIFIC_STORAGE_KEYS.ONBOARDING_COMPLETE]: false },
       (result) => {
         if (!result[CHROME_SPECIFIC_STORAGE_KEYS.ONBOARDING_COMPLETE]) {
-          chrome.tabs.create({ url: "src/pages/welcome.html" });
+          chrome.tabs.create({ url: "ui/pages/welcome.html" });
         }
       }
     );
@@ -52,12 +60,8 @@ async function sendToOnyx(info, tab) {
   const currentUrl = encodeURIComponent(tab.url);
 
   try {
-    const result = await chrome.storage.local.get({
-      [CHROME_SPECIFIC_STORAGE_KEYS.ONYX_DOMAIN]: DEFAULT_ONYX_DOMAIN,
-    });
-    const url = `${
-      result[CHROME_SPECIFIC_STORAGE_KEYS.ONYX_DOMAIN]
-    }${SIDE_PANEL_PATH}?user-prompt=${selectedText}`;
+    const domain = await getOnyxDomain();
+    const url = `${domain}${SIDE_PANEL_PATH}?user-prompt=${selectedText}`;
 
     await openSidePanel(tab.id);
     chrome.runtime.sendMessage({
@@ -72,14 +76,12 @@ async function sendToOnyx(info, tab) {
 
 async function toggleNewTabOverride() {
   try {
-    const result = await chrome.storage.local.get(
-      CHROME_SPECIFIC_STORAGE_KEYS.USE_ONYX_AS_DEFAULT_NEW_TAB
-    );
-    const newValue =
-      !result[CHROME_SPECIFIC_STORAGE_KEYS.USE_ONYX_AS_DEFAULT_NEW_TAB];
-    await chrome.storage.local.set({
-      [CHROME_SPECIFIC_STORAGE_KEYS.USE_ONYX_AS_DEFAULT_NEW_TAB]: newValue,
-    });
+    const newValue = !(await getUseOnyxAsDefaultNewTab());
+    const updated = await setUseOnyxAsDefaultNewTab(newValue);
+    if (!updated) {
+      console.warn("New tab override is managed by policy; ignoring toggle");
+      return;
+    }
 
     chrome.notifications.create({
       type: "basic",
@@ -88,7 +90,6 @@ async function toggleNewTabOverride() {
       message: `New Tab Override ${newValue ? "enabled" : "disabled"}`,
     });
 
-    // Send a message to inform all tabs about the change
     chrome.tabs.query({}, (tabs) => {
       tabs.forEach((tab) => {
         chrome.tabs.sendMessage(tab.id, {
@@ -175,29 +176,22 @@ async function sendActiveTabUrlToPanel() {
 }
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (Object.values(BROWSER_MESSAGES).includes(request.action)) {
+    // Only the extension's own pages may send these, not content scripts.
+    if (!(sender.url ?? "").startsWith(chrome.runtime.getURL(""))) return false;
+    return browserRelay.handleRuntimeMessage(request, sendResponse);
+  }
   if (request.action === ACTIONS.GET_CURRENT_ONYX_DOMAIN) {
-    chrome.storage.local.get(
-      { [CHROME_SPECIFIC_STORAGE_KEYS.ONYX_DOMAIN]: DEFAULT_ONYX_DOMAIN },
-      (result) => {
-        sendResponse({
-          [CHROME_SPECIFIC_STORAGE_KEYS.ONYX_DOMAIN]:
-            result[CHROME_SPECIFIC_STORAGE_KEYS.ONYX_DOMAIN],
-        });
-      }
-    );
+    getOnyxDomain().then((domain) => {
+      sendResponse({ [CHROME_SPECIFIC_STORAGE_KEYS.ONYX_DOMAIN]: domain });
+    });
     return true;
   }
   if (request.action === ACTIONS.CLOSE_SIDE_PANEL) {
     closeSidePanel();
-    chrome.storage.local.get(
-      { [CHROME_SPECIFIC_STORAGE_KEYS.ONYX_DOMAIN]: DEFAULT_ONYX_DOMAIN },
-      (result) => {
-        chrome.tabs.create({
-          url: `${result[CHROME_SPECIFIC_STORAGE_KEYS.ONYX_DOMAIN]}/auth/login`,
-          active: true,
-        });
-      }
-    );
+    getOnyxDomain().then((domain) => {
+      chrome.tabs.create({ url: `${domain}/auth/login`, active: true });
+    });
     return true;
   }
   if (request.action === ACTIONS.OPEN_SIDE_PANEL_WITH_INPUT) {
@@ -206,38 +200,34 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     const windowId = sender.tab?.windowId;
 
     if (tabId && windowId) {
-      chrome.storage.local.get(
-        { [CHROME_SPECIFIC_STORAGE_KEYS.ONYX_DOMAIN]: DEFAULT_ONYX_DOMAIN },
-        (result) => {
-          const encodedText = encodeUserPrompt(selectedText);
-          const onyxDomain = result[CHROME_SPECIFIC_STORAGE_KEYS.ONYX_DOMAIN];
-          const url = `${onyxDomain}${SIDE_PANEL_PATH}?user-prompt=${encodedText}`;
+      getOnyxDomain().then((onyxDomain) => {
+        const encodedText = encodeUserPrompt(selectedText);
+        const url = `${onyxDomain}${SIDE_PANEL_PATH}?user-prompt=${encodedText}`;
 
-          chrome.storage.session.set({
-            pendingInput: {
+        chrome.storage.session.set({
+          pendingInput: {
+            url: url,
+            pageUrl: pageUrl,
+            timestamp: Date.now(),
+          },
+        });
+
+        chrome.sidePanel
+          .open({ windowId })
+          .then(() => {
+            chrome.runtime.sendMessage({
+              action: ACTIONS.OPEN_ONYX_WITH_INPUT,
               url: url,
               pageUrl: pageUrl,
-              timestamp: Date.now(),
-            },
-          });
-
-          chrome.sidePanel
-            .open({ windowId })
-            .then(() => {
-              chrome.runtime.sendMessage({
-                action: ACTIONS.OPEN_ONYX_WITH_INPUT,
-                url: url,
-                pageUrl: pageUrl,
-              });
-            })
-            .catch((error) => {
-              console.error(
-                "[Onyx SW] Error opening side panel with text:",
-                error
-              );
             });
-        }
-      );
+          })
+          .catch((error) => {
+            console.error(
+              "[Onyx SW] Error opening side panel with text:",
+              error
+            );
+          });
+      });
     } else {
       console.error("[Onyx SW] Missing tabId or windowId");
     }
@@ -255,15 +245,12 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 });
 
 chrome.storage.onChanged.addListener((changes, namespace) => {
-  if (
-    namespace === "local" &&
-    changes[CHROME_SPECIFIC_STORAGE_KEYS.USE_ONYX_AS_DEFAULT_NEW_TAB]
-  ) {
+  if (isNewTabOverrideChange(changes, namespace)) {
     const newValue =
       changes[CHROME_SPECIFIC_STORAGE_KEYS.USE_ONYX_AS_DEFAULT_NEW_TAB]
         .newValue;
 
-    if (newValue === false) {
+    if (namespace === "local" && newValue === false) {
       chrome.runtime.openOptionsPage();
     }
   }
@@ -279,11 +266,7 @@ chrome.omnibox.setDefaultSuggestion({
 
 chrome.omnibox.onInputEntered.addListener(async (text) => {
   try {
-    const result = await chrome.storage.local.get({
-      [CHROME_SPECIFIC_STORAGE_KEYS.ONYX_DOMAIN]: DEFAULT_ONYX_DOMAIN,
-    });
-
-    const domain = result[CHROME_SPECIFIC_STORAGE_KEYS.ONYX_DOMAIN];
+    const domain = await getOnyxDomain();
     const searchUrl = `${domain}/chat?user-prompt=${encodeURIComponent(text)}`;
 
     chrome.tabs.update({ url: searchUrl });
@@ -340,3 +323,59 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
 });
 
 setupSidePanel();
+
+// Chat browser control: one socket to Onyx, kept up by pings and an alarm.
+function startBrowserControl() {
+  chrome.debugger.onEvent.addListener(handleDebuggerEvent);
+  chrome.debugger.onDetach.addListener(browserRelay.onDebuggerDetach);
+  chrome.tabs.onRemoved.addListener(browserRelay.onTabRemoved);
+  chrome.tabs.onAttached.addListener(browserRelay.onTabAttached);
+  chrome.tabs.onUpdated.addListener(browserRelay.onTabUpdated);
+  // A side panel holds a port with its window ID. When its last port closes,
+  // the panel is gone and its chat loses access.
+  const sidePanelPorts = new Map();
+  browserRelay.setSidePanelCheck((windowId) =>
+    [...sidePanelPorts.values()].includes(windowId)
+  );
+  chrome.runtime.onConnect.addListener((port) => {
+    if (port.name !== SIDE_PANEL_PORT) return;
+    port.onMessage.addListener((message) => {
+      if (typeof message?.window_id !== "number") return;
+      const opened = ![...sidePanelPorts.values()].includes(message.window_id);
+      sidePanelPorts.set(port, message.window_id);
+      // The panel's first port: its tab joins an Onyx group
+      if (opened) void browserRelay.onSidePanelOpened(message.window_id);
+    });
+    port.onDisconnect.addListener(() => {
+      const windowId = sidePanelPorts.get(port);
+      sidePanelPorts.delete(port);
+      if (
+        windowId !== undefined &&
+        ![...sidePanelPorts.values()].includes(windowId)
+      )
+        void browserRelay.onSidePanelClosed(windowId);
+    });
+  });
+  chrome.alarms.create(browserRelay.CONNECT_ALARM, { periodInMinutes: 1 });
+  chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name !== browserRelay.CONNECT_ALARM) return;
+    void browserRelay.checkExpiry();
+    void browserRelay.connect();
+  });
+  chrome.storage.onChanged.addListener((changes, namespace) => {
+    if (
+      (namespace === "local" || namespace === "managed") &&
+      (CHROME_SPECIFIC_STORAGE_KEYS.ONYX_DOMAIN in changes ||
+        CHROME_SPECIFIC_STORAGE_KEYS.BROWSER_CONTROL_DISABLED in changes)
+    ) {
+      void browserRelay.endGrant(true).then(() => browserRelay.reconnect());
+    }
+  });
+  void browserRelay.connect();
+}
+
+// After an update, Chrome withholds the new permissions until the user
+// approves them. The rest of the extension runs without browser control.
+if (chrome.debugger && chrome.tabGroups && chrome.alarms)
+  startBrowserControl();
+else void browserRelay.markUnavailable();

@@ -1,7 +1,6 @@
 from fastapi import FastAPI
 
-from onyx.server.auth_check import check_router_auth
-from onyx.server.auth_check import PUBLIC_ENDPOINT_SPECS
+from onyx.server.auth_check import PUBLIC_ENDPOINT_SPECS, check_router_auth
 
 EE_PUBLIC_ENDPOINT_SPECS = PUBLIC_ENDPOINT_SPECS + [
     # SCIM 2.0 service discovery — unauthenticated so IdPs can probe
@@ -17,7 +16,6 @@ EE_PUBLIC_ENDPOINT_SPECS = PUBLIC_ENDPOINT_SPECS + [
     # Stripe publishable key is safe to expose publicly
     ("/tenants/stripe-publishable-key", {"GET"}),
     ("/admin/billing/stripe-publishable-key", {"GET"}),
-    # Proxy endpoints use license-based auth, not user auth
     ("/proxy/create-checkout-session", {"POST"}),
     ("/proxy/claim-license", {"POST"}),
     ("/proxy/create-customer-portal-session", {"POST"}),

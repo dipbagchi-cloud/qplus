@@ -24,35 +24,36 @@ func newDevUpCommand() *cobra.Command {
 Examples:
   ods dev up`,
 		Run: func(cmd *cobra.Command, args []string) {
-			runDevcontainer("up", nil)
+			if err := runDevcontainer("up", nil); err != nil {
+				log.Fatal(err)
+			}
 		},
 	}
 
 	return cmd
 }
 
-// devcontainerImage reads the image field from .devcontainer/devcontainer.json.
-func devcontainerImage() string {
+func devcontainerImage() (string, error) {
 	root, err := paths.GitRoot()
 	if err != nil {
-		log.Fatalf("Failed to find git root: %v", err)
+		return "", fatalErrorf("Failed to find git root: %w", err)
 	}
 
 	data, err := os.ReadFile(filepath.Join(root, ".devcontainer", "devcontainer.json"))
 	if err != nil {
-		log.Fatalf("Failed to read devcontainer.json: %v", err)
+		return "", fatalErrorf("Failed to read devcontainer.json: %w", err)
 	}
 
 	var cfg struct {
 		Image string `json:"image"`
 	}
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		log.Fatalf("Failed to parse devcontainer.json: %v", err)
+		return "", fatalErrorf("Failed to parse devcontainer.json: %w", err)
 	}
 	if cfg.Image == "" {
-		log.Fatal("No image field in devcontainer.json")
+		return "", fatalErrorf("No image field in devcontainer.json")
 	}
-	return cfg.Image
+	return cfg.Image, nil
 }
 
 // checkDevcontainerCLI ensures the devcontainer CLI is installed.
@@ -75,9 +76,7 @@ func ensureDockerSock() {
 	}
 }
 
-// detectDockerSock returns the path to the Docker socket on the host.
 func detectDockerSock() string {
-	// Prefer explicit DOCKER_HOST (strip unix:// prefix if present).
 	if dh := os.Getenv("DOCKER_HOST"); dh != "" {
 		const prefix = "unix://"
 		if len(dh) > len(prefix) && dh[:len(prefix)] == prefix {
@@ -91,7 +90,6 @@ func detectDockerSock() string {
 		log.Warnf("DOCKER_HOST=%q is not a unix socket path; falling back to local socket detection", dh)
 	}
 
-	// Linux rootless Docker: $XDG_RUNTIME_DIR/docker.sock
 	if runtime.GOOS == "linux" {
 		if xdg := os.Getenv("XDG_RUNTIME_DIR"); xdg != "" {
 			sock := filepath.Join(xdg, "docker.sock")
@@ -129,7 +127,6 @@ func worktreeGitMount(root string) (string, bool) {
 		return "", false // regular repo or no .git
 	}
 
-	// .git is a file — parse the gitdir path.
 	out, err := exec.Command("git", "-C", root, "rev-parse", "--git-common-dir").Output()
 	if err != nil {
 		log.Warnf("Failed to detect git common dir: %v", err)
@@ -137,7 +134,6 @@ func worktreeGitMount(root string) (string, bool) {
 	}
 	commonDir := strings.TrimSpace(string(out))
 
-	// Resolve to absolute path.
 	if !filepath.IsAbs(commonDir) {
 		commonDir = filepath.Join(root, commonDir)
 	}
@@ -148,9 +144,6 @@ func worktreeGitMount(root string) (string, bool) {
 	return mount, true
 }
 
-// sshAgentMount returns a --mount flag value that forwards the host's SSH agent
-// socket into the container.  Returns ("", false) when SSH_AUTH_SOCK is unset or
-// the socket is not accessible.
 func sshAgentMount() (string, bool) {
 	sock := os.Getenv("SSH_AUTH_SOCK")
 
@@ -204,9 +197,6 @@ func ensureRemoteUser() {
 	case "linux":
 		sock := os.Getenv("DOCKER_SOCK")
 		xdg := os.Getenv("XDG_RUNTIME_DIR")
-		// Heuristic: rootless Docker on Linux typically places its socket
-		// under $XDG_RUNTIME_DIR. If DOCKER_SOCK was set to a custom path
-		// outside XDG_RUNTIME_DIR, set DEVCONTAINER_REMOTE_USER=root manually.
 		if xdg != "" && strings.HasPrefix(sock, xdg) {
 			setRemoteUserRoot("Rootless Docker detected")
 		}
@@ -219,15 +209,14 @@ func ensureRemoteUser() {
 	}
 }
 
-// runDevcontainer executes "devcontainer <action> --workspace-folder <root> [extraArgs...]".
-func runDevcontainer(action string, extraArgs []string) {
+func runDevcontainer(action string, extraArgs []string) error {
 	checkDevcontainerCLI()
 	ensureDockerSock()
 	ensureRemoteUser()
 
 	root, err := paths.GitRoot()
 	if err != nil {
-		log.Fatalf("Failed to find git root: %v", err)
+		return fatalErrorf("Failed to find git root: %w", err)
 	}
 
 	args := []string{action, "--workspace-folder", root}
@@ -247,6 +236,7 @@ func runDevcontainer(action string, extraArgs []string) {
 	c.Stdin = os.Stdin
 
 	if err := c.Run(); err != nil {
-		log.Fatalf("devcontainer %s failed: %v", action, err)
+		return fmt.Errorf("devcontainer %s failed: %w", action, err)
 	}
+	return nil
 }

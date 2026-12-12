@@ -1,367 +1,486 @@
 "use client";
 
-import React, { useCallback, useMemo, useRef } from "react";
-import { Message } from "@/app/app/interfaces";
-import { OnyxDocument, MinimalOnyxDocument } from "@/lib/search/interfaces";
-import HumanMessage from "@/app/app/message/HumanMessage";
-import { ErrorBanner } from "@/app/app/message/Resubmit";
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { Message } from "@/app/app/types";
+import type { ComposedMessage, MessageEdit } from "@/lib/chat/types";
+import { OnyxDocument, MinimalOnyxDocument } from "@/lib/search/types";
+import HumanMessage from "@/lib/timeline/chat/message/HumanMessage";
+import { ErrorBanner } from "@/lib/timeline/chat/message/Resubmit";
 import { MinimalAgent } from "@/lib/agents/types";
-import { LlmDescriptor, LlmManager } from "@/lib/hooks";
-import AgentMessage from "@/app/app/message/messageComponents/AgentMessage";
-import MultiModelResponseView from "@/app/app/message/MultiModelResponseView";
-import { MultiModelResponse } from "@/app/app/message/interfaces";
-import { SelectedModel } from "@/sections/model-selector/MultiModelSelector";
-import { buildLlmOptions } from "@/lib/languageModels/options";
-import DynamicBottomSpacer from "@/components/chat/DynamicBottomSpacer";
+import { LlmManager } from "@/lib/hooks";
+import AgentMessage from "@/lib/timeline/chat/message/messageComponents/AgentMessage";
+import MultiModelResponseView from "@/lib/timeline/chat/message/MultiModelResponseView";
+import { MultiModelResponse } from "@/lib/timeline/chat/message/types";
 import {
+  getMultiModelChildren,
+  getMultiModelResponses,
+} from "@/lib/timeline/chat/message/multiModel";
+import { SelectedModel } from "@/sections/model-selector/MultiModelSelector";
+import { buildModelProviderLookup } from "@/lib/languageModels/options";
+import {
+  useCurrentChatState,
   useCurrentMessageHistory,
   useCurrentMessageTree,
+  useHasOlderMessages,
   useLoadingError,
   useUncaughtError,
 } from "@/app/app/stores/useChatSessionStore";
+import WindowedRow, {
+  ESTIMATED_ROW_HEIGHT_PX,
+} from "@/lib/chatScroll/components/WindowedRow";
+import OlderMessagesLoader from "@/sections/chat/OlderMessagesLoader";
+import { useOptionalScrollContainer } from "@/lib/chatScroll/components/ScrollContainerContext";
+import { cn } from "@opal/utils";
+import { Section } from "@opal/layouts";
+import { CHAT_COLUMN_WIDTH, groupChatTurns } from "@/lib/chat/layout";
+import { messageRowId } from "@/lib/chat/rowIds";
+import { getChatScrollMemory } from "@/lib/chatScroll/scrollMemory";
 
-/** Width constraint for normal (non-multi-model) messages. */
-const MSG_MAX_W = "max-w-[720px] min-w-[400px]";
+/**
+ * Rows at the end of the chat mount on the first render. Rows above them
+ * mount once they near the viewport.
+ */
+const INITIALLY_MOUNTED_ROWS = 6;
+
+/** Rows at the end of the chat that never unmount: the latest turn. */
+const PINNED_ROWS = 2;
+
+/**
+ * Rows above a saved position that mount on the first render. Below it, rows
+ * mount until their cached heights cover the viewport.
+ */
+const SAVED_ROW_NEIGHBORS = 4;
+
+// Stable fallbacks to avoid changing prop identities on each render
+const EMPTY_DOCS: OnyxDocument[] = [];
+const EMPTY_CHILDREN_IDS: number[] = [];
+
+function setScrollTop(root: HTMLElement, top: number) {
+  root.scrollTop = top;
+}
 
 export interface ChatUIProps {
-  liveAgent: MinimalAgent;
+  activeAgent: MinimalAgent;
   llmManager: LlmManager;
-  setPresentingDocument: (doc: MinimalOnyxDocument | null) => void;
+  setPresentingDocument: (doc: MinimalOnyxDocument) => void;
   onMessageSelection: (nodeId: number) => void;
   stopGenerating: () => void;
 
-  // Submit handlers
-  onSubmit: (args: {
-    message: string;
-    messageIdToResend?: number;
-    currentMessageFiles: any[];
-    deepResearch: boolean;
-    modelOverride?: LlmDescriptor;
-    regenerationRequest?: {
-      messageId: number;
-      parentMessage: Message;
-      forceSearch?: boolean;
-    };
-    forceSearch?: boolean;
-    selectedModels?: SelectedModel[];
-  }) => Promise<void>;
-  deepResearchEnabled: boolean;
-  currentMessageFiles: any[];
+  onSubmit: (
+    args: ComposedMessage & {
+      messageIdToResend?: number;
+      currentMessageFiles: any[];
+      regenerationRequest?: {
+        messageId: number;
+        parentMessage: Message;
+      };
+      selectedModels?: SelectedModel[];
+    }
+  ) => Promise<void>;
 
   onResubmit: () => void;
 
-  /**
-   * Node ID of the message to use as scroll anchor.
-   * Used by DynamicBottomSpacer to position the push-up effect.
-   */
+  /** Starts an edit of a sent question in the composer. Stable identity. */
+  onEditMessage?: (edit: MessageEdit) => void;
+
+  /** Node ID of the latest user message, the scroll anchor. Its row stays
+   *  mounted. */
   anchorNodeId?: number;
 
-  /** Currently selected models for multi-model comparison. */
-  selectedModels?: SelectedModel[];
+  /**
+   * When on, the chat uses the wide width's padding layout. The width itself
+   * comes from the page's `--app-chat-column-width`, not from this prop.
+   */
+  wideChat?: boolean;
 }
 
-const ChatUI = React.memo(
-  ({
-    liveAgent,
-    llmManager,
-    setPresentingDocument,
-    onMessageSelection,
-    stopGenerating,
-    onSubmit,
-    deepResearchEnabled,
-    currentMessageFiles,
-    onResubmit,
-    anchorNodeId,
-    selectedModels,
-  }: ChatUIProps) => {
-    // Get messages and error state from store
-    const messages = useCurrentMessageHistory();
-    const messageTree = useCurrentMessageTree();
-    const error = useUncaughtError();
-    const loadError = useLoadingError();
-    // Stable fallbacks to avoid changing prop identities on each render
-    const emptyDocs = useMemo<OnyxDocument[]>(() => [], []);
-    const emptyChildrenIds = useMemo<number[]>(() => [], []);
+const ChatUI = React.memo(function ChatUI({
+  activeAgent,
+  llmManager,
+  setPresentingDocument,
+  onMessageSelection,
+  stopGenerating,
+  onSubmit,
+  onResubmit,
+  anchorNodeId,
+  wideChat,
+  onEditMessage,
+}: ChatUIProps) {
+  const messages = useCurrentMessageHistory();
+  const messageTree = useCurrentMessageTree();
+  const error = useUncaughtError();
+  const loadError = useLoadingError();
+  const chatState = useCurrentChatState();
+  const hasOlderMessages = useHasOlderMessages();
+  const scrollContainer = useOptionalScrollContainer();
+  const scrollContainerRef = scrollContainer?.scrollContainerRef;
+  // Kept per chat, so a chat opened again lays out its windowed rows at
+  // their real heights and its saved position lands exactly. This component
+  // remounts per chat, so the first render's chat is the one shown.
+  const [fallbackRowHeights] = useState(() => new Map<string, number>());
+  const scrollMemory = scrollContainer?.sessionId
+    ? getChatScrollMemory(scrollContainer.sessionId)
+    : null;
+  const rowHeightCache = scrollMemory?.rowHeights ?? fallbackRowHeights;
+  // The rows around a saved position mount on the first render, so a chat
+  // opened there paints no blank placeholders.
+  const [savedRow] = useState(() =>
+    scrollMemory?.position?.kind === "row" ? scrollMemory.position : null
+  );
 
-    // Lookup: model identifier → provider slug (for icon resolution).
-    // Indexes by both raw model name ("claude-sonnet-4-6") and display name
-    // ("Claude Sonnet 4.6") so it works for live streaming AND history reload.
-    const modelProviderLookup = useMemo(() => {
-      const map = new Map<string, string>();
-      for (const opt of buildLlmOptions(llmManager.llmProviders)) {
-        map.set(opt.modelName, opt.provider);
-        map.set(opt.displayName, opt.provider);
+  // A page of older messages goes in above the first row. Keep the view
+  // still: scroll by the distance the former first row moved. Native scroll
+  // anchoring cannot be relied on: Safari has none, and Chrome skips it at
+  // the very top, where a page most often arrives.
+  const lastScrollTopRef = useRef(0);
+  useEffect(() => {
+    const root = scrollContainerRef?.current;
+    if (!root) return;
+    const onScroll = () => {
+      lastScrollTopRef.current = root.scrollTop;
+    };
+    onScroll();
+    root.addEventListener("scroll", onScroll, { passive: true });
+    return () => root.removeEventListener("scroll", onScroll);
+  }, [scrollContainerRef]);
+
+  // Rows are found by their DOM id, which can be the id first shown
+  // (messageRowId), not `message-${nodeId}`.
+  const firstRowRef = useRef<{ rowId: string; top: number } | null>(null);
+  const firstMessage = messages[0];
+  const firstRowId = firstMessage ? messageRowId(firstMessage) : undefined;
+  useLayoutEffect(() => {
+    const root = scrollContainerRef?.current;
+    if (firstRowId === undefined) return;
+
+    // Record the first row even before the scroll root attaches (they can
+    // mount in the same commit); only the correction needs the root.
+    const previous = firstRowRef.current;
+    if (root && previous && previous.rowId !== firstRowId) {
+      const previousRow = document.getElementById(previous.rowId);
+      if (previousRow) {
+        // A no-op where the browser's anchoring already moved it.
+        const target =
+          lastScrollTopRef.current + previousRow.offsetTop - previous.top;
+        if (Math.abs(root.scrollTop - target) > 1) setScrollTop(root, target);
       }
-      return map;
-    }, [llmManager.llmProviders]);
+    }
 
-    // Use refs to keep callbacks stable while always using latest values
-    const onSubmitRef = useRef(onSubmit);
-    const deepResearchEnabledRef = useRef(deepResearchEnabled);
-    const currentMessageFilesRef = useRef(currentMessageFiles);
-    const selectedModelsRef = useRef(selectedModels);
+    const firstRow = document.getElementById(firstRowId);
+    firstRowRef.current = firstRow
+      ? { rowId: firstRowId, top: firstRow.offsetTop }
+      : null;
+  }, [scrollContainerRef, firstRowId]);
+
+  // Reading-width cap on messages, from the page's chat column width.
+  const msgWidth = CHAT_COLUMN_WIDTH;
+
+  const modelProviderLookup = buildModelProviderLookup(llmManager.llmProviders);
+
+  // Use refs to keep callbacks stable while always using latest values
+  const onSubmitRef = useRef(onSubmit);
+
+  useEffect(() => {
     onSubmitRef.current = onSubmit;
-    deepResearchEnabledRef.current = deepResearchEnabled;
-    currentMessageFilesRef.current = currentMessageFiles;
-    selectedModelsRef.current = selectedModels;
+  }, [onSubmit]);
 
-    const createRegenerator = useCallback(
-      (regenerationRequest: {
-        messageId: number;
-        parentMessage: Message;
-        forceSearch?: boolean;
-      }) => {
-        return async function (modelOverride: LlmDescriptor) {
-          return await onSubmitRef.current({
-            message: regenerationRequest.parentMessage.message,
-            currentMessageFiles: currentMessageFilesRef.current,
-            deepResearch: deepResearchEnabledRef.current,
-            modelOverride,
-            messageIdToResend: regenerationRequest.parentMessage.messageId,
-            regenerationRequest,
-            forceSearch: regenerationRequest.forceSearch,
-          });
-        };
-      },
-      []
-    );
-
-    const handleEditWithMessageId = useCallback(
-      (editedContent: string, msgId: number) => {
-        const models = selectedModelsRef.current;
-        onSubmitRef.current({
-          message: editedContent,
-          messageIdToResend: msgId,
+  const createRegenerator = useCallback(
+    (regenerationRequest: { messageId: number; parentMessage: Message }) => {
+      return async function () {
+        return await onSubmitRef.current({
+          message: regenerationRequest.parentMessage.message,
+          mentions: regenerationRequest.parentMessage.mentions ?? [],
           currentMessageFiles: [],
-          deepResearch: deepResearchEnabledRef.current,
-          selectedModels: models && models.length >= 2 ? models : undefined,
+          messageIdToResend: regenerationRequest.parentMessage.messageId,
+          regenerationRequest,
         });
-      },
-      []
-    );
+      };
+    },
+    []
+  );
 
-    /**
-     * Detect multi-model responses: a user message whose children are 2+
-     * assistant messages each carrying modelDisplayName or overridden_model.
-     * Distinguishes from regeneration (which also creates sibling assistants)
-     * because regenerated messages don't have model display metadata.
-     */
-    // Use ref to avoid modelProviderLookup triggering callback recreation
-    const modelProviderLookupRef = useRef(modelProviderLookup);
-    modelProviderLookupRef.current = modelProviderLookup;
+  const savedRowIndex = savedRow
+    ? messages.findIndex((message) => messageRowId(message) === savedRow.rowId)
+    : -1;
+  // The last row to mount below the saved row: the first one whose bottom
+  // reaches the viewport's bottom, by cached heights.
+  let savedRowMountEnd = savedRowIndex;
+  // Scroll memory is per page, so a saved row only exists in the browser.
+  if (savedRow && savedRowIndex >= 0 && typeof window !== "undefined") {
+    const viewportHeight = window.innerHeight;
+    let covered = savedRow.rowOffset;
+    while (savedRowMountEnd < messages.length - 1 && covered < viewportHeight) {
+      const message = messages[savedRowMountEnd];
+      if (!message) break;
+      const previous = messages[savedRowMountEnd - 1];
+      const ownRow = !(
+        (message.type === "assistant" || message.type === "error") &&
+        previous?.type === "user" &&
+        messageTree &&
+        getMultiModelChildren(previous, messageTree)
+      );
+      if (ownRow) {
+        covered +=
+          rowHeightCache.get(messageRowId(message)) ?? ESTIMATED_ROW_HEIGHT_PX;
+      }
+      savedRowMountEnd += 1;
+    }
+  }
 
-    const getMultiModelResponses = useCallback(
-      (userMessage: Message): MultiModelResponse[] | null => {
-        if (!messageTree) return null;
+  // The latest answer shows its actions without hover: the last row, or
+  // every response of a multi-model turn after the last question.
+  const latestUserIndex = messages.findLastIndex((m) => m.type === "user");
 
-        const childIds = userMessage.childrenNodeIds ?? [];
-        if (childIds.length < 2) return null;
+  const renderRow = (
+    message: Message,
+    i: number,
+    multiModelResponses: MultiModelResponse[] | null
+  ) => {
+    const messageReactComponentKey = messageRowId(message);
+    const rowsFromEnd = messages.length - i;
+    const pinned =
+      rowsFromEnd <= PINNED_ROWS ||
+      message.is_generating ||
+      message.nodeId === anchorNodeId;
+    const initiallyMounted =
+      rowsFromEnd <= INITIALLY_MOUNTED_ROWS ||
+      (savedRowIndex >= 0 &&
+        i >= savedRowIndex - SAVED_ROW_NEIGHBORS &&
+        i <= savedRowMountEnd);
+    const parentMessage = message.parentNodeId
+      ? messageTree?.get(message.parentNodeId)
+      : null;
+    if (message.type === "user") {
+      const nextMessage = messages.length > i + 1 ? messages[i + 1] : null;
 
-        const assistantChildren = childIds
-          .map((id) => messageTree.get(id))
-          .filter(
-            (msg): msg is Message =>
-              msg !== undefined &&
-              (msg.type === "assistant" || msg.type === "error")
-          );
-
-        // Multi-model messages have modelDisplayName or overridden_model set.
-        // Regenerations don't — that's how we distinguish them.
-        const multiModelChildren = assistantChildren.filter(
-          (msg) => msg.modelDisplayName || msg.overridden_model
-        );
-        if (multiModelChildren.length < 2) return null;
-
-        const lookup = modelProviderLookupRef.current;
-        return multiModelChildren.map((msg, idx): MultiModelResponse => {
-          const modelVersion =
-            msg.overridden_model || msg.modelDisplayName || "Model";
-          const provider = lookup.get(modelVersion) ?? "";
-          const displayName = msg.modelDisplayName || modelVersion;
-          const isError = msg.type === "error";
-          return {
-            modelIndex: idx,
-            provider,
-            modelName: modelVersion,
-            displayName,
-            packets: msg.packets || [],
-            packetCount: msg.packetCount || msg.packets?.length || 0,
-            nodeId: msg.nodeId,
-            messageId: msg.messageId,
-            currentFeedback: msg.currentFeedback,
-            isGenerating: msg.is_generating || false,
-            errorMessage: isError ? msg.message : null,
-            errorCode: isError ? msg.errorCode : null,
-            isRetryable: isError ? msg.isRetryable : undefined,
-            errorStackTrace: isError ? msg.stackTrace : null,
-            errorDetails: isError ? msg.errorDetails : null,
-          };
-        });
-      },
-      [messageTree]
-    );
-
-    return (
-      <>
-        {/* No max-width on container — individual messages control their own width.
-            Multi-model responses use full width while normal messages stay centered. */}
-        <div className="flex flex-col w-full h-full pt-4 pb-8 pr-1 gap-12">
-          {messages.map((message, i) => {
-            const messageReactComponentKey = `message-${message.nodeId}`;
-            const parentMessage = message.parentNodeId
-              ? messageTree?.get(message.parentNodeId)
-              : null;
-            if (message.type === "user") {
-              const nextMessage =
-                messages.length > i + 1 ? messages[i + 1] : null;
-              const multiModelResponses = getMultiModelResponses(message);
-
-              return (
-                <div
-                  id={messageReactComponentKey}
-                  key={messageReactComponentKey}
-                  className="flex flex-col gap-12 w-full"
-                >
-                  {/* Human message stays at normal chat width */}
-                  <div className={`w-full ${MSG_MAX_W} self-center`}>
-                    <HumanMessage
-                      disableSwitchingForStreaming={
-                        (nextMessage && nextMessage.is_generating) || false
-                      }
-                      stopGenerating={stopGenerating}
-                      content={message.message}
-                      files={message.files}
-                      messageId={message.messageId}
-                      nodeId={message.nodeId}
-                      onEdit={handleEditWithMessageId}
-                      otherMessagesCanSwitchTo={
-                        parentMessage?.childrenNodeIds ?? emptyChildrenIds
-                      }
-                      onMessageSelection={onMessageSelection}
-                    />
-                  </div>
-
-                  {/* Multi-model responses use full width */}
-                  {multiModelResponses && (
-                    <MultiModelResponseView
-                      responses={multiModelResponses}
-                      chatState={{
-                        agent: liveAgent,
-                        docs: emptyDocs,
-                        citations: undefined,
-                        setPresentingDocument,
-                        overriddenModel: llmManager.currentLlm?.modelName,
-                      }}
-                      llmManager={llmManager}
-                      onRegenerate={createRegenerator}
-                      parentMessage={message}
-                      otherMessagesCanSwitchTo={
-                        parentMessage?.childrenNodeIds ?? emptyChildrenIds
-                      }
-                      onMessageSelection={onMessageSelection}
-                    />
-                  )}
-                </div>
-              );
-            } else if (message.type === "assistant") {
-              if ((error || loadError) && i === messages.length - 1) {
-                return (
-                  <div
-                    key={`error-${message.nodeId}`}
-                    className={`p-4 w-full ${MSG_MAX_W} self-center`}
-                  >
-                    <ErrorBanner
-                      resubmit={onResubmit}
-                      error={error || loadError || ""}
-                      errorCode={message.errorCode || undefined}
-                      isRetryable={message.isRetryable ?? true}
-                      details={message.errorDetails || undefined}
-                      stackTrace={message.stackTrace || undefined}
-                    />
-                  </div>
-                );
+      return (
+        <WindowedRow
+          id={messageReactComponentKey}
+          key={messageReactComponentKey}
+          className="flex flex-col gap-3 w-full"
+          pinned={pinned}
+          initiallyMounted={initiallyMounted}
+          heightCache={rowHeightCache}
+        >
+          <div className={cn("w-full self-center", msgWidth)}>
+            <HumanMessage
+              disableSwitchingForStreaming={
+                (nextMessage && nextMessage.is_generating) || false
               }
-
-              const previousMessage = i !== 0 ? messages[i - 1] : null;
-
-              // Skip assistant messages already rendered in MultiModelResponseView
-              if (
-                previousMessage?.type === "user" &&
-                getMultiModelResponses(previousMessage)
-              ) {
-                return null;
+              stopGenerating={stopGenerating}
+              content={message.message}
+              files={message.files}
+              setPresentingDocument={setPresentingDocument}
+              mentions={message.mentions}
+              timeSent={message.timeSent}
+              messageId={message.messageId}
+              nodeId={message.nodeId}
+              onEdit={chatState === "input" ? onEditMessage : undefined}
+              otherMessagesCanSwitchTo={
+                parentMessage?.childrenNodeIds ?? EMPTY_CHILDREN_IDS
               }
+              onMessageSelection={onMessageSelection}
+            />
+          </div>
 
-              const chatStateData = {
-                agent: liveAgent,
-                docs: message.documents ?? emptyDocs,
-                citations: message.citations,
+          {multiModelResponses && (
+            <MultiModelResponseView
+              responses={multiModelResponses}
+              chatState={{
+                agent: activeAgent,
+                docs: EMPTY_DOCS,
+                citations: undefined,
                 setPresentingDocument,
                 overriddenModel: llmManager.currentLlm?.modelName,
-                researchType: message.researchType,
-              };
-
-              return (
-                <div
-                  id={`message-${message.nodeId}`}
-                  key={messageReactComponentKey}
-                  className={`w-full ${MSG_MAX_W} self-center`}
-                >
-                  <AgentMessage
-                    rawPackets={message.packets}
-                    packetCount={message.packetCount}
-                    chatState={chatStateData}
-                    nodeId={message.nodeId}
-                    messageId={message.messageId}
-                    currentFeedback={message.currentFeedback}
-                    llmManager={llmManager}
-                    otherMessagesCanSwitchTo={
-                      parentMessage?.childrenNodeIds ?? emptyChildrenIds
-                    }
-                    onMessageSelection={onMessageSelection}
-                    onRegenerate={createRegenerator}
-                    parentMessage={previousMessage}
-                    processingDurationSeconds={
-                      message.processingDurationSeconds
-                    }
-                  />
-                </div>
-              );
-            }
-            return null;
-          })}
-
-          {/* Error banner when last message is user message or error type.
-              Skip for multi-model per-panel errors — those are shown in
-              their own panel, not as a global banner. */}
-          {(((error !== null || loadError !== null) &&
-            messages[messages.length - 1]?.type === "user") ||
-            (messages[messages.length - 1]?.type === "error" &&
-              !messages[messages.length - 1]?.modelDisplayName)) && (
-            <div className={`p-4 w-full ${MSG_MAX_W} self-center`}>
-              <ErrorBanner
-                resubmit={onResubmit}
-                error={error || loadError || ""}
-                errorCode={
-                  messages[messages.length - 1]?.errorCode || undefined
-                }
-                isRetryable={messages[messages.length - 1]?.isRetryable ?? true}
-                details={
-                  messages[messages.length - 1]?.errorDetails || undefined
-                }
-                stackTrace={
-                  messages[messages.length - 1]?.stackTrace || undefined
-                }
-              />
-            </div>
+              }}
+              llmManager={llmManager}
+              parentMessage={message}
+              otherMessagesCanSwitchTo={
+                parentMessage?.childrenNodeIds ?? EMPTY_CHILDREN_IDS
+              }
+              onMessageSelection={onMessageSelection}
+              selectionDisabled={chatState !== "input"}
+              alwaysShowFooter={i === latestUserIndex}
+            />
           )}
-        </div>
-        {/* Dynamic spacer for "fresh chat" effect - pushes content up when new message is sent */}
-        <DynamicBottomSpacer anchorNodeId={anchorNodeId} />
-      </>
-    );
-  }
-);
+        </WindowedRow>
+      );
+    } else if (message.type === "agent_results") {
+      // The follow-up continues the turn, as T3 Code shows it: the hidden
+      // question takes no room, but keeps its row for the scroll anchor.
+      return (
+        <WindowedRow
+          id={messageReactComponentKey}
+          key={messageReactComponentKey}
+          className={cn("w-full self-center", msgWidth)}
+          pinned={pinned}
+          initiallyMounted={initiallyMounted}
+          heightCache={rowHeightCache}
+        >
+          <div data-agent-results aria-hidden />
+        </WindowedRow>
+      );
+    } else if (message.type === "assistant" || message.type === "error") {
+      const previousMessage = i !== 0 ? messages[i - 1] : null;
+      const continued = messages[i + 1]?.type === "agent_results";
+
+      if (previousMessage?.type === "user" && multiModelResponses) {
+        return null;
+      }
+
+      const chatStateData = {
+        agent: activeAgent,
+        docs: message.documents ?? EMPTY_DOCS,
+        citations: message.citations,
+        setPresentingDocument,
+        overriddenModel: llmManager.currentLlm?.modelName,
+        researchType: message.researchType,
+      };
+
+      return (
+        <WindowedRow
+          id={messageReactComponentKey}
+          key={messageReactComponentKey}
+          className={cn(
+            "w-full self-center",
+            previousMessage && "mt-3",
+            msgWidth
+          )}
+          pinned={pinned}
+          initiallyMounted={initiallyMounted}
+          heightCache={rowHeightCache}
+        >
+          {(message.type !== "error" || message.packets.length > 0) && (
+            <AgentMessage
+              rawPackets={message.packets}
+              packetCount={message.packetCount}
+              restoredPacketCount={message.restoredPacketCount}
+              chatState={chatStateData}
+              nodeId={message.nodeId}
+              messageId={message.messageId}
+              currentFeedback={message.currentFeedback}
+              llmManager={llmManager}
+              otherMessagesCanSwitchTo={
+                parentMessage?.childrenNodeIds ?? EMPTY_CHILDREN_IDS
+              }
+              onMessageSelection={onMessageSelection}
+              onRegenerate={createRegenerator}
+              parentMessage={previousMessage}
+              processingDurationSeconds={message.processingDurationSeconds}
+              timeSent={message.timeSent}
+              hideFooter={message.type === "error" || continued}
+              alwaysShowFooter={i === messages.length - 1}
+              disableTTS={message.type === "error"}
+            />
+          )}
+          {message.type === "error" && (
+            <ErrorBanner
+              resubmit={
+                chatState === "input" &&
+                previousMessage?.type === "user" &&
+                i === messages.length - 1
+                  ? onResubmit
+                  : undefined
+              }
+              error={message.errorMessage ?? ""}
+              errorCode={message.errorCode ?? undefined}
+              isRetryable={message.isRetryable ?? true}
+              details={message.errorDetails ?? undefined}
+              stackTrace={message.stackTrace}
+            />
+          )}
+        </WindowedRow>
+      );
+    }
+    return null;
+  };
+
+  // Error banners belong to the latest turn, inside its height, so they
+  // sit under its reply and not a viewport below it.
+  const errorContent = error ? (
+    <ErrorBanner {...error} />
+  ) : loadError ? (
+    <ErrorBanner
+      resubmit={chatState === "input" ? onResubmit : undefined}
+      error={loadError}
+    />
+  ) : null;
+  // Inside a turn the banner sets its own space below the reply; with no
+  // messages it renders outside any turn.
+  const errorBanner = errorContent && (
+    <div
+      className={cn(
+        "p-4 w-full self-center",
+        messages.length > 0 && "mt-3",
+        msgWidth
+      )}
+    >
+      {errorContent}
+    </div>
+  );
+
+  // Each turn (a user message and its replies) is one group, so a row never
+  // changes parent when a turn arrives. The latest turn fills the viewport
+  // less the 1rem anchor offset and the list's 2rem bottom padding: at the
+  // end of the chat, its user message sits 1rem below the top. Pure layout,
+  // so it is the same in every browser and tab.
+  const turns = groupChatTurns(messages);
+
+  return (
+    <>
+      <div
+        className={cn(
+          "flex flex-col w-full h-full pt-4 pb-8 gap-8",
+          !wideChat && "md:pe-1"
+        )}
+      >
+        {hasOlderMessages && <OlderMessagesLoader className={msgWidth} />}
+
+        {turns.map((turn, turnIndex) => {
+          const multiModelResponses =
+            turn.first.type === "user" && messageTree
+              ? getMultiModelResponses(
+                  turn.first,
+                  messageTree,
+                  modelProviderLookup
+                )
+              : null;
+          const latest = turnIndex === turns.length - 1;
+          return (
+            <Section
+              key={messageRowId(turn.first)}
+              data-chat-turn
+              justifyContent="start"
+              height="fit"
+              gap={0}
+              className={cn(
+                latest &&
+                  "min-h-[calc(100cqh-3rem-var(--app-composer-height,0px))]"
+              )}
+            >
+              {turn.rows.map((message, offset) =>
+                renderRow(
+                  message,
+                  turn.startIndex + offset,
+                  multiModelResponses
+                )
+              )}
+              {latest && errorBanner}
+            </Section>
+          );
+        })}
+
+        {turns.length === 0 && errorBanner}
+      </div>
+    </>
+  );
+});
 ChatUI.displayName = "ChatUI";
 
 export default ChatUI;

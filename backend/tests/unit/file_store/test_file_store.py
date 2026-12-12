@@ -3,25 +3,15 @@ from collections.abc import Generator
 from contextlib import nullcontext
 from io import BytesIO
 from typing import Any
-from unittest.mock import MagicMock
-from unittest.mock import Mock
-from unittest.mock import patch
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy import DateTime
-from sqlalchemy import Enum
-from sqlalchemy import String
-from sqlalchemy.orm import DeclarativeBase
-from sqlalchemy.orm import Mapped
-from sqlalchemy.orm import mapped_column
-from sqlalchemy.orm import Session
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import DateTime, Enum, String, create_engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 from sqlalchemy.sql import func
 
 from onyx.configs.constants import FileOrigin
-from onyx.file_store.file_store import get_default_file_store
-from onyx.file_store.file_store import S3BackedFileStore
+from onyx.file_store.file_store import S3BackedFileStore, get_default_file_store
 from onyx.file_store.gcs_file_store import GCSBackedFileStore
 
 
@@ -41,11 +31,9 @@ class FileRecord(DBBaseTest):
     )
     file_type: Mapped[str] = mapped_column(String, default="text/plain")
 
-    # External storage support (S3, MinIO, Azure Blob, etc.)
     bucket_name: Mapped[str] = mapped_column(String, nullable=False)
     object_key: Mapped[str] = mapped_column(String, nullable=False)
 
-    # Timestamps for external storage
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -98,7 +86,6 @@ class TestExternalStorageFileStore:
             )
             file_store._get_s3_client()
 
-            # Verify boto3 client was called with the expected arguments
             mock_boto3.assert_called_once()
             call_kwargs: dict[str, Any] = mock_boto3.call_args[1]
 
@@ -122,13 +109,11 @@ class TestExternalStorageFileStore:
             )
             file_store._get_s3_client()
 
-            # Verify boto3 client was called with the expected arguments
             mock_boto3.assert_called_once()
             call_kwargs: dict[str, Any] = mock_boto3.call_args[1]
 
             assert call_kwargs["service_name"] == "s3"
             assert call_kwargs["region_name"] == "us-west-2"
-            # Should not have explicit credentials
             assert "aws_access_key_id" not in call_kwargs
             assert "aws_secret_access_key" not in call_kwargs
 
@@ -174,7 +159,6 @@ class TestExternalStorageFileStore:
         with patch("onyx.file_store.file_store.S3_FILE_STORE_PREFIX", "onyx-files"):
             file_store = S3BackedFileStore(bucket_name="test-bucket")
 
-            # Test with tenant ID "tenant-1"
             with patch(
                 "onyx.file_store.file_store.get_current_tenant_id",
                 return_value="tenant-1",
@@ -182,7 +166,6 @@ class TestExternalStorageFileStore:
                 s3_key = file_store._get_s3_key("document.pdf")
                 assert s3_key == "onyx-files/tenant-1/document.pdf"
 
-            # Test with tenant ID "tenant-2"
             with patch(
                 "onyx.file_store.file_store.get_current_tenant_id",
                 return_value="tenant-2",
@@ -190,7 +173,6 @@ class TestExternalStorageFileStore:
                 s3_key = file_store._get_s3_key("document.pdf")
                 assert s3_key == "onyx-files/tenant-2/document.pdf"
 
-            # Test with default tenant (public)
             with patch(
                 "onyx.file_store.file_store.get_current_tenant_id",
                 return_value="public",
@@ -206,11 +188,9 @@ class TestExternalStorageFileStore:
         sample_file_io: BytesIO,
     ) -> None:
         """Test S3 file saving with mocked S3 client"""
-        # Setup S3 mock
         mock_s3_client: Mock = Mock()
         mock_boto3.return_value = mock_s3_client
 
-        # Create a mock database session
         mock_db_session: Mock = Mock()
         mock_db_session.commit = Mock()
         mock_db_session.rollback = Mock()
@@ -229,7 +209,6 @@ class TestExternalStorageFileStore:
 
                 file_store = S3BackedFileStore(bucket_name="test-bucket")
 
-                # This should not raise an exception
                 file_store.save_file(
                     file_id="test-file.txt",
                     content=sample_file_io,
@@ -239,7 +218,6 @@ class TestExternalStorageFileStore:
                     db_session=mock_db_session,
                 )
 
-                # Verify S3 client was called correctly
                 mock_s3_client.put_object.assert_called_once()
                 call_args = mock_s3_client.put_object.call_args
                 assert call_args[1]["Bucket"] == "test-bucket"
@@ -262,7 +240,6 @@ class TestExternalStorageFileStore:
             )
             file_store._get_s3_client()
 
-            # Verify boto3 client was called with MinIO-specific settings
             mock_boto3.assert_called_once()
             call_kwargs: dict[str, Any] = mock_boto3.call_args[1]
 
@@ -273,7 +250,6 @@ class TestExternalStorageFileStore:
             assert call_kwargs["region_name"] == "us-east-1"
             assert call_kwargs["verify"] is False
 
-            # Verify S3 configuration for MinIO
             config = call_kwargs["config"]
             assert config.signature_version == "s3v4"
             assert config.s3["addressing_style"] == "path"
@@ -291,7 +267,6 @@ class TestExternalStorageFileStore:
             file_store._get_s3_client()
 
             call_kwargs: dict[str, Any] = mock_boto3.call_args[1]
-            # When SSL verification is enabled, verify should not be in kwargs (defaults to True)
             assert "verify" not in call_kwargs or call_kwargs.get("verify") is not False
             assert call_kwargs["endpoint_url"] == "https://minio.example.com"
 
@@ -309,11 +284,9 @@ class TestExternalStorageFileStore:
 
             call_kwargs: dict[str, Any] = mock_boto3.call_args[1]
 
-            # For regular AWS S3, endpoint_url should not be present
             assert "endpoint_url" not in call_kwargs
             assert call_kwargs["service_name"] == "s3"
             assert call_kwargs["region_name"] == "us-west-2"
-            # config should not be present for regular AWS S3
             assert "config" not in call_kwargs
 
 
@@ -366,7 +339,6 @@ class TestGCSFileStore:
             file_store = GCSBackedFileStore(bucket_name="test-bucket")
             client = file_store._get_gcs_client()
 
-            # ADC path: no credentials, no project
             mock_client_cls.assert_called_once_with()
             assert client == mock_client_instance
 
@@ -421,7 +393,6 @@ class TestGCSFileStore:
             client = file_store._get_gcs_client()
 
             mock_from_info.assert_called_once()
-            # project_id should be extracted from the JSON when not explicitly set
             mock_client_cls.assert_called_once_with(
                 credentials=mock_credentials, project="json-project"
             )
@@ -592,7 +563,7 @@ class TestGCSFileStore:
                 return_value=nullcontext(mock_db_session),
             ),
             patch(
-                "onyx.file_store.gcs_file_store.get_filerecord_by_file_id_optional",
+                "onyx.file_store.gcs_file_store.get_filerecord_by_file_id_for_update",
                 return_value=mock_record,
             ),
             patch(
@@ -632,7 +603,7 @@ class TestGCSFileStore:
                 return_value=nullcontext(mock_db_session),
             ),
             patch(
-                "onyx.file_store.gcs_file_store.get_filerecord_by_file_id_optional",
+                "onyx.file_store.gcs_file_store.get_filerecord_by_file_id_for_update",
                 return_value=mock_record,
             ),
             patch(
@@ -659,7 +630,7 @@ class TestGCSFileStore:
                 return_value=nullcontext(mock_db_session),
             ),
             patch(
-                "onyx.file_store.gcs_file_store.get_filerecord_by_file_id_optional",
+                "onyx.file_store.gcs_file_store.get_filerecord_by_file_id_for_update",
                 return_value=None,
             ),
         ):
@@ -682,7 +653,7 @@ class TestGCSFileStore:
                 return_value=nullcontext(mock_db_session),
             ),
             patch(
-                "onyx.file_store.gcs_file_store.get_filerecord_by_file_id_optional",
+                "onyx.file_store.gcs_file_store.get_filerecord_by_file_id_for_update",
                 return_value=None,
             ),
         ):
@@ -716,12 +687,12 @@ class TestGCSFileStore:
                 return_value=nullcontext(mock_db_session),
             ),
             patch(
-                "onyx.file_store.gcs_file_store.get_filerecord_by_file_id",
+                "onyx.db.file_record.get_filerecord_by_file_id_for_update",
                 return_value=mock_record,
             ),
-            patch("onyx.file_store.gcs_file_store.upsert_filerecord") as mock_upsert,
+            patch("onyx.db.file_record.upsert_filerecord") as mock_upsert,
             patch(
-                "onyx.file_store.gcs_file_store.delete_filerecord_by_file_id"
+                "onyx.db.file_record.delete_filerecord_by_file_id"
             ) as mock_delete_record,
             patch(
                 "onyx.file_store.gcs_file_store.get_current_tenant_id",
@@ -731,7 +702,7 @@ class TestGCSFileStore:
             file_store = GCSBackedFileStore(bucket_name="test-bucket")
             file_store._gcs_client = mock_client
 
-            file_store.change_file_id(
+            assert file_store.change_file_id(
                 old_file_id="old-id",
                 new_file_id="new-id",
                 db_session=mock_db_session,

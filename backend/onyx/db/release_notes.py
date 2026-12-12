@@ -6,9 +6,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from onyx.configs.app_configs import INSTANCE_TYPE
-from onyx.configs.constants import DANSWER_API_KEY_DUMMY_EMAIL_DOMAIN
-from onyx.configs.constants import NotificationType
-from onyx.configs.constants import ONYX_UTM_SOURCE
+from onyx.configs.constants import (
+    DANSWER_API_KEY_DUMMY_EMAIL_DOMAIN,
+    ONYX_UTM_SOURCE,
+    NotificationType,
+)
 from onyx.db.enums import AccountType
 from onyx.db.models import User
 from onyx.db.notification import batch_create_notifications
@@ -44,7 +46,6 @@ def create_release_notifications_for_versions(
         logger.debug("No release note entries to notify about")
         return 0
 
-    # Get active users and exclude API key users
     user_ids = list(
         db_session.scalars(
             select(User.id).where(  # ty: ignore[no-matching-overload]
@@ -59,11 +60,8 @@ def create_release_notifications_for_versions(
 
     total_created = 0
     for entry in release_note_entries:
-        # Convert version to anchor format for external docs links
-        # v2.7.0 -> v2-7-0
         version_anchor = entry.version.replace(".", "-")
 
-        # Build UTM parameters for tracking
         utm_params = {
             "utm_source": ONYX_UTM_SOURCE,
             "utm_medium": "notification",

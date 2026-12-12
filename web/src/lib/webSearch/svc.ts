@@ -6,8 +6,6 @@ import type {
   ProviderUpsertPayload,
 } from "@/lib/webSearch/types";
 
-// ── Internal helpers ──────────────────────────────────────────────────────────
-
 async function parseErrorDetail(
   res: Response,
   fallback: string
@@ -30,8 +28,6 @@ const WEB_SEARCH_PROVIDER_ENDPOINTS = {
     testUrl: "/api/admin/web-search/content-providers/test",
   },
 } as const;
-
-// ── Search provider actions ───────────────────────────────────────────────────
 
 export async function activateSearchProvider(
   providerId: number
@@ -60,8 +56,6 @@ export async function deactivateSearchProvider(
     );
   }
 }
-
-// ── Content provider actions ──────────────────────────────────────────────────
 
 export async function activateContentProvider(
   provider: WebContentProviderView
@@ -146,8 +140,6 @@ export async function disconnectProvider(
   }
 }
 
-// ── Connect / update provider flow ────────────────────────────────────────────
-
 type ExaSiblingSpec = {
   category: WebProviderCategory;
   existingProviderId: number | null;
@@ -179,7 +171,7 @@ export type ConnectProviderFlowArgs = {
   onError: (message: string) => void;
   onClose: () => void;
 
-  mutate: () => Promise<unknown>;
+  mutate: () => Promise<void>;
 };
 
 export async function connectProviderFlow({

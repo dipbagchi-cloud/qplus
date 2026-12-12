@@ -1,42 +1,403 @@
 @reference "#reference.css";
 
-/*
-  CSS custom properties required by this module — define on :root or an ancestor:
-
-    --sidebar-width-folded    Width when collapsed  (e.g. 4rem)
-    --sidebar-width-expanded  Width when open       (e.g. 15rem)
-*/
-
-/* ---------------------------------------------------------------------------
-   SidebarRoot — inner content wrapper (hosts Header / Body / Footer)
-   --------------------------------------------------------------------------- */
-
 .opal-sidebar-root__inner {
   @apply flex flex-col min-h-0 h-full;
 }
 
+.opal-sidebar-root__column {
+  @apply h-full min-h-0 flex flex-col bg-background-tint-02 pb-2 shrink-0;
+  width: var(--sidebar-width-expanded);
+  transition: width var(--duration-sidebar-fold) ease-in-out;
+}
+.opal-sidebar-root__column[data-folded="true"] {
+  width: var(--sidebar-width-folded);
+}
+
+.opal-sidebar-root__column[data-railed],
+.opal-sidebar-root__overlay[data-railed] {
+  @apply flex-row overflow-hidden;
+  width: calc(var(--sidebar-width-folded) + var(--sidebar-width-expanded));
+}
+.opal-sidebar-root__column[data-railed][data-folded="true"],
+.opal-sidebar-root__overlay[data-railed][data-folded="true"] {
+  width: var(--sidebar-width-folded);
+}
+
+.opal-sidebar-root__rail {
+  @apply shrink-0 border-e border-border-01;
+  width: var(--sidebar-width-folded);
+}
+
+[data-railed][data-folded="true"] > .opal-sidebar-root__rail {
+  @apply border-transparent;
+}
+
+[data-railed] > .opal-sidebar-root__inner:not(.opal-sidebar-root__rail) {
+  @apply shrink-0;
+  width: var(--sidebar-width-expanded);
+}
+
+[data-railed][data-folded="true"]
+  > .opal-sidebar-root__inner:not(.opal-sidebar-root__rail) {
+  visibility: hidden;
+  transition: visibility 0s linear var(--duration-sidebar-fold);
+}
+
+.opal-sidebar-root__column[data-railed][data-peek] {
+  @apply relative z-40 overflow-visible;
+}
+.opal-sidebar-root__column[data-railed][data-peek]
+  > .opal-sidebar-root__inner:not(.opal-sidebar-root__rail) {
+  @apply absolute h-auto pb-2 border border-border-01 rounded-12 shadow-box-01 bg-background-tint-00;
+  inset-block: 0.5rem;
+  inset-inline-start: calc(var(--sidebar-width-folded) + 0.25rem);
+  visibility: visible;
+  transition:
+    opacity 150ms ease-in,
+    transform 150ms ease-in;
+  animation: opal-sidebar-peek-in 120ms ease-out;
+}
+.opal-sidebar-root__column[data-railed][data-docking] {
+  @apply relative z-40 overflow-visible;
+  --sidebar-dock-duration: 320ms;
+  --sidebar-dock-ease: cubic-bezier(0.2, 0, 0, 1);
+  transition: width var(--sidebar-dock-duration) var(--sidebar-dock-ease);
+}
+.opal-sidebar-root__column[data-railed][data-docking]
+  > .opal-sidebar-root__rail {
+  transition: border-color var(--sidebar-dock-duration) var(--sidebar-dock-ease);
+}
+.opal-sidebar-root__column[data-railed][data-docking]
+  > .opal-sidebar-root__inner:not(.opal-sidebar-root__rail) {
+  @apply absolute h-auto bg-background-tint-02 border-border-01;
+  inset-block: 0 0.5rem;
+  inset-inline-start: var(--sidebar-width-folded);
+  border-width: 0;
+  border-style: solid;
+  border-radius: 0;
+  box-shadow: none;
+  padding-bottom: 0;
+  visibility: visible;
+  transition-property:
+    inset, border-width, border-radius, box-shadow, padding, background-color;
+  transition-duration: var(--sidebar-dock-duration);
+  transition-timing-function: var(--sidebar-dock-ease);
+  will-change: inset, border-radius;
+}
+
+.opal-sidebar-root__column[data-railed][data-peek][data-peek-closing]
+  > .opal-sidebar-root__inner:not(.opal-sidebar-root__rail) {
+  @apply pointer-events-none;
+  opacity: 0;
+  transform: translateX(var(--sidebar-peek-shift));
+}
+.opal-sidebar-root__column[data-railed][data-peek][data-peek-closing="dismissed"]
+  > .opal-sidebar-root__inner:not(.opal-sidebar-root__rail) {
+  animation: none;
+}
+.opal-sidebar-root__column {
+  --sidebar-peek-shift: -0.25rem;
+}
+.opal-sidebar-root__column:dir(rtl) {
+  --sidebar-peek-shift: 0.25rem;
+}
+@keyframes opal-sidebar-peek-in {
+  from {
+    opacity: 0;
+    transform: translateX(var(--sidebar-peek-shift));
+  }
+}
+.opal-sidebar-root__column[data-railed][data-peek]
+  > .opal-sidebar-root__inner:not(.opal-sidebar-root__rail) {
+  @variant motion-reduce {
+    animation: none;
+    transition: none;
+  }
+}
+.opal-sidebar-root__column[data-railed][data-peek][data-peek-closing]
+  > .opal-sidebar-root__inner:not(.opal-sidebar-root__rail) {
+  @variant motion-reduce {
+    transform: none;
+  }
+}
+.opal-sidebar-root__column[data-railed][data-docking],
+.opal-sidebar-root__column[data-railed][data-docking]
+  > .opal-sidebar-root__inner {
+  @variant motion-reduce {
+    transition: none;
+  }
+}
+
+.opal-sidebar-rail {
+  @apply flex flex-col flex-1 min-h-0 gap-4 pt-3 px-2;
+}
+
+.opal-sidebar-rail__logo {
+  @apply relative flex shrink-0 items-start justify-center;
+}
+
+.opal-sidebar-rail__mark {
+  @apply flex;
+  transition: opacity var(--duration-sidebar-fold) ease-in-out;
+}
+
+.opal-sidebar-rail__fold-button {
+  @apply absolute inset-x-0 top-0 z-10 flex items-center justify-center opacity-0;
+  transition: opacity var(--duration-sidebar-fold) ease-in-out;
+}
+
+.opal-sidebar-rail__logo[data-folded="false"] .opal-sidebar-rail__fold-button,
+.opal-sidebar-rail:is(:hover, :has(:focus-visible))
+  .opal-sidebar-rail__fold-button,
+[data-peek] .opal-sidebar-rail__fold-button,
+.opal-sidebar-rail__logo:has(.opal-sidebar-rail__mark:empty)
+  .opal-sidebar-rail__fold-button {
+  @apply opacity-100;
+}
+.opal-sidebar-rail:is(:hover, :has(:focus-visible)) .opal-sidebar-rail__mark,
+[data-peek] .opal-sidebar-rail__mark {
+  @apply opacity-0;
+}
+@media (hover: none) {
+  .opal-sidebar-rail__fold-button {
+    @apply opacity-100;
+  }
+  .opal-sidebar-rail__mark {
+    @apply opacity-0;
+  }
+}
+
+.opal-sidebar-rail__tabs {
+  @apply flex flex-col flex-1 min-h-0 gap-0;
+}
+
+.opal-sidebar-rail__footer {
+  @apply flex flex-col shrink-0 gap-0;
+}
+
+.opal-sidebar-root__overlay {
+  @apply flex flex-col bg-background-tint-02 pb-2;
+  width: var(--sidebar-width-expanded);
+  transition: width var(--duration-sidebar-fold) ease-in-out;
+}
+.opal-sidebar-root__overlay[data-folded="true"] {
+  width: var(--sidebar-width-folded);
+}
+
+.opal-sidebar-root__overlay[data-variant="mobile"] {
+  @apply fixed inset-y-0 start-0 z-50 transition-transform;
+  transition-duration: var(--duration-sidebar-fold);
+}
+.opal-sidebar-root__overlay[data-variant="mobile"][data-folded="true"] {
+  @apply -translate-x-full rtl:translate-x-full;
+  visibility: hidden;
+  transition:
+    transform var(--duration-sidebar-fold),
+    visibility 0s linear var(--duration-sidebar-fold);
+}
+.opal-sidebar-root__overlay[data-variant="mobile"][data-folded="false"] {
+  @apply translate-x-0;
+  visibility: visible;
+  transition:
+    transform var(--duration-sidebar-fold),
+    visibility 0s;
+}
+
+.opal-sidebar-root__overlay[data-variant="small"] {
+  @apply fixed inset-y-0 start-0 z-50;
+}
+
+.opal-sidebar-root__spacer {
+  @apply shrink-0;
+  width: var(--sidebar-width-folded);
+}
+
+.opal-sidebar-root__backdrop {
+  @apply fixed inset-0 z-40 backdrop-blur-03 transition-opacity;
+  transition-duration: var(--duration-sidebar-fold);
+}
+.opal-sidebar-root__backdrop[data-variant="mobile"] {
+  @apply bg-mask-03;
+}
+.opal-sidebar-root__backdrop[data-folded="true"] {
+  @apply opacity-0 pointer-events-none;
+}
+.opal-sidebar-root__backdrop[data-folded="false"] {
+  @apply opacity-100 pointer-events-auto;
+}
+
+.opal-sidebar-header {
+  @apply flex flex-col gap-4;
+}
+
+.opal-sidebar-header__topbar {
+  @apply pt-3 px-2;
+}
+
+.opal-sidebar-header__topbar-inner {
+  @apply flex flex-row justify-between items-start px-1 w-full;
+}
+
+.opal-sidebar-header__brand {
+  @apply relative flex flex-row items-start px-1 w-full;
+  --sidebar-logo-gap: calc(var(--sidebar-logo-size) * 5 / 16);
+  gap: var(--sidebar-logo-gap);
+}
+
+.opal-sidebar-header__mark {
+  @apply flex shrink-0;
+  transition: opacity var(--duration-sidebar-fold) ease-in-out;
+}
+
+.opal-sidebar-header__wordmark {
+  @apply flex shrink-0 min-w-0;
+  width: calc(
+    var(--sidebar-width-expanded) - 1.5rem - var(--sidebar-logo-size) -
+      var(--sidebar-logo-gap) - 2.25rem - var(--sidebar-logo-gap)
+  );
+  transition:
+    opacity var(--duration-sidebar-wordmark-fade) ease-in-out,
+    visibility 0s linear 0s;
+}
+
+.opal-sidebar-header__fold-button {
+  @apply absolute top-0 z-10 flex;
+  inset-inline-end: 0.25rem;
+  transition: opacity var(--duration-sidebar-fold) ease-in-out;
+}
+
+.opal-sidebar-root__inner[data-folded="true"] .opal-sidebar-header__wordmark {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--duration-sidebar-wordmark-fade) ease-in-out,
+    visibility 0s linear var(--duration-sidebar-wordmark-fade);
+}
+
+.opal-sidebar-root__inner[data-folded="true"]
+  .opal-sidebar-header__fold-button {
+  opacity: 0;
+}
+
+.opal-sidebar-root__inner[data-folded="true"]
+  .opal-sidebar-header__brand:is(
+    :hover,
+    :has(:focus-visible),
+    [data-logo-when-folded="false"],
+    :has(.opal-sidebar-header__mark:empty)
+  )
+  .opal-sidebar-header__fold-button {
+  opacity: 1;
+}
+.opal-sidebar-root__inner[data-folded="true"]
+  .opal-sidebar-header__brand:is(
+    :hover,
+    :has(:focus-visible),
+    [data-logo-when-folded="false"]
+  )
+  .opal-sidebar-header__mark {
+  opacity: 0;
+}
+
+@media (hover: none) {
+  .opal-sidebar-root__inner[data-folded="true"]
+    .opal-sidebar-header__fold-button {
+    opacity: 1;
+  }
+  .opal-sidebar-root__inner[data-folded="true"] .opal-sidebar-header__mark {
+    opacity: 0;
+  }
+}
+
+.opal-sidebar-header__content {
+  @apply px-2;
+}
+
+.opal-sidebar-header__railed-brand {
+  @apply flex flex-row items-start gap-2 px-1 min-w-0;
+}
+.opal-sidebar-header__railed-brand[data-home] {
+  @apply rounded-08 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-border-04;
+}
+.opal-sidebar-header__railed-brand > .opal-sidebar-header__mark:empty {
+  @apply hidden;
+}
+.opal-sidebar-header__railed-wordmark {
+  @apply flex flex-1 min-w-0;
+}
+
+.opal-sidebar-header__logo-swap {
+  @apply flex items-center justify-center;
+}
+
+.opal-sidebar-header__logo-rest {
+  display: flex;
+}
+.opal-sidebar-header__logo-fold {
+  display: none;
+}
+
+.opal-sidebar-root__overlay:hover .opal-sidebar-header__logo-rest,
+.opal-sidebar-root__column:hover .opal-sidebar-header__logo-rest,
+.opal-sidebar-header__topbar-inner:has(:focus-visible)
+  .opal-sidebar-header__logo-rest {
+  display: none;
+}
+.opal-sidebar-root__overlay:hover .opal-sidebar-header__logo-fold,
+.opal-sidebar-root__column:hover .opal-sidebar-header__logo-fold,
+.opal-sidebar-header__topbar-inner:has(:focus-visible)
+  .opal-sidebar-header__logo-fold {
+  display: flex;
+}
+
+.opal-sidebar-footer {
+  @apply pt-4 px-2;
+}
+
+.opal-sidebar-body {
+  @apply flex-1;
+}
+
+.opal-sidebar-body__scroll {
+  @apply flex-1 min-h-0 flex flex-col;
+  /* Never scrolls sideways: while the column widens, content that cannot
+     shrink yet (e.g. a section header with its action) overflows briefly. */
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-02) transparent;
+}
+
+.opal-sidebar-body__content {
+  @apply flex-1 flex flex-col px-2;
+}
+.opal-sidebar-root__inner[data-folded="true"] .opal-sidebar-body__content {
+  @apply hidden;
+}
+
+.opal-sidebar-body__spacer {
+  min-height: 2rem;
+}
+
+.opal-sidebar-section__header {
+  @apply pt-3 ps-2 pe-1 flex flex-row justify-between items-center;
+}
+
+.opal-sidebar-section__title {
+  @apply flex min-w-0 px-0.5 py-1.5;
+}
+
+.opal-sidebar-section__tag {
+  @apply ms-auto me-0.5;
+}
+
 /* ---------------------------------------------------------------------------
-   SidebarRoot — desktop column
+   Q.core sidebar skin: a soft gradient panel with a light glow at the top.
    --------------------------------------------------------------------------- */
 
-.opal-sidebar-root__column {
-  @apply h-screen flex flex-col bg-transparent p-2.5 pr-1.5 shrink-0;
-  width: var(--sidebar-width-expanded);
-  font-family: var(--font-hanken-grotesk);
-  transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1);
-}
 .opal-sidebar-root__column > .opal-sidebar-root__inner {
-  @apply relative rounded-20 backdrop-blur-xl overflow-hidden pb-2;
-  background: linear-gradient(
-    180deg,
-    #f6f9fe 0%,
-    #f9fbfe 42%,
-    #f4f7fc 100%
-  );
-  border: 1px solid rgba(26, 115, 232, 0.13);
-  box-shadow:
-    0 12px 34px -16px rgba(60, 64, 67, 0.16),
-    0 2px 6px rgba(60, 64, 67, 0.05);
+  position: relative;
+  background: linear-gradient(180deg, #f6f9fe 0%, #f9fbfe 42%, #f4f7fc 100%);
+  border-inline-end: 1px solid rgba(26, 115, 232, 0.13);
 }
 .dark .opal-sidebar-root__column > .opal-sidebar-root__inner {
   background: linear-gradient(
@@ -44,8 +405,7 @@
     rgba(24, 28, 38, 0.96) 0%,
     rgba(19, 22, 30, 0.97) 100%
   );
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: 0 16px 40px -18px rgba(0, 0, 0, 0.55);
+  border-inline-end: 1px solid rgba(255, 255, 255, 0.08);
 }
 .opal-sidebar-root__column > .opal-sidebar-root__inner::before {
   content: "";
@@ -61,215 +421,8 @@
     transparent 95%
   );
 }
-.opal-sidebar-root__column[data-folded="true"] {
-  width: var(--sidebar-width-folded);
-}
-.opal-sidebar-root__column[data-folded="true"] > .opal-sidebar-root__inner {
-  border-radius: 18px;
-}
-.opal-sidebar-root__column[data-folded="true"] .opal-sidebar-header {
-  @apply gap-2 pb-1.5;
-}
-.opal-sidebar-root__column[data-folded="true"] .opal-sidebar-header__topbar {
-  @apply justify-center px-1.5 pt-2.5;
-}
-.opal-sidebar-root__column[data-folded="true"] .opal-sidebar-header__content {
-  @apply px-1.5 flex flex-col items-center;
-}
-.opal-sidebar-root__column[data-folded="true"] .opal-sidebar-footer {
-  @apply px-1.5 flex flex-col items-center;
-}
-
-/* ---------------------------------------------------------------------------
-   SidebarRoot — mobile / medium overlays
-   --------------------------------------------------------------------------- */
-
-/* Shared visual column styles for overlaid sidebar */
-.opal-sidebar-root__overlay {
-  @apply flex flex-col bg-background-neutral-00/95 backdrop-blur-xl border-r border-border-01 rounded-r-20 shadow-2xl pb-2;
-  width: var(--sidebar-width-expanded);
-  transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.opal-sidebar-root__overlay[data-folded="true"] {
-  width: var(--sidebar-width-folded);
-}
-
-/* Mobile: full-height overlay that slides in/out */
-.opal-sidebar-root__overlay[data-variant="mobile"] {
-  @apply fixed inset-y-0 left-0 z-50 transition-transform duration-200;
-}
-.opal-sidebar-root__overlay[data-variant="mobile"][data-folded="true"] {
-  @apply -translate-x-full;
-}
-.opal-sidebar-root__overlay[data-variant="mobile"][data-folded="false"] {
-  @apply translate-x-0;
-}
-
-/* Medium: fixed overlay (spacer holds width in the layout flow) */
-.opal-sidebar-root__overlay[data-variant="medium"] {
-  @apply fixed inset-y-0 left-0 z-50;
-}
-
-/* Spacer that reserves the folded width in the flex row on medium screens */
-.opal-sidebar-root__spacer {
-  @apply shrink-0;
-  width: var(--sidebar-width-folded);
-}
-
-/* Shared backdrop */
-.opal-sidebar-root__backdrop {
-  @apply fixed inset-0 z-40 backdrop-blur-03 transition-opacity duration-200;
-}
-.opal-sidebar-root__backdrop[data-variant="mobile"] {
-  @apply bg-mask-03;
-}
-.opal-sidebar-root__backdrop[data-folded="true"] {
-  @apply opacity-0 pointer-events-none;
-}
-.opal-sidebar-root__backdrop[data-folded="false"] {
-  @apply opacity-100 pointer-events-auto;
-}
-
-/* ---------------------------------------------------------------------------
-   SidebarHeader — topbar row (logo + fold button) + optional pinned content
-   --------------------------------------------------------------------------- */
-
-.opal-sidebar-header {
-  @apply flex flex-col gap-3 pb-2;
-}
-
-.opal-sidebar-header__topbar {
-  @apply flex flex-row justify-between items-center pt-3 px-3;
-}
-
-.opal-sidebar-header__content {
-  @apply px-2.5;
-}
-
-/* Logo: visible by default, hidden on hover while folded */
-.opal-sidebar-root__logo-default {
-  display: block;
-}
-.opal-sidebar-root__overlay:hover .opal-sidebar-root__logo-default,
-.opal-sidebar-root__column:hover .opal-sidebar-root__logo-default {
-  display: none;
-}
-
-/* Fold button: hidden by default, revealed on hover while folded */
-.opal-sidebar-root__logo-hover {
-  display: none;
-}
-.opal-sidebar-root__overlay:hover .opal-sidebar-root__logo-hover,
-.opal-sidebar-root__column:hover .opal-sidebar-root__logo-hover {
-  display: flex;
-}
-
-/* ---------------------------------------------------------------------------
-   SidebarFooter
-   --------------------------------------------------------------------------- */
-
-.opal-sidebar-footer {
-  @apply pt-2 px-2.5 mt-1;
-  border-top: 1px solid rgba(26, 115, 232, 0.1);
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.45) 0%,
-    rgba(240, 244, 249, 0.75) 100%
-  );
-}
-.dark .opal-sidebar-footer {
-  border-top: 1px solid rgba(255, 255, 255, 0.07);
-  background: rgba(255, 255, 255, 0.02);
-}
-
-/* ---------------------------------------------------------------------------
-   SidebarBody
-   --------------------------------------------------------------------------- */
-
-.opal-sidebar-body {
-  @apply relative flex-1 min-h-0 overflow-y-hidden flex flex-col;
-}
-
-.opal-sidebar-body__scroll {
-  @apply flex-1 min-h-0 overflow-y-auto flex flex-col;
-}
-@supports not selector(::-webkit-scrollbar) {
-  .opal-sidebar-body__scroll {
-    scrollbar-width: thin;
-    scrollbar-color: rgba(60, 64, 67, 0.18) transparent;
-  }
-}
-.opal-sidebar-body__scroll::-webkit-scrollbar {
-  width: 4px;
-}
-.opal-sidebar-body__scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-.opal-sidebar-body__scroll::-webkit-scrollbar-thumb {
-  background-color: transparent;
-  border-radius: 9999px;
-}
-.opal-sidebar-body__scroll:hover::-webkit-scrollbar-thumb {
-  background-color: rgba(60, 64, 67, 0.22);
-}
-.dark .opal-sidebar-body__scroll:hover::-webkit-scrollbar-thumb {
-  background-color: rgba(255, 255, 255, 0.2);
-}
-
-.opal-sidebar-body__content {
-  @apply flex-1 flex flex-col px-2.5 gap-1.5;
-}
-.opal-sidebar-body__content[data-folded="true"] {
-  @apply hidden;
-}
-
-.opal-sidebar-body__spacer {
-  min-height: 1.25rem;
-}
-
-/* Unify typography across SidebarTab, Section headers, and custom menu links */
-.opal-sidebar-root__inner .font-main-ui-body,
-.opal-sidebar-root__inner .font-main-ui-action {
-  font-family: var(--font-hanken-grotesk);
-  font-size: 0.8125rem;
-  line-height: 1.15rem;
-  letter-spacing: -0.006em;
-}
-
-.opal-sidebar-root__inner .font-secondary-body {
-  font-family: var(--font-hanken-grotesk);
-}
-
-.opal-sidebar-body__fade {
-  @apply absolute bottom-0 left-0 right-0 h-6 z-20 pointer-events-none;
-  background: linear-gradient(
-    to bottom,
-    transparent,
-    rgba(244, 247, 252, 0.92)
-  );
-}
-.dark .opal-sidebar-body__fade {
-  background: linear-gradient(
-    to bottom,
-    transparent,
-    rgba(19, 22, 30, 0.9)
-  );
-}
-
-/* ---------------------------------------------------------------------------
-   SidebarSection
-   --------------------------------------------------------------------------- */
-
-.opal-sidebar-section__header {
-  @apply px-2.5 pb-1 pt-3 flex flex-row justify-between items-center;
-}
-
-.opal-sidebar-section__title {
-  @apply flex items-center;
-}
 
 .opal-sidebar-section__title .font-secondary-body {
-  font-family: var(--font-hanken-grotesk);
   font-size: 0.6875rem;
   line-height: 1rem;
   font-weight: 600;

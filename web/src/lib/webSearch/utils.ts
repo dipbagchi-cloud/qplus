@@ -3,8 +3,10 @@ import {
   SvgExa,
   SvgFirecrawl,
   SvgGoogle,
-  SvgSearxng,
+  SvgParallel,
+  SvgSearXNG,
   SvgSerper,
+  SvgTavily,
 } from "@opal/logos";
 import { markdown } from "@opal/utils";
 import type {
@@ -17,9 +19,8 @@ import type {
   SearchProviderDetail,
   ContentProviderDetail,
   ConfigFieldSpec,
+  WebSearchTranslate,
 } from "@/lib/webSearch/types";
-
-// ── Search provider registry ──────────────────────────────────────────────────
 
 export const SEARCH_PROVIDER_DETAILS: Record<
   WebSearchProviderType,
@@ -28,21 +29,18 @@ export const SEARCH_PROVIDER_DETAILS: Record<
   exa: {
     label: "Exa",
     subtitle: "Exa.ai",
-    helper: "Connect to Exa to set up web search.",
     logo: SvgExa,
     apiKeyUrl: "https://dashboard.exa.ai/api-keys",
   },
   serper: {
     label: "Serper",
     subtitle: "Serper.dev",
-    helper: "Connect to Serper to set up web search.",
     logo: SvgSerper,
     apiKeyUrl: "https://serper.dev/api-key",
   },
   brave: {
     label: "Brave",
     subtitle: "Brave Search API",
-    helper: "Connect to Brave Search API to set up web search.",
     logo: SvgBrave,
     apiKeyUrl:
       "https://api-dashboard.search.brave.com/app/documentation/web-search/get-started",
@@ -50,15 +48,31 @@ export const SEARCH_PROVIDER_DETAILS: Record<
   google_pse: {
     label: "Google PSE",
     subtitle: "Google",
-    helper: "Connect to Google PSE to set up web search.",
     logo: SvgGoogle,
     apiKeyUrl: "https://programmablesearchengine.google.com/controlpanel/all",
   },
   searxng: {
     label: "SearXNG",
     subtitle: "SearXNG",
-    helper: "Connect to SearXNG to set up web search.",
-    logo: SvgSearxng,
+    logo: SvgSearXNG,
+  },
+  tavily: {
+    label: "Tavily",
+    subtitle: "Tavily AI",
+    apiKeyUrl: "https://app.tavily.com/home",
+    logo: SvgTavily,
+  },
+  firecrawl: {
+    label: "Firecrawl",
+    subtitle: "Firecrawl Search",
+    apiKeyUrl: "https://www.firecrawl.dev/app/api-keys",
+    logo: SvgFirecrawl,
+  },
+  parallel: {
+    label: "Parallel",
+    subtitle: "Parallel Search API",
+    apiKeyUrl: "https://platform.parallel.ai",
+    logo: SvgParallel,
   },
 };
 
@@ -87,8 +101,6 @@ export function isBuiltInSearchProviderType(
   );
 }
 
-// ── Search provider capabilities (internal) ───────────────────────────────────
-
 type SearchProviderCapabilities = {
   requiresApiKey: boolean;
   requiredConfigKeys: string[];
@@ -114,6 +126,15 @@ const SEARCH_PROVIDER_CAPABILITIES: Record<
     requiredConfigKeys: ["searxng_base_url"],
     storedConfigAliases: { searxng_base_url: ["searxng_base_url"] },
   },
+  tavily: {
+    requiresApiKey: true,
+    requiredConfigKeys: [],
+  },
+  firecrawl: {
+    requiresApiKey: true,
+    requiredConfigKeys: ["base_url"],
+  },
+  parallel: { requiresApiKey: true, requiredConfigKeys: [] },
 };
 
 const DEFAULT_SEARCH_CAPABILITIES: SearchProviderCapabilities = {
@@ -209,37 +230,31 @@ export function getSingleConfigFieldValueForForm(
   );
 }
 
-// ── Content provider registry ─────────────────────────────────────────────────
-
 export const CONTENT_PROVIDER_DETAILS: Record<string, ContentProviderDetail> = {
   onyx_web_crawler: {
     label: "Onyx Web Crawler",
-    subtitle:
-      "Built-in web crawler. Works for most pages but less performant in edge cases.",
-    description:
-      "Onyx's built-in crawler processes URLs returned by your search engine.",
+    subtitleKey: "contentProviders.onyxWebCrawler.subtitle",
   },
   firecrawl: {
     label: "Firecrawl",
-    subtitle: "Leading open-source crawler.",
-    description:
-      "Connect Firecrawl to fetch and summarize page content from search results.",
+    subtitleKey: "contentProviders.firecrawl.subtitle",
     logo: SvgFirecrawl,
   },
   exa: {
     label: "Exa",
-    subtitle: "Exa.ai",
-    description:
-      "Use Exa to fetch and summarize page content from search results.",
+    subtitleKey: "contentProviders.exa.subtitle",
     logo: SvgExa,
+  },
+  tavily: {
+    label: "Tavily",
+    subtitleKey: "contentProviders.tavily.subtitle",
+    logo: SvgTavily,
   },
 };
 
 export const CONTENT_PROVIDER_ORDER = Object.keys(
   CONTENT_PROVIDER_DETAILS
 ) as WebContentProviderType[];
-
-// ── Content provider capabilities (internal) ──────────────────────────────────
 
 type ContentProviderCapabilities = {
   requiresApiKey: boolean;
@@ -358,41 +373,45 @@ export function getSingleContentConfigFieldValueForForm(
   );
 }
 
-// ── Config field specs ────────────────────────────────────────────────────────
-
 export function getSearchConfigField(
-  providerType: string
+  providerType: string,
+  t: WebSearchTranslate
 ): ConfigFieldSpec | undefined {
   if (providerType === "google_pse") {
     return {
-      title: "Search Engine ID",
-      placeholder: "Enter your search engine ID",
-      subDescription: markdown(
-        "Paste your [search engine ID](https://programmablesearchengine.google.com/controlpanel/all) to use for web search."
-      ),
+      title: t("configFields.searchEngineId.label"),
+      placeholder: t("configFields.searchEngineId.placeholder"),
+      subDescription: markdown(t("configFields.searchEngineId.description")),
     };
   }
   if (providerType === "searxng") {
     return {
-      title: "SearXNG Base URL",
-      placeholder: "https://your-searxng-instance.com",
-      subDescription: markdown(
-        "Paste the base URL of your [SearXNG instance](https://docs.searxng.org/admin/installation.html)."
-      ),
+      title: t("configFields.searxngBaseUrl.label"),
+      placeholder: t("configFields.searxngBaseUrl.placeholder"),
+      subDescription: markdown(t("configFields.searxngBaseUrl.description")),
+    };
+  }
+  if (providerType === "firecrawl") {
+    return {
+      title: t("configFields.firecrawlBaseUrl.label"),
+      placeholder: t("configFields.firecrawlBaseUrl.searchPlaceholder"),
+      defaultValue: "https://api.firecrawl.dev/v2/search",
+      subDescription: t("configFields.firecrawlBaseUrl.description"),
     };
   }
   return undefined;
 }
 
 export function getContentConfigField(
-  providerType: string
+  providerType: string,
+  t: WebSearchTranslate
 ): ConfigFieldSpec | undefined {
   if (providerType === "firecrawl") {
     return {
-      title: "API Base URL",
-      placeholder: "https://api.firecrawl.dev/v2/scrape",
+      title: t("configFields.firecrawlBaseUrl.label"),
+      placeholder: t("configFields.firecrawlBaseUrl.scrapePlaceholder"),
       defaultValue: "https://api.firecrawl.dev/v2/scrape",
-      subDescription: "Your Firecrawl API base URL.",
+      subDescription: t("configFields.firecrawlBaseUrl.description"),
     };
   }
   return undefined;

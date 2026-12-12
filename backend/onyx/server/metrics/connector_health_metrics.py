@@ -15,8 +15,7 @@ of connectors (one series per connector), not by the number of task
 executions.
 """
 
-from prometheus_client import Counter
-from prometheus_client import Gauge
+from prometheus_client import Counter, Gauge
 
 from onyx.utils.logger import setup_logger
 
@@ -24,7 +23,6 @@ logger = setup_logger()
 
 _CONNECTOR_LABELS = ["tenant_id", "source", "cc_pair_id", "connector_name"]
 
-# --- Index attempt lifecycle ---
 
 INDEX_ATTEMPT_STATUS = Counter(
     "onyx_index_attempt_transitions_total",
@@ -32,7 +30,6 @@ INDEX_ATTEMPT_STATUS = Counter(
     [*_CONNECTOR_LABELS, "status"],
 )
 
-# --- Connector health ---
 
 CONNECTOR_IN_ERROR_STATE = Gauge(
     "onyx_connector_in_error_state",

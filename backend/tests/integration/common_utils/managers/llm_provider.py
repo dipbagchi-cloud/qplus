@@ -1,16 +1,21 @@
-import os
 from uuid import uuid4
 
 from onyx.llm.constants import LlmProviderNames
-from onyx.server.manage.llm.models import DefaultModel
-from onyx.server.manage.llm.models import LLMProviderUpsertRequest
-from onyx.server.manage.llm.models import LLMProviderView
-from onyx.server.manage.llm.models import ModelConfigurationUpsertRequest
-from tests.integration.common_utils.constants import API_SERVER_URL
-from tests.integration.common_utils.constants import GENERAL_HEADERS
+from onyx.server.manage.llm.models import (
+    DefaultModel,
+    LLMProviderUpsertRequest,
+    LLMProviderView,
+    ModelConfigurationUpsertRequest,
+)
+from tests.integration.common_utils.constants import API_SERVER_URL, GENERAL_HEADERS
 from tests.integration.common_utils.http_client import client
-from tests.integration.common_utils.test_models import DATestLLMProvider
-from tests.integration.common_utils.test_models import DATestUser
+from tests.integration.common_utils.managers.mock_llm import (
+    MOCK_LLM_API_KEY,
+    MOCK_LLM_MAX_INPUT_TOKENS,
+    MOCK_LLM_MODEL_NAME,
+    mock_llm_api_base,
+)
+from tests.integration.common_utils.test_models import DATestLLMProvider, DATestUser
 
 
 class LLMProviderManager:
@@ -27,13 +32,25 @@ class LLMProviderManager:
         personas: list[int] | None = None,
         is_public: bool | None = None,
         set_as_default: bool = True,
+        model_names: list[str] | None = None,
+        router_model_names: list[str] | None = None,
     ) -> DATestLLMProvider:
-        print(f"Seeding LLM Providers for {user_performing_action.email}...")
+        """An OpenAI-compatible provider of the model `mock-model` on the mock
+        LLM server, unless the caller names another provider or `api_base`.
+        `model_names` adds visible models beside the default one.
+        `router_model_names` adds visible router models."""
+        provider = provider or LlmProviderNames.OPENAI_COMPATIBLE
+        openai_compatible = provider == LlmProviderNames.OPENAI_COMPATIBLE
+        if api_base is None and openai_compatible:
+            api_base = mock_llm_api_base()
+        default_model_name = default_model_name or MOCK_LLM_MODEL_NAME
+        # Other providers take the limit from the model catalog.
+        max_input_tokens = MOCK_LLM_MAX_INPUT_TOKENS if openai_compatible else None
 
         llm_provider = LLMProviderUpsertRequest(
             name=name or f"test-provider-{uuid4()}",
-            provider=provider or LlmProviderNames.OPENAI,
-            api_key=api_key or os.environ["OPENAI_API_KEY"],
+            provider=provider,
+            api_key=api_key or MOCK_LLM_API_KEY,
             api_base=api_base,
             api_version=api_version,
             custom_config=None,
@@ -41,13 +58,30 @@ class LLMProviderManager:
             groups=groups or [],
             personas=personas or [],
             model_configurations=[
-                ModelConfigurationUpsertRequest(
-                    name=default_model_name or "gpt-4o-mini",
-                    is_visible=True,
-                    max_input_tokens=None,
-                    display_name=default_model_name or "gpt-4o-mini",
-                    supports_image_input=True,
-                )
+                *(
+                    ModelConfigurationUpsertRequest(
+                        name=model_name,
+                        is_enabled=True,
+                        max_input_tokens=max_input_tokens,
+                        display_name=model_name,
+                        supports_image_input=True,
+                    )
+                    for model_name in [
+                        default_model_name,
+                        *(model_names or []),
+                    ]
+                ),
+                *(
+                    ModelConfigurationUpsertRequest(
+                        name=model_name,
+                        is_enabled=True,
+                        max_input_tokens=max_input_tokens,
+                        display_name=model_name,
+                        supports_image_input=True,
+                        is_router=True,
+                    )
+                    for model_name in (router_model_names or [])
+                ),
             ],
             api_key_changed=True,
         )
@@ -65,7 +99,7 @@ class LLMProviderManager:
             name=response_data["name"],
             provider=response_data["provider"],
             api_key=response_data["api_key"],
-            default_model_name=default_model_name or "gpt-4o-mini",
+            default_model_name=default_model_name,
             is_public=response_data["is_public"],
             is_auto_mode=response_data.get("is_auto_mode", False),
             groups=response_data["groups"],
@@ -80,31 +114,33 @@ class LLMProviderManager:
         )
 
         if set_as_default:
-            if default_model_name is None:
-                default_model_name = "gpt-4o-mini"
-            set_default_response = client.post(
-                f"{API_SERVER_URL}/admin/llm/default",
-                json={
-                    "provider_id": response_data["id"],
-                    "model_name": default_model_name,
-                },
-                headers=(
-                    user_performing_action.headers
-                    if user_performing_action
-                    else GENERAL_HEADERS
-                ),
+            LLMProviderManager.set_default(
+                DefaultModel(provider_id=result_llm.id, model_name=default_model_name),
+                user_performing_action,
             )
-            set_default_response.raise_for_status()
 
         return result_llm
 
     @staticmethod
+    def set_default(default: DefaultModel, user_performing_action: DATestUser) -> None:
+        response = client.post(
+            f"{API_SERVER_URL}/admin/llm/default",
+            json=default.model_dump(),
+            headers=user_performing_action.headers,
+        )
+        response.raise_for_status()
+
+    @staticmethod
     def delete(
-        llm_provider: DATestLLMProvider,
+        llm_provider: DATestLLMProvider | LLMProviderView,
         user_performing_action: DATestUser,
+        force: bool = False,
     ) -> bool:
+        url = f"{API_SERVER_URL}/admin/llm/provider/{llm_provider.id}"
+        if force:
+            url += "?force=true"
         response = client.delete(
-            f"{API_SERVER_URL}/admin/llm/provider/{llm_provider.id}",
+            url,
             headers=user_performing_action.headers,
         )
         response.raise_for_status()
@@ -141,7 +177,6 @@ class LLMProviderManager:
                 fetched_llm_groups = set(fetched_llm_provider.groups)
                 llm_provider_groups = set(llm_provider.groups)
 
-                # NOTE: returned api keys are sanitized and should not match
                 if (
                     fetched_llm_groups == llm_provider_groups
                     and llm_provider.provider == fetched_llm_provider.provider
@@ -154,6 +189,24 @@ class LLMProviderManager:
                     return
         if not verify_deleted:
             raise ValueError(f"LLM Provider {llm_provider.id} not found")
+
+    @staticmethod
+    def set_default_vision(
+        provider_id: int,
+        user_performing_action: DATestUser,
+        model_name: str,
+    ) -> None:
+        """Point image captioning at this provider's model. Without a default
+        vision model, indexing skips captions entirely."""
+        response = client.post(
+            f"{API_SERVER_URL}/admin/llm/default-vision",
+            json={
+                "provider_id": provider_id,
+                "model_name": model_name,
+            },
+            headers=user_performing_action.headers,
+        )
+        response.raise_for_status()
 
     @staticmethod
     def get_default_model(

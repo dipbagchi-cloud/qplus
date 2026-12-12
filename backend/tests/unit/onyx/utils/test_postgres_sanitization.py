@@ -1,20 +1,22 @@
 from pytest import MonkeyPatch
 
 from onyx.access.models import ExternalAccess
-from onyx.connectors.models import BasicExpertInfo
-from onyx.connectors.models import Document
-from onyx.connectors.models import DocumentSource
-from onyx.connectors.models import HierarchyNode
-from onyx.connectors.models import IndexAttemptMetadata
-from onyx.connectors.models import TextSection
+from onyx.connectors.models import (
+    BasicExpertInfo,
+    Document,
+    DocumentSource,
+    HierarchyNode,
+    IndexAttemptMetadata,
+    TextSection,
+)
 from onyx.db.enums import HierarchyNodeType
 from onyx.indexing import indexing_pipeline
-from onyx.utils.postgres_sanitization import sanitize_document_for_postgres
-from onyx.utils.postgres_sanitization import sanitize_hierarchy_node_for_postgres
-from onyx.utils.postgres_sanitization import sanitize_json_like
-from onyx.utils.postgres_sanitization import sanitize_string
-
-# ---- sanitize_string tests ----
+from onyx.utils.postgres_sanitization import (
+    sanitize_document_for_postgres,
+    sanitize_hierarchy_node_for_postgres,
+    sanitize_json_like,
+    sanitize_string,
+)
 
 
 def test_sanitize_string_strips_nul_bytes() -> None:
@@ -43,9 +45,6 @@ def test_sanitize_string_preserves_valid_unicode() -> None:
 
 def test_sanitize_string_empty_input() -> None:
     assert sanitize_string("") == ""
-
-
-# ---- sanitize_json_like tests ----
 
 
 def test_sanitize_json_like_handles_plain_string() -> None:
@@ -78,9 +77,6 @@ def test_sanitize_json_like_passes_through_non_strings() -> None:
     assert sanitize_json_like(3.14) == 3.14
     assert sanitize_json_like(True) is True
     assert sanitize_json_like(None) is None
-
-
-# ---- sanitize_document_for_postgres tests ----
 
 
 def test_sanitize_document_for_postgres_removes_nul_bytes() -> None:

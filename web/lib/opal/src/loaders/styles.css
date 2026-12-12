@@ -1,0 +1,146 @@
+@reference "#reference.css";
+
+.opal-shimmer-block {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--background-tint-02);
+  container-type: inline-size;
+}
+
+.opal-shimmer-block::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: max(40px, 40%);
+  background-image: linear-gradient(
+    90deg,
+    transparent,
+    var(--background-tint-00) 50%,
+    transparent
+  );
+  will-change: transform;
+  animation: opal-shimmer-slide 3s linear infinite;
+}
+
+.opal-chat-message-loader-bubble .opal-shimmer-block {
+  background-color: var(--background-tint-03);
+}
+
+.opal-sidebar-loader .opal-shimmer-block {
+  background-color: var(--background-tint-03);
+}
+
+.opal-text-loader {
+  width: fit-content;
+  max-width: 100%;
+}
+
+.opal-text-loader[data-truncate] .opal-text-loader-wave {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* A loading select's chosen option (InputSingleSelect with a button
+   trigger) shimmers the same way. Its text is inside an input and cannot be
+   measured, so it takes the variables' defaults. */
+.opal-text-loader-wave,
+.opal-input-single-select[data-trigger="button"]
+  .opal-input[aria-busy]
+  .opal-input-field:not(:placeholder-shown) {
+  color: transparent;
+  background-image:
+    linear-gradient(90deg, transparent, var(--text-04) 50%, transparent),
+    linear-gradient(var(--text-02), var(--text-02));
+  background-size:
+    var(--opal-text-shimmer-band, 40px) 100%,
+    100% 100%;
+  background-repeat: no-repeat;
+  background-position:
+    calc(-1 * var(--opal-text-shimmer-band, 40px)) 0,
+    0 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: opal-text-loader-wave var(--opal-text-shimmer-duration, 3s) linear
+    infinite;
+}
+
+@keyframes opal-text-loader-wave {
+  from {
+    background-position:
+      calc(-1 * var(--opal-text-shimmer-band, 40px)) 0,
+      0 0;
+  }
+  to {
+    background-position:
+      calc(
+          100% + var(--opal-text-shimmer-band, 40px) +
+            var(--opal-text-shimmer-tail, 60px)
+        )
+        0,
+      0 0;
+  }
+}
+
+@keyframes opal-shimmer-slide {
+  0% {
+    translate: -100% 0;
+  }
+  66.6667% {
+    translate: 100cqw 0;
+  }
+  100% {
+    translate: 100cqw 0;
+  }
+}
+
+.opal-text-loader-wave .block {
+  display: inline;
+}
+.opal-text-loader-wave code {
+  color: var(--text-02);
+}
+
+.opal-shimmer-block:dir(rtl)::after,
+.opal-text-loader-wave:dir(rtl),
+.opal-input-single-select[data-trigger="button"]
+  .opal-input[aria-busy]
+  .opal-input-field:not(:placeholder-shown):dir(rtl) {
+  animation-direction: reverse;
+}
+
+/* Forced colours (e.g. Windows High Contrast) drop background images, and
+   the text's glyphs are painted only by its clipped background. Show plain
+   system-coloured text instead. */
+@media (forced-colors: active) {
+  .opal-text-loader-wave,
+  .opal-input-single-select[data-trigger="button"]
+    .opal-input[aria-busy]
+    .opal-input-field:not(:placeholder-shown) {
+    color: CanvasText;
+    background: none;
+    animation: none;
+  }
+}
+
+/* The variant wraps the host, not its ::after: a nested rule cannot match
+   through a pseudo-element parent. */
+.opal-shimmer-block {
+  @variant motion-reduce {
+    &::after {
+      animation: none;
+      display: none;
+    }
+  }
+}
+
+.opal-text-loader-wave,
+.opal-input-single-select[data-trigger="button"]
+  .opal-input[aria-busy]
+  .opal-input-field:not(:placeholder-shown) {
+  @variant motion-reduce {
+    animation: none;
+  }
+}

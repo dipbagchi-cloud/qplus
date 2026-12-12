@@ -10,64 +10,39 @@ Usage:
 import json
 import sys
 
-from sqlalchemy import text
-
-from onyx.db.engine.sql_engine import get_session_with_shared_schema
+from ee.onyx.server.tenants.decommission import delete_tenant_data_plane_records
 from onyx.db.engine.sql_engine import SqlEngine
+from onyx.db.engine.tenant_utils import validate_tenant_id
 
 
 def drop_data_plane_schema(tenant_id: str) -> dict[str, str]:
-    """Drop the PostgreSQL schema for the given tenant."""
+    """Drop the tenant's schema on every shard and delete its catalog rows."""
     print(f"Dropping data plane schema for tenant: {tenant_id}", file=sys.stderr)
+
+    # Validate before touching any database: the id comes from the command line.
+    if not validate_tenant_id(tenant_id):
+        message = f"Invalid tenant_id format: {tenant_id}"
+        print(message, file=sys.stderr)
+        return {"status": "error", "message": message}
 
     SqlEngine.init_engine(pool_size=5, max_overflow=2)
 
     try:
-        with get_session_with_shared_schema() as session:
-            # First, verify the schema exists
-            check_schema_query = text("""
-                SELECT nspname
-                FROM pg_namespace
-                WHERE nspname = :schema_name
-            """)
-
-            result = session.execute(
-                check_schema_query, {"schema_name": tenant_id}
-            ).fetchone()
-
-            if not result:
-                print(f"Schema {tenant_id} does not exist", file=sys.stderr)
-                return {
-                    "status": "not_found",
-                    "message": f"Schema {tenant_id} does not exist",
-                }
-
-            # Drop the schema with CASCADE to remove all objects within it
-            drop_schema_query = text(f'DROP SCHEMA IF EXISTS "{tenant_id}" CASCADE')
-            session.execute(drop_schema_query)
-            session.commit()
-
-            print(f"Successfully dropped schema: {tenant_id}", file=sys.stderr)
-
-            # Delete the tenant mapping from user_tenant_mapping table
-            delete_mapping_query = text("""
-                DELETE FROM user_tenant_mapping
-                WHERE tenant_id = :tenant_id
-                """)
-            session.execute(delete_mapping_query, {"tenant_id": tenant_id})
-            session.commit()
-
-            print(
-                f"Successfully deleted tenant mapping for: {tenant_id}", file=sys.stderr
-            )
-            return {
-                "status": "success",
-                "message": f"Successfully dropped schema: {tenant_id}",
-            }
-
+        dropped_from = delete_tenant_data_plane_records(tenant_id)
     except Exception as e:
         print(f"Failed to drop schema for tenant {tenant_id}: {e}", file=sys.stderr)
         return {"status": "error", "message": str(e)}
+
+    print(f"Successfully deleted tenant mapping for: {tenant_id}", file=sys.stderr)
+    if not dropped_from:
+        return {
+            "status": "not_found",
+            "message": f"Schema {tenant_id} exists on no shard; cleared catalog rows",
+        }
+    return {
+        "status": "success",
+        "message": f"Dropped schema {tenant_id} from: {', '.join(dropped_from)}",
+    }
 
 
 if __name__ == "__main__":

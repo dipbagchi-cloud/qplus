@@ -1,11 +1,9 @@
 import time
-from datetime import datetime
-from datetime import timezone
+from datetime import datetime, timezone
 
 import pytest
 
-from onyx.connectors.models import HierarchyNode
-from onyx.connectors.models import SlimDocument
+from onyx.connectors.models import HierarchyNode, SlimDocument
 from onyx.connectors.slack.connector import SlackConnector
 from tests.daily.connectors.utils import load_all_from_connector
 from tests.utils.secret_names import TestSecret
@@ -15,7 +13,6 @@ PRIVATE_CHANNEL_NAME = "#private-channel"
 PRIVATE_CHANNEL_USERS = [
     "admin@onyx-test.com",
     "test_user_1@onyx-test.com",
-    # user 2 added via a group
     "test_user_2@onyx-test.com",
 ]
 
@@ -40,8 +37,8 @@ def test_load_from_checkpoint_access__public_channel(
     slack_connector: SlackConnector,
 ) -> None:
     """Test that load_from_checkpoint returns correct access information for documents."""
-    if not slack_connector.client:
-        raise RuntimeError("Web client must be defined")
+    if not slack_connector.slack_client:
+        raise RuntimeError("Source operations gateway must be defined")
 
     docs = load_all_from_connector(
         connector=slack_connector,
@@ -50,7 +47,6 @@ def test_load_from_checkpoint_access__public_channel(
         include_permissions=True,
     ).documents
 
-    # We should have at least some documents
     assert len(docs) > 0, "Expected to find at least one document"
 
     for doc in docs:
@@ -79,8 +75,8 @@ def test_load_from_checkpoint_access__private_channel(
     slack_connector: SlackConnector,
 ) -> None:
     """Test that load_from_checkpoint returns correct access information for documents."""
-    if not slack_connector.client:
-        raise RuntimeError("Web client must be defined")
+    if not slack_connector.slack_client:
+        raise RuntimeError("Source operations gateway must be defined")
 
     docs = load_all_from_connector(
         connector=slack_connector,
@@ -89,7 +85,6 @@ def test_load_from_checkpoint_access__private_channel(
         include_permissions=True,
     ).documents
 
-    # We should have at least some documents
     assert len(docs) > 0, "Expected to find at least one document"
 
     for doc in docs:
@@ -120,22 +115,20 @@ def test_slim_documents_access__public_channel(
     start_ts: float | None,
 ) -> None:
     """Test that retrieve_all_slim_docs_perm_sync returns correct access information for slim documents."""
-    if not slack_connector.client:
-        raise RuntimeError("Web client must be defined")
+    if not slack_connector.slack_client:
+        raise RuntimeError("Source operations gateway must be defined")
 
     slim_docs_generator = slack_connector.retrieve_all_slim_docs_perm_sync(
         start=start_ts,
         end=time.time(),
     )
 
-    # Collect all slim documents from the generator
     all_slim_docs: list[SlimDocument] = []
     for slim_doc_batch in slim_docs_generator:
         all_slim_docs.extend(
             [doc for doc in slim_doc_batch if not isinstance(doc, HierarchyNode)]
         )
 
-    # We should have at least some slim documents
     assert len(all_slim_docs) > 0, "Expected to find at least one slim document"
 
     for slim_doc in all_slim_docs:
@@ -156,22 +149,20 @@ def test_slim_documents_access__private_channel(
     slack_connector: SlackConnector,
 ) -> None:
     """Test that retrieve_all_slim_docs_perm_sync returns correct access information for slim documents."""
-    if not slack_connector.client:
-        raise RuntimeError("Web client must be defined")
+    if not slack_connector.slack_client:
+        raise RuntimeError("Source operations gateway must be defined")
 
     slim_docs_generator = slack_connector.retrieve_all_slim_docs_perm_sync(
         start=None,
         end=time.time(),
     )
 
-    # Collect all slim documents from the generator
     all_slim_docs: list[SlimDocument] = []
     for slim_doc_batch in slim_docs_generator:
         all_slim_docs.extend(
             [doc for doc in slim_doc_batch if not isinstance(doc, HierarchyNode)]
         )
 
-    # We should have at least some slim documents
     assert len(all_slim_docs) > 0, "Expected to find at least one slim document"
 
     for slim_doc in all_slim_docs:

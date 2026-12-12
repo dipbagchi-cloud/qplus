@@ -5,9 +5,11 @@ from unittest.mock import patch
 import openpyxl
 from openpyxl.worksheet.worksheet import Worksheet
 
-from onyx.file_processing.extract_file_text import _sheet_to_csv
-from onyx.file_processing.extract_file_text import xlsx_sheet_extraction
-from onyx.file_processing.extract_file_text import xlsx_to_text
+from onyx.file_processing.extract_file_text import (
+    _sheet_to_csv,
+    xlsx_sheet_extraction,
+    xlsx_to_text,
+)
 
 
 def _make_xlsx(sheets: dict[str, list[list[str]]]) -> io.BytesIO:
@@ -26,6 +28,22 @@ def _make_xlsx(sheets: dict[str, list[list[str]]]) -> io.BytesIO:
 
 
 class TestXlsxToText:
+    def test_formula_strings_are_not_indexed(self) -> None:
+        # Workbooks are read with data_only=True: cached calculated values are
+        # extracted instead of formula source. A cell whose formula was never
+        # evaluated by a spreadsheet app has no cached value and is omitted —
+        # the accepted tradeoff for not indexing raw "=SUM(...)" strings.
+        wb = openpyxl.Workbook()
+        ws = cast(Worksheet, wb.active)
+        ws.append(["Total", "=SUM(B2:B10)"])
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+
+        result = xlsx_to_text(buf)
+        assert "=SUM" not in result
+        assert "Total" in result
+
     def test_single_sheet_basic(self) -> None:
         xlsx = _make_xlsx(
             {
@@ -53,7 +71,6 @@ class TestXlsxToText:
             }
         )
         result = xlsx_to_text(xlsx)
-        # TEXT_SECTION_SEPARATOR is "\n\n"
         assert "\n\n" in result
         parts = result.split("\n\n")
         assert any("a" in p for p in parts)
@@ -126,7 +143,6 @@ class TestXlsxToText:
         # Each row should have 4 fields (a + 2 empty + b), not 5
         # csv format: a,,,b (3 commas = 4 fields)
         first_line = lines[0].strip()
-        # Count commas to verify column reduction
         assert first_line.count(",") == 3
 
     def test_short_empty_runs_kept(self) -> None:
@@ -389,7 +405,6 @@ class TestXlsxSheetExtraction:
         # Order preserved from workbook sheet order
         titles = [title for _csv, title in sheets]
         assert titles == ["Revenue", "Expenses"]
-        # Content present in the right tuple
         revenue_csv, _ = sheets[0]
         expenses_csv, _ = sheets[1]
         assert "Month" in revenue_csv

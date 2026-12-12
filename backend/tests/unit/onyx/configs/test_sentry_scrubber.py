@@ -12,8 +12,7 @@ from unittest.mock import patch
 from sentry_sdk.scrubber import EventScrubber
 from sentry_sdk.utils import AnnotatedValue
 
-from onyx.configs.sentry import build_event_scrubber
-from onyx.configs.sentry import init_sentry
+from onyx.configs.sentry import build_event_scrubber, init_sentry
 
 
 def _frame_event(frame_vars: dict) -> dict:
@@ -42,7 +41,6 @@ def test_scrubber_redacts_nested_hyphenated_api_key_header() -> None:
     # not left as the secret) — pinning the type catches either regression cleanly
     assert "x-api-key" in headers
     assert isinstance(headers["x-api-key"], AnnotatedValue)
-    # non-sensitive context is retained for debugging
     assert headers["content-type"] == "application/json"
     assert _frame_vars(event)["model"] == "claude-sonnet-4-6"
 

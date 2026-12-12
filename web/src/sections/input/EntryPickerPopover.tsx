@@ -9,25 +9,36 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { Popover, Text } from "@opal/components";
-import LineItem from "@/refresh-components/buttons/LineItem";
+import { useTranslations } from "next-intl";
+import { LineItemButton, Popover, Text } from "@opal/components";
 import {
-  filterPickerSections,
   flattenSections,
-  type PickerApp,
+  pickerEntryKey,
   type PickerEntry,
   type PickerSections,
 } from "@/lib/skills/picker";
-import { getAppTypeLogo } from "@/app/craft/v1/apps/registry";
-import { cn } from "@opal/utils";
+import { integrationLogo } from "@/sections/integrations/integrationLogo";
+import { SvgSettings } from "@opal/icons";
+import type { IconFunctionComponent, RichStr } from "@opal/types";
 
 interface EntryPickerPopoverProps {
   open: boolean;
   anchorRect: DOMRect | null;
+  /** The typed query; a change highlights the first row again. */
   query: string;
+  /** The entries to show, already filtered by the caller; never empty while
+   * open. */
   sections: PickerSections;
   onSelect: (entry: PickerEntry) => void;
-  onClose: () => void;
+  /** Esc: hides the picker until its trigger is deleted. */
+  onEscape: () => void;
+  /** Any other close, such as a pointer down outside the menu, including in
+   * the input: ends the session without hiding the word. */
+  onDismiss: () => void;
+  /** The character that opened the picker; rows show it before the name. */
+  trigger: string;
+  /** A last row that opens the page where the user manages skills. */
+  onManageSkills?: () => void;
 }
 
 function EntryPickerPopover({
@@ -36,16 +47,16 @@ function EntryPickerPopover({
   query,
   sections,
   onSelect,
-  onClose,
+  onEscape,
+  onDismiss,
+  trigger,
+  onManageSkills,
 }: EntryPickerPopoverProps) {
+  const t = useTranslations("chat.input");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
-  const filtered = useMemo(
-    () => filterPickerSections(sections, query),
-    [sections, query]
-  );
-  const flatEntries = useMemo(() => flattenSections(filtered), [filtered]);
+  const flatEntries = useMemo(() => flattenSections(sections), [sections]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -53,11 +64,13 @@ function EntryPickerPopover({
 
   // SWR may revalidate while open and shrink the row count; clamp so Enter
   // doesn't silently fall back to a different row than the one highlighted.
+  // The Manage skills footer takes the index after the last entry.
+  const rowCount = flatEntries.length + (onManageSkills ? 1 : 0);
+  const footerIndex = onManageSkills ? flatEntries.length : null;
+
   useEffect(() => {
-    setSelectedIndex((i) =>
-      flatEntries.length === 0 ? 0 : Math.min(i, flatEntries.length - 1)
-    );
-  }, [flatEntries.length]);
+    setSelectedIndex((i) => (rowCount === 0 ? 0 : Math.min(i, rowCount - 1)));
+  }, [rowCount]);
 
   useEffect(() => {
     if (!open) return;
@@ -73,23 +86,21 @@ function EntryPickerPopover({
     if (!open) return;
 
     function handleKeyDown(e: KeyboardEvent) {
+      if (e.isComposing) return;
       if (e.key === "ArrowDown") {
         e.preventDefault();
         e.stopPropagation();
-        if (flatEntries.length === 0) return;
-        setSelectedIndex((i) => (i + 1) % flatEntries.length);
+        setSelectedIndex((i) => (i + 1) % rowCount);
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
         e.stopPropagation();
-        if (flatEntries.length === 0) return;
-        setSelectedIndex(
-          (i) => (i - 1 + flatEntries.length) % flatEntries.length
-        );
+        setSelectedIndex((i) => (i - 1 + rowCount) % rowCount);
       } else if (e.key === "Enter" || e.key === "Tab") {
         e.preventDefault();
         e.stopPropagation();
-        if (flatEntries.length === 0) {
-          onClose();
+        if (selectedIndex === footerIndex && onManageSkills) {
+          onDismiss();
+          onManageSkills();
           return;
         }
         const entry = flatEntries[selectedIndex] ?? flatEntries[0];
@@ -97,18 +108,28 @@ function EntryPickerPopover({
       } else if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        onClose();
+        onEscape();
       }
     }
 
     document.addEventListener("keydown", handleKeyDown, true);
     return () => document.removeEventListener("keydown", handleKeyDown, true);
-  }, [open, flatEntries, selectedIndex, onSelect, onClose]);
+  }, [
+    open,
+    flatEntries,
+    rowCount,
+    footerIndex,
+    selectedIndex,
+    onSelect,
+    onEscape,
+    onDismiss,
+    onManageSkills,
+  ]);
 
   if (!anchorRect) return null;
 
   // `position: fixed` is containing-block-relative under a transformed
-  // ancestor (Storybook docs view, some app shells), so portal to body to
+  // ancestor (some app shells), so portal to body to
   // keep the anchor's coords viewport-relative.
   if (typeof document === "undefined") return null;
 
@@ -116,7 +137,7 @@ function EntryPickerPopover({
     <Popover
       open={open}
       onOpenChange={(next) => {
-        if (!next) onClose();
+        if (!next) onDismiss();
       }}
     >
       <Popover.Anchor asChild>
@@ -135,18 +156,44 @@ function EntryPickerPopover({
       <Popover.Content
         side="top"
         align="start"
-        width="xl"
+        width={70}
         onOpenAutoFocus={(e) => e.preventDefault()}
+        onEscapeKeyDown={(e) => e.preventDefault()}
         data-testid="skill-picker-popover"
-        aria-label="Skill picker"
+        aria-label={t("entryPickerPopover.content.ariaLabel")}
       >
-        <Popover.Menu scrollContainerRef={scrollContainerRef}>
+        <Popover.Menu
+          scrollContainerRef={scrollContainerRef}
+          footer={
+            onManageSkills ? (
+              <LineItemButton
+                icon={SvgSettings}
+                title={t("entryPickerPopover.manageSkills.label")}
+                state={selectedIndex === footerIndex ? "selected" : "empty"}
+                selectVariant="select-heavy"
+                data-row-index={footerIndex ?? undefined}
+                onMouseEnter={() => {
+                  if (footerIndex !== null) setSelectedIndex(footerIndex);
+                }}
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                  onDismiss();
+                  onManageSkills();
+                }}
+              />
+            ) : undefined
+          }
+        >
           {buildMenuChildren({
-            filtered,
-            flatEntries,
+            sections,
             selectedIndex,
             onSelect,
             onHover: setSelectedIndex,
+            trigger,
+            groupLabels: {
+              skills: t("entryPickerPopover.skillsGroup.label"),
+              integrations: t("entryPickerPopover.integrationsGroup.label"),
+            },
           })}
         </Popover.Menu>
       </Popover.Content>
@@ -156,71 +203,79 @@ function EntryPickerPopover({
 }
 
 interface BuildMenuChildrenArgs {
-  filtered: PickerSections;
-  flatEntries: PickerEntry[];
+  sections: PickerSections;
   selectedIndex: number;
   onSelect: (entry: PickerEntry) => void;
   onHover: (idx: number) => void;
+  trigger: string;
+  /** Translated copy: this helper is not a component, so it cannot call `t`. */
+  groupLabels: { skills: string; integrations: string };
 }
 
-// `Popover.Menu` renders a literal `null` between children as a divider.
 function buildMenuChildren({
-  filtered,
-  flatEntries,
+  sections,
   selectedIndex,
   onSelect,
   onHover,
+  trigger,
+  groupLabels,
 }: BuildMenuChildrenArgs): ReactNode[] {
-  if (flatEntries.length === 0) {
-    return [
-      <div key="empty" className="p-2">
-        <Text font="secondary-body" color="text-03">
-          No matching skills
-        </Text>
-      </div>,
-    ];
-  }
+  // Groups must stay in `flattenSections` order — keyboard nav indexes into that
+  // flat list, so a running index is what keeps the two aligned.
+  const groups: { key: string; label: string; entries: PickerEntry[] }[] = [
+    { key: "skills", label: groupLabels.skills, entries: sections.skills },
+    {
+      key: "integrations",
+      label: groupLabels.integrations,
+      entries: sections.integrations,
+    },
+  ];
 
-  const skillsCount = filtered.skills.length;
   const children: ReactNode[] = [];
+  let idx = 0;
 
-  flatEntries.forEach((entry, idx) => {
-    if (idx === 0 && skillsCount > 0) {
-      children.push(<SectionHeader key="skills-header" label="Skills" />);
-    }
-    if (idx === skillsCount && filtered.apps.length > 0) {
-      if (skillsCount > 0) children.push(null);
-      children.push(<SectionHeader key="apps-header" label="Apps" />);
-    }
-    const selected = idx === selectedIndex;
+  for (const group of groups) {
+    if (group.entries.length === 0) continue;
+    if (children.length > 0) children.push(null);
     children.push(
-      entry.kind === "app" ? (
-        <AppRow
-          key={`app-${entry.slug}`}
-          app={entry}
-          selected={selected}
-          onHover={() => onHover(idx)}
-          onPick={() => onSelect(entry)}
-          rowIndex={idx}
-        />
-      ) : (
-        <SkillRow
-          key={`skill-${entry.slug}`}
-          slug={entry.slug}
-          description={entry.description}
-          selected={selected}
-          onHover={() => onHover(idx)}
-          onPick={() => onSelect(entry)}
-          rowIndex={idx}
-        />
-      )
+      <SectionHeader key={`${group.key}-header`} label={group.label} />
     );
-  });
+    for (const entry of group.entries) {
+      const rowProps = {
+        selected: idx === selectedIndex,
+        onHover: () => onHover(idx),
+        onPick: () => onSelect(entry),
+        rowIndex: idx,
+      };
+      children.push(
+        entry.kind === "skill" ? (
+          <EntryRow
+            key={pickerEntryKey(entry)}
+            {...rowProps}
+            title={`${trigger}${entry.name}`}
+            description={entry.description}
+            source={entry.source ?? null}
+            testId={`skill-picker-row-${entry.name}`}
+          />
+        ) : (
+          <EntryRow
+            key={pickerEntryKey(entry)}
+            {...rowProps}
+            icon={integrationLogo(entry.integration)}
+            title={`${trigger}${entry.integration.name}`}
+            description={entry.integration.description}
+            testId={`integration-picker-row-${entry.integration.id}`}
+          />
+        )
+      );
+      idx += 1;
+    }
+  }
 
   return children;
 }
 
-function SectionHeader({ label }: { label: string }) {
+function SectionHeader({ label }: { label: string | RichStr }) {
   return (
     <div className="px-2 pt-1 pb-0.5">
       <Text font="secondary-action" color="text-03">
@@ -230,87 +285,62 @@ function SectionHeader({ label }: { label: string }) {
   );
 }
 
-interface SkillRowProps {
-  slug: string;
-  description: string;
+interface EntryRowProps {
+  title: string | RichStr;
+  description: string | RichStr | null;
+  /** An integration's logo; a skill row has none. */
+  icon?: IconFunctionComponent;
+  /** A skill's source display name, shown at the row's end. */
+  source?: string | RichStr | null;
+  testId: string;
   selected: boolean;
   onHover: () => void;
   onPick: () => void;
   rowIndex: number;
 }
 
-function SkillRow({
-  slug,
+function EntryRow({
+  title,
   description,
+  icon,
+  source,
+  testId,
   selected,
   onHover,
   onPick,
   rowIndex,
-}: SkillRowProps) {
+}: EntryRowProps) {
   return (
     <div className="cursor-pointer">
-      <LineItem
-        interactive={false}
-        selected={selected}
-        emphasized={selected}
-        description={description}
-        onMouseEnter={onHover}
-        onMouseDown={(e) => {
-          e.preventDefault();
-          onPick();
-        }}
-        data-row-index={rowIndex}
-        data-testid={`skill-picker-row-${slug}`}
-      >
-        {`/${slug}`}
-      </LineItem>
-    </div>
-  );
-}
-
-interface AppRowProps {
-  app: PickerApp;
-  selected: boolean;
-  onHover: () => void;
-  onPick: () => void;
-  rowIndex: number;
-}
-
-function AppRow({ app, selected, onHover, onPick, rowIndex }: AppRowProps) {
-  const Logo = getAppTypeLogo(app.appType);
-  const unauth = !app.authenticated;
-  return (
-    <div className="cursor-pointer">
-      <LineItem
-        interactive={false}
-        selected={selected}
-        emphasized={selected}
-        description={app.description}
+      <LineItemButton
+        font="main-ui-action"
+        presentational
+        icon={icon}
+        title={title}
+        titleMaxLines={1}
+        state={selected ? "selected" : "empty"}
+        selectVariant="select-heavy"
+        description={description ?? undefined}
+        descriptionMaxLines={1}
         onMouseEnter={onHover}
         onMouseDown={(e) => {
           e.preventDefault();
           onPick();
         }}
         rightChildren={
-          unauth ? (
-            <Text font="secondary-action" color="text-03" nowrap>
-              Connect
+          source ? (
+            <Text
+              font="secondary-body"
+              color="text-03"
+              wordWrap="whitespace-nowrap"
+            >
+              {source}
             </Text>
           ) : undefined
         }
         data-row-index={rowIndex}
-        data-testid={`skill-picker-row-${app.slug}`}
-      >
-        <span
-          className={cn(
-            "inline-flex items-center gap-2",
-            unauth && "opacity-50"
-          )}
-        >
-          <Logo className="h-4 w-4 shrink-0" />
-          <span>{`/${app.slug}`}</span>
-        </span>
-      </LineItem>
+        data-testid={testId}
+      />
     </div>
   );
 }

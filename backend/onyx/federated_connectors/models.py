@@ -1,10 +1,7 @@
 from datetime import datetime
-from typing import Any
-from typing import Dict
-from typing import Optional
+from typing import Any, Dict, Optional
 
-from pydantic import BaseModel
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 
 class FieldSpec(BaseModel):
@@ -57,7 +54,6 @@ class OAuthResult(BaseModel):
         default=None, description="Refresh token if applicable"
     )
 
-    # Additional fields that might be useful
     team: Optional[Dict[str, Any]] = Field(
         default=None, description="Team/workspace information"
     )

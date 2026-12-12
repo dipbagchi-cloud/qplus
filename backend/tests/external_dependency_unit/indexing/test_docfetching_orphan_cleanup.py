@@ -23,8 +23,7 @@ depends on JSONB metadata filtering and the file_store client is what
 actually deletes blob + FileRecord together.
 """
 
-from collections.abc import Generator
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from io import BytesIO
 from typing import Any
 from unittest.mock import MagicMock
@@ -34,34 +33,25 @@ import pytest
 from sqlalchemy.orm import Session
 
 from onyx.background.indexing.run_docfetching import run_docfetching_entrypoint
-from onyx.configs.constants import DocumentSource
-from onyx.configs.constants import FileOrigin
+from onyx.configs.constants import DocumentSource, FileOrigin
 from onyx.connectors import factory as connector_factory
 from onyx.connectors.factory import instantiate_connector
 from onyx.connectors.interfaces import LoadConnector
-from onyx.connectors.models import Document
-from onyx.connectors.models import HierarchyNode
-from onyx.connectors.models import InputType
-from onyx.connectors.models import TextSection
-from onyx.db.enums import EmbeddingPrecision
-from onyx.db.enums import IndexingStatus
-from onyx.db.enums import IndexModelStatus
+from onyx.connectors.models import Document, HierarchyNode, InputType, TextSection
+from onyx.db.enums import IndexingStatus, IndexModelStatus
 from onyx.db.file_record import get_filerecord_by_file_id_optional
-from onyx.db.models import Credential
-from onyx.db.models import FileRecord
-from onyx.db.models import IndexAttempt
-from onyx.db.models import SearchSettings
+from onyx.db.models import Credential, FileRecord, IndexAttempt, SearchSettings
 from onyx.file_store.file_store import get_default_file_store
-from onyx.file_store.staging import build_raw_file_callback
-from onyx.file_store.staging import cleanup_staged_files_for_attempt
-from onyx.file_store.staging import reap_prior_attempt_staged_files
-from tests.external_dependency_unit.constants import TEST_TENANT_ID
-from tests.external_dependency_unit.indexing_helpers import cleanup_cc_pair
-from tests.external_dependency_unit.indexing_helpers import make_cc_pair
-
-# ---------------------------------------------------------------------------
-# Mock connector that stages a file, yields a doc, then crashes
-# ---------------------------------------------------------------------------
+from onyx.file_store.staging import (
+    build_raw_file_callback,
+    cleanup_staged_files_for_attempt,
+    reap_prior_attempt_staged_files,
+)
+from shared_configs.configs import POSTGRES_DEFAULT_SCHEMA_STANDARD_VALUE
+from tests.external_dependency_unit.indexing_helpers import (
+    cleanup_cc_pair,
+    make_cc_pair,
+)
 
 
 class MockCrashingConnector(LoadConnector):
@@ -88,7 +78,6 @@ class MockCrashingConnector(LoadConnector):
         self.payload = payload
         self.doc_id = doc_id
         self.raise_after_first = raise_after_first
-        # Populated when the generator runs. Tests assert on this.
         self.staged_file_id: str | None = None
 
     def load_credentials(
@@ -119,11 +108,6 @@ class MockCrashingConnector(LoadConnector):
             raise RuntimeError("simulated connector crash mid-batch")
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
 def _count_staging_files_for_attempt(attempt_id: int, db_session: Session) -> int:
     db_session.expire_all()
     return (
@@ -134,11 +118,6 @@ def _count_staging_files_for_attempt(attempt_id: int, db_session: Session) -> in
         )
         .count()
     )
-
-
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -153,9 +132,9 @@ def tenant_and_cc_pair_ids(
     synthetic id is sufficient and avoids seeding a full cc_pair just to
     satisfy schema constraints the test doesn't exercise.
     """
-    from tests.external_dependency_unit.constants import TEST_TENANT_ID
+    from shared_configs.configs import POSTGRES_DEFAULT_SCHEMA_STANDARD_VALUE
 
-    return TEST_TENANT_ID, abs(hash(uuid4().hex)) % 10_000_000
+    return POSTGRES_DEFAULT_SCHEMA_STANDARD_VALUE, abs(hash(uuid4().hex)) % 10_000_000
 
 
 @pytest.fixture
@@ -180,11 +159,6 @@ def file_cleanup(
                 store.delete_file(fid, error_on_missing=False)
             except Exception:
                 pass
-
-
-# ---------------------------------------------------------------------------
-# Tests
-# ---------------------------------------------------------------------------
 
 
 def test_run_one_crashes_after_staging_then_run_two_cleans_up(
@@ -220,15 +194,11 @@ def test_run_one_crashes_after_staging_then_run_two_cleans_up(
     assert connector.staged_file_id is not None
     file_cleanup.append(connector.staged_file_id)
 
-    # Pre-check: the staged file exists with STAGING origin.
     record = get_filerecord_by_file_id_optional(
         file_id=connector.staged_file_id, db_session=db_session
     )
     assert record is not None
     assert record.file_origin == FileOrigin.INDEXING_STAGING
-    # The JSONB metadata carrying attempt_id is verified implicitly by the
-    # sweep below: if it weren't tagged correctly, the metadata-filtered
-    # query inside `reap_prior_attempt_staged_files` wouldn't match.
 
     # === Run 2: start-of-run sweep runs before any fetching ===
     run_2_attempt_id = 1002
@@ -236,7 +206,6 @@ def test_run_one_crashes_after_staging_then_run_two_cleans_up(
         current_attempt_id=run_2_attempt_id,
         cc_pair_id=cc_pair_id,
         tenant_id=tenant_id,
-        db_session=db_session,
     )
 
     # The orphan from run 1 is gone — blob + FileRecord both deleted.
@@ -283,8 +252,6 @@ def test_attempt_end_cleanup_wipes_staged_files(
     assert connector.staged_file_id is not None
     file_cleanup.append(connector.staged_file_id)
 
-    # Simulate the completion-path cleanup (what `check_indexing_completion`
-    # calls once every docprocessing batch has finished).
     cleanup_staged_files_for_attempt(index_attempt_id=attempt_id, db_session=db_session)
 
     assert (
@@ -321,7 +288,6 @@ def test_run_two_sweep_does_not_touch_current_attempts_files(
         current_attempt_id=current_attempt,
         cc_pair_id=cc_pair_id,
         tenant_id=tenant_id,
-        db_session=db_session,
     )
 
     assert reaped == 0
@@ -366,7 +332,6 @@ def test_run_two_sweep_scoped_to_cc_pair(
         current_attempt_id=4002,
         cc_pair_id=cc_pair_id,
         tenant_id=tenant_id,
-        db_session=db_session,
     )
 
     assert (
@@ -454,8 +419,6 @@ def test_real_factory_path_with_injected_mock_connector(
     connector.doc_id = f"doc-{uuid4().hex[:8]}"
     connector.raise_after_first = True
 
-    # Drive the connector, let it crash, then run the completion-path
-    # cleanup directly.
     with pytest.raises(RuntimeError, match="simulated connector crash"):
         for _ in connector.load_from_state():
             pass
@@ -474,7 +437,6 @@ def test_real_factory_path_with_injected_mock_connector(
         is None
     )
 
-    # Clean up the seeded Credential.
     db_session.delete(credential)
     db_session.commit()
 
@@ -540,7 +502,6 @@ def test_run_docfetching_entrypoint_leaves_crash_orphans_for_next_sweep(
             passage_prefix="",
             status=IndexModelStatus.PRESENT,
             index_name=f"test_index_{uuid4().hex[:8]}",
-            embedding_precision=EmbeddingPrecision.FLOAT,
         )
         db_session.add(search_settings)
         db_session.commit()
@@ -567,12 +528,10 @@ def test_run_docfetching_entrypoint_leaves_crash_orphans_for_next_sweep(
             run_docfetching_entrypoint(
                 app=mock_app,
                 index_attempt_id=attempt_id,
-                tenant_id=TEST_TENANT_ID,
+                tenant_id=POSTGRES_DEFAULT_SCHEMA_STANDARD_VALUE,
                 connector_credential_pair_id=cc_pair.id,
             )
 
-        # The factory created exactly one connector instance and the real
-        # raw_file_callback flowed into it — confirm a file was staged.
         assert len(created_instances) == 1
         staged_file_id = created_instances[0].staged_file_id
         assert staged_file_id is not None, (
@@ -597,8 +556,7 @@ def test_run_docfetching_entrypoint_leaves_crash_orphans_for_next_sweep(
         reaped = reap_prior_attempt_staged_files(
             current_attempt_id=attempt_id + 1,
             cc_pair_id=cc_pair.id,
-            tenant_id=TEST_TENANT_ID,
-            db_session=db_session,
+            tenant_id=POSTGRES_DEFAULT_SCHEMA_STANDARD_VALUE,
         )
         assert reaped == 1
         assert (
@@ -637,7 +595,6 @@ def test_attempt_end_cleanup_leaves_promoted_files_alone(
         tenant_id=tenant_id,
     )
 
-    # File 1: staged but not promoted → should be reaped.
     orphan_id = callback(BytesIO(b"orphan"), "application/octet-stream")
     file_cleanup.append(orphan_id)
 
@@ -660,7 +617,6 @@ def test_attempt_end_cleanup_leaves_promoted_files_alone(
         get_filerecord_by_file_id_optional(file_id=orphan_id, db_session=db_session)
         is None
     )
-    # Promoted file untouched.
     survivor = get_filerecord_by_file_id_optional(
         file_id=promoted_id, db_session=db_session
     )

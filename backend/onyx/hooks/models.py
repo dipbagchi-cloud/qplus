@@ -1,23 +1,12 @@
 from datetime import datetime
 from enum import Enum
-from typing import Annotated
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel
-from pydantic import Field
-from pydantic import field_validator
-from pydantic import model_validator
-from pydantic import SecretStr
+from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 
-from onyx.db.enums import HookFailStrategy
-from onyx.db.enums import HookPoint
+from onyx.db.enums import HookFailStrategy, HookPoint
 
 NonEmptySecretStr = Annotated[SecretStr, Field(min_length=1)]
-
-
-# ---------------------------------------------------------------------------
-# Request models
-# ---------------------------------------------------------------------------
 
 
 class HookCreateRequest(BaseModel):
@@ -25,10 +14,8 @@ class HookCreateRequest(BaseModel):
     hook_point: HookPoint
     endpoint_url: str = Field(min_length=1)
     api_key: NonEmptySecretStr | None = None
-    fail_strategy: HookFailStrategy | None = None  # if None, uses HookPointSpec default
-    timeout_seconds: float | None = Field(
-        default=None, gt=0
-    )  # if None, uses HookPointSpec default
+    fail_strategy: HookFailStrategy | None = None
+    timeout_seconds: float | None = Field(default=None, gt=0)
 
     @field_validator("name", "endpoint_url")
     @classmethod
@@ -67,11 +54,6 @@ class HookUpdateRequest(BaseModel):
         return self
 
 
-# ---------------------------------------------------------------------------
-# Response models
-# ---------------------------------------------------------------------------
-
-
 class HookPointMetaResponse(BaseModel):
     hook_point: HookPoint
     display_name: str
@@ -91,10 +73,9 @@ class HookResponse(BaseModel):
     # Nullable to match the DB column — endpoint_url is required on creation but
     # future hook point types may not use an external endpoint (e.g. built-in handlers).
     endpoint_url: str | None
-    # Partially-masked API key (e.g. "abcd••••••••wxyz"), or None if no key is set.
     api_key_masked: str | None
     fail_strategy: HookFailStrategy
-    timeout_seconds: float  # always resolved — None from request is replaced with spec default before DB write
+    timeout_seconds: float
     is_active: bool
     is_reachable: bool | None
     creator_email: str | None
@@ -103,12 +84,10 @@ class HookResponse(BaseModel):
 
 
 class HookValidateStatus(str, Enum):
-    passed = "passed"  # server responded (any status except 401/403)
-    auth_failed = "auth_failed"  # server responded with 401 or 403
-    timeout = (
-        "timeout"  # TCP connected, but read/write timed out (server exists but slow)
-    )
-    cannot_connect = "cannot_connect"  # could not connect to the server
+    passed = "passed"
+    auth_failed = "auth_failed"
+    timeout = "timeout"
+    cannot_connect = "cannot_connect"
 
 
 class HookValidateResponse(BaseModel):

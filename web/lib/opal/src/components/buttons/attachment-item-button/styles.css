@@ -1,0 +1,35 @@
+@reference "#reference.css";
+
+.opal-attachment-item-button {
+  @apply flex w-full min-w-0 flex-row items-center justify-between gap-2 p-1;
+}
+
+.opal-attachment-item-button-title {
+  @apply flex min-w-0 flex-row items-center gap-2;
+}
+
+.opal-attachment-item-button-tile {
+  @apply flex shrink-0 items-center justify-center overflow-hidden;
+  height: var(--spacing-block-36);
+  width: var(--spacing-block-36);
+  background-color: var(--background-tint-01);
+  border-radius: var(--radius-08);
+}
+
+.opal-attachment-item-button-icon {
+  @apply h-4 w-4;
+  stroke: var(--interactive-foreground-icon, var(--text-02));
+}
+
+.opal-attachment-item-button-image {
+  @apply h-full w-full object-cover;
+}
+
+.opal-attachment-item-button-center {
+  @apply min-w-0 flex-1;
+}
+
+.opal-attachment-item-button-action {
+  @apply flex shrink-0 flex-row items-center justify-center gap-2 self-stretch;
+  min-width: var(--spacing-block-36);
+}

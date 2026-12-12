@@ -20,16 +20,14 @@ from onyx.configs.constants import FileOrigin
 from onyx.connectors.models import IndexAttemptMetadata
 from onyx.db.models import ConnectorCredentialPair
 from onyx.indexing.indexing_pipeline import index_doc_batch_prepare
-from tests.external_dependency_unit.indexing_helpers import cleanup_cc_pair
-from tests.external_dependency_unit.indexing_helpers import get_doc_row
-from tests.external_dependency_unit.indexing_helpers import get_filerecord
-from tests.external_dependency_unit.indexing_helpers import make_cc_pair
-from tests.external_dependency_unit.indexing_helpers import make_doc
-from tests.external_dependency_unit.indexing_helpers import stage_file
-
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
+from tests.external_dependency_unit.indexing_helpers import (
+    cleanup_cc_pair,
+    get_doc_row,
+    get_filerecord,
+    make_cc_pair,
+    make_doc,
+    stage_file,
+)
 
 
 @pytest.fixture
@@ -53,11 +51,6 @@ def attempt_metadata(cc_pair: ConnectorCredentialPair) -> IndexAttemptMetadata:
         attempt_id=None,
         request_id="test-request",
     )
-
-
-# ---------------------------------------------------------------------------
-# Tests
-# ---------------------------------------------------------------------------
 
 
 class TestNewDocuments:
@@ -158,7 +151,6 @@ class TestExistingDocuments:
         )
         db_session.commit()
 
-        # Re-fetch produces a new staged file_id for the same doc.
         new_file_id = stage_file(content=b"new bytes")
         doc_v2 = make_doc(doc.id, file_id=new_file_id)
 
@@ -177,7 +169,6 @@ class TestExistingDocuments:
         assert new_record is not None
         assert new_record.file_origin == FileOrigin.CONNECTOR
 
-        # Old file_record + S3 object are gone.
         assert get_filerecord(db_session, old_file_id) is None
 
     def test_clearing_file_id_deletes_old_and_nulls_column(
@@ -220,7 +211,6 @@ class TestBatchHandling:
         db_session: Session,
         attempt_metadata: IndexAttemptMetadata,
     ) -> None:
-        # Pre-seed an existing doc with a file_id we'll swap.
         existing_old_id = stage_file(content=b"existing-old")
         existing_doc = make_doc(f"doc-{uuid4().hex[:8]}", file_id=existing_old_id)
         index_doc_batch_prepare(
@@ -247,7 +237,6 @@ class TestBatchHandling:
         )
         db_session.commit()
 
-        # Existing doc was swapped: old file gone, new file promoted.
         existing_row = get_doc_row(db_session, existing_doc.id)
         assert existing_row is not None and existing_row.file_id == swap_new_id
         assert get_filerecord(db_session, existing_old_id) is None
@@ -255,7 +244,6 @@ class TestBatchHandling:
         assert swap_record is not None
         assert swap_record.file_origin == FileOrigin.CONNECTOR
 
-        # New doc with file_id: row exists, file promoted.
         new_with_row = get_doc_row(db_session, new_with.id)
         assert new_with_row is not None and new_with_row.file_id == new_with_file_id
         new_with_record = get_filerecord(db_session, new_with_file_id)

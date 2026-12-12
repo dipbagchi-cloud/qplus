@@ -1,17 +1,15 @@
 """Tests for Slack bot gating and seat limit enforcement."""
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from typing import Any
-from unittest.mock import MagicMock
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
+from onyx.db.enums import AccountType
+from onyx.error_handling.error_codes import OnyxErrorCode
+from onyx.error_handling.exceptions import OnyxError
 from onyx.server.settings.models import ApplicationStatus
-
-# ---------------------------------------------------------------------------
-# Shared helpers
-# ---------------------------------------------------------------------------
 
 _HANDLE_MSG = "onyx.onyxbot.slack.handlers.handle_message"
 _LISTENER = "onyx.onyxbot.slack.listener"
@@ -47,15 +45,16 @@ def _make_license_metadata(
 def _ee_side_effect(
     is_gated: bool = False,
     metadata: Any = None,
-) -> list:
-    """Build fetch_ee_implementation_or_noop side_effect for gating tests.
-
-    Returns callables for: [is_tenant_gated, get_cached_license_metadata].
-    """
-    return [
-        lambda *_a, **_kw: is_gated,
-        lambda *_a, **_kw: metadata,
-    ]
+    read_only: bool = False,
+) -> Callable[[str, str, Any], Callable[..., Any]]:
+    """Build fetch_ee_implementation_or_noop side_effect for gating tests: the
+    implementation each looked-up function name resolves to."""
+    impls: dict[str, Callable[..., Any]] = {
+        "is_tenant_gated": lambda *_a, **_kw: is_gated,
+        "get_cached_license_metadata": lambda *_a, **_kw: metadata,
+        "is_tenant_read_only": lambda *_a, **_kw: read_only,
+    }
+    return lambda _module, name, _default: impls[name]
 
 
 def _make_message_info(email: str = "user@test.com") -> MagicMock:
@@ -80,9 +79,28 @@ def _make_channel_config() -> MagicMock:
     return config
 
 
-# ---------------------------------------------------------------------------
-# _check_tenant_gated
-# ---------------------------------------------------------------------------
+def _call_handle_message(
+    email: str = "user@test.com",
+    client: MagicMock | None = None,
+    slack_channel_config: MagicMock | None = None,
+) -> bool:
+    from onyx.onyxbot.slack.handlers.handle_message import handle_message
+
+    return handle_message(
+        message_info=_make_message_info(email),
+        slack_channel_config=slack_channel_config or _make_channel_config(),
+        client=client or MagicMock(),
+        feedback_reminder_id=None,
+    )
+
+
+@pytest.fixture
+def db_session() -> Generator[MagicMock, None, None]:
+    with patch(f"{_HANDLE_MSG}.get_session_with_current_tenant") as mock:
+        session = MagicMock()
+        mock.return_value.__enter__ = MagicMock(return_value=session)
+        mock.return_value.__exit__ = MagicMock(return_value=False)
+        yield session
 
 
 class TestCheckTenantGated:
@@ -92,6 +110,11 @@ class TestCheckTenantGated:
     def _patch_tenant_id(self) -> Any:
         with patch(f"{_LISTENER}.get_current_tenant_id", return_value="public"):
             yield
+
+    @pytest.fixture(autouse=True)
+    def _patch_bot_enabled(self) -> Any:
+        with patch(f"{_LISTENER}._slack_bot_enabled", return_value=True) as mock:
+            yield mock
 
     def _call(
         self,
@@ -127,6 +150,96 @@ class TestCheckTenantGated:
         assert result is True
         mock_respond.assert_called_once()
         assert "subscription has expired" in mock_respond.call_args[1]["text"]
+
+    @patch(f"{_LISTENER}.respond_in_thread_or_channel")
+    @patch(f"{_LISTENER}.fetch_ee_implementation_or_noop")
+    def test_read_only_playground_blocks_with_its_own_notice(
+        self, mock_fetch_ee: MagicMock, mock_respond: MagicMock
+    ) -> None:
+        mock_fetch_ee.side_effect = _ee_side_effect(read_only=True)
+
+        with patch(f"{_LISTENER}.IS_PLAYGROUND", True):
+            result, _ = self._call(
+                mock_fetch_ee, event={"type": "app_mention", "channel": "C1", "ts": "1"}
+            )
+
+        assert result is True
+        mock_respond.assert_called_once()
+        assert "playground trial has ended" in mock_respond.call_args[1]["text"]
+
+    @pytest.mark.parametrize(
+        "event,notified",
+        [
+            ({"type": "app_mention", "channel": "C123", "ts": "1"}, True),
+            (
+                {"type": "message", "channel": "D123", "channel_type": "im", "ts": "1"},
+                True,
+            ),
+            (
+                {
+                    "type": "message",
+                    "channel": "C123",
+                    "channel_type": "channel",
+                    "ts": "1",
+                },
+                False,
+            ),
+        ],
+        ids=["mention", "direct message", "channel chatter"],
+    )
+    @patch(f"{_LISTENER}.respond_in_thread_or_channel")
+    @patch(f"{_LISTENER}.fetch_ee_implementation_or_noop")
+    def test_read_only_notice_only_for_messages_to_the_bot(
+        self,
+        mock_fetch_ee: MagicMock,
+        mock_respond: MagicMock,
+        event: dict,
+        notified: bool,
+    ) -> None:
+        mock_fetch_ee.side_effect = _ee_side_effect(read_only=True)
+
+        with patch(f"{_LISTENER}.IS_PLAYGROUND", True):
+            result, _ = self._call(mock_fetch_ee, event=event)
+
+        assert result is True
+        assert mock_respond.called is notified
+
+    @patch(f"{_LISTENER}.respond_in_thread_or_channel")
+    @patch(f"{_LISTENER}.fetch_ee_implementation_or_noop")
+    def test_a_disabled_bot_stays_silent_in_the_read_only_week(
+        self,
+        mock_fetch_ee: MagicMock,
+        mock_respond: MagicMock,
+        _patch_bot_enabled: MagicMock,
+    ) -> None:
+        mock_fetch_ee.side_effect = _ee_side_effect(read_only=True)
+        _patch_bot_enabled.return_value = False
+
+        with patch(f"{_LISTENER}.IS_PLAYGROUND", True):
+            result, _ = self._call(
+                mock_fetch_ee, event={"type": "app_mention", "channel": "C1", "ts": "1"}
+            )
+
+        assert result is True
+        mock_respond.assert_not_called()
+
+    @patch(f"{_LISTENER}.respond_in_thread_or_channel")
+    @patch(f"{_LISTENER}.fetch_ee_implementation_or_noop")
+    def test_read_only_notice_answers_a_slash_command(
+        self, mock_fetch_ee: MagicMock, mock_respond: MagicMock
+    ) -> None:
+        from onyx.onyxbot.slack.listener import _check_tenant_gated
+
+        mock_fetch_ee.side_effect = _ee_side_effect(read_only=True)
+        client = MagicMock()
+        request = _make_socket_request(req_type="slash_commands")
+        request.payload["user_id"] = "U42"
+        with patch(f"{_LISTENER}.IS_PLAYGROUND", True):
+            blocked = _check_tenant_gated(client, request)
+
+        assert blocked is True
+        # Only the user who ran the command sees the reply.
+        assert mock_respond.call_args.kwargs["receiver_ids"] == ["U42"]
 
     @patch(f"{_LISTENER}.respond_in_thread_or_channel")
     @patch(f"{_LISTENER}.fetch_ee_implementation_or_noop")
@@ -212,11 +325,6 @@ class TestCheckTenantGated:
         assert mock_respond.call_args[1]["thread_ts"] == "1111.0000"
 
 
-# ---------------------------------------------------------------------------
-# _extract_channel_from_request
-# ---------------------------------------------------------------------------
-
-
 class TestExtractChannelFromRequest:
     """Tests for _extract_channel_from_request function."""
 
@@ -240,42 +348,22 @@ class TestExtractChannelFromRequest:
         assert _extract_channel_from_request(req) == expected
 
 
-# ---------------------------------------------------------------------------
-# handle_message seat check
-# ---------------------------------------------------------------------------
-
-
 class TestHandleMessageSeatCheck:
     """Tests for seat limit enforcement in handle_message."""
 
     @pytest.fixture(autouse=True)
     def _common_patches(self) -> Any:
-        """Patch side-effect-only dependencies that every test needs."""
+        """Patch side-effect-only dependencies that every test needs.
+
+        The invite/domain gate is a no-op here; it has its own test class.
+        """
         with (
-            patch(f"{_HANDLE_MSG}.slack_usage_report"),
             patch(f"{_HANDLE_MSG}.send_msg_ack_to_user"),
+            patch(f"{_HANDLE_MSG}.verify_email_is_invited"),
+            patch(f"{_HANDLE_MSG}.verify_email_domain"),
+            patch(f"{_HANDLE_MSG}.get_security_settings"),
         ):
             yield
-
-    @pytest.fixture
-    def db_session(self) -> Generator[MagicMock, None, None]:
-        with patch(f"{_HANDLE_MSG}.get_session_with_current_tenant") as mock:
-            session = MagicMock()
-            mock.return_value.__enter__ = MagicMock(return_value=session)
-            mock.return_value.__exit__ = MagicMock(return_value=False)
-            yield session
-
-    def _call_handle_message(
-        self, client: MagicMock | None = None, email: str = "user@test.com"
-    ) -> bool:
-        from onyx.onyxbot.slack.handlers.handle_message import handle_message
-
-        return handle_message(
-            message_info=_make_message_info(email),
-            slack_channel_config=_make_channel_config(),
-            client=client or MagicMock(),
-            feedback_reminder_id=None,
-        )
 
     @pytest.mark.usefixtures("db_session")
     @patch(f"{_HANDLE_MSG}.respond_in_thread_or_channel")
@@ -290,7 +378,7 @@ class TestHandleMessageSeatCheck:
         seat_result = MagicMock(available=False, error_message="Seat limit exceeded")
         mock_fetch_ee.return_value = lambda **_kw: seat_result
 
-        result = self._call_handle_message()
+        result = _call_handle_message()
 
         assert result is False
         assert "seat limit" in mock_respond.call_args[1]["text"]
@@ -312,7 +400,7 @@ class TestHandleMessageSeatCheck:
     ) -> None:
         mock_get_user.return_value = MagicMock()  # User exists
 
-        self._call_handle_message()
+        _call_handle_message()
 
         mock_fetch_ee.assert_not_called()
 
@@ -332,7 +420,7 @@ class TestHandleMessageSeatCheck:
     ) -> None:
         mock_fetch_ee.return_value = lambda **_kw: MagicMock(available=True)
 
-        self._call_handle_message(email="new@test.com")
+        _call_handle_message(email="new@test.com")
 
         mock_add_user.assert_called_once()
         args, kwargs = mock_add_user.call_args
@@ -357,7 +445,7 @@ class TestHandleMessageSeatCheck:
         """CE mode: noop returns None, user is allowed."""
         mock_fetch_ee.return_value = lambda **_kw: None
 
-        self._call_handle_message(email="new@test.com")
+        _call_handle_message(email="new@test.com")
 
         mock_add_user.assert_called_once()
         args, kwargs = mock_add_user.call_args
@@ -367,8 +455,131 @@ class TestHandleMessageSeatCheck:
 
 
 # ---------------------------------------------------------------------------
-# check_seat_availability
+# handle_message invite-only gate
 # ---------------------------------------------------------------------------
+
+
+class TestHandleMessageInviteGate:
+    """Invite-only (Restrict Open Sign-Up) and email-domain policies gate
+    Slack auto-provisioning."""
+
+    @pytest.fixture(autouse=True)
+    def _common_patches(self) -> Any:
+        with (
+            patch(f"{_HANDLE_MSG}.send_msg_ack_to_user"),
+            patch(f"{_HANDLE_MSG}.get_security_settings"),
+        ):
+            yield
+
+    @pytest.mark.usefixtures("db_session")
+    @pytest.mark.parametrize(
+        "account_type",
+        [None, AccountType.EXT_PERM_USER],
+        ids=["new_user", "ext_perm_promotion"],
+    )
+    @patch(f"{_HANDLE_MSG}.respond_in_thread_or_channel")
+    @patch(f"{_HANDLE_MSG}.add_slack_user_if_not_exists")
+    @patch(
+        f"{_HANDLE_MSG}.verify_email_is_invited",
+        side_effect=OnyxError(OnyxErrorCode.UNAUTHORIZED, "invite-only"),
+    )
+    @patch(f"{_HANDLE_MSG}.get_user_by_email")
+    def test_uninvited_provisioning_blocked(
+        self,
+        mock_get_user: MagicMock,
+        _mock_verify: MagicMock,
+        mock_add_user: MagicMock,
+        mock_respond: MagicMock,
+        account_type: AccountType | None,
+    ) -> None:
+        if account_type is None:
+            mock_get_user.return_value = None
+        else:
+            user = MagicMock()
+            user.account_type = account_type
+            mock_get_user.return_value = user
+
+        result = _call_handle_message()
+
+        assert result is False
+        mock_add_user.assert_not_called()
+        mock_respond.assert_called_once()
+        assert "invite" in mock_respond.call_args[1]["text"].lower()
+        assert mock_respond.call_args[1]["receiver_ids"] == ["U123"]
+
+    @pytest.mark.usefixtures("db_session")
+    @patch(f"{_HANDLE_MSG}.respond_in_thread_or_channel")
+    @patch(f"{_HANDLE_MSG}.add_slack_user_if_not_exists")
+    @patch(
+        f"{_HANDLE_MSG}.verify_email_domain",
+        side_effect=OnyxError(OnyxErrorCode.INVALID_INPUT, "Email domain is not valid"),
+    )
+    @patch(f"{_HANDLE_MSG}.verify_email_is_invited")
+    @patch(f"{_HANDLE_MSG}.get_user_by_email", return_value=None)
+    def test_disallowed_domain_provisioning_blocked(
+        self,
+        _mock_get_user: MagicMock,
+        _mock_verify: MagicMock,
+        _mock_domain: MagicMock,
+        mock_add_user: MagicMock,
+        mock_respond: MagicMock,
+    ) -> None:
+        result = _call_handle_message()
+
+        assert result is False
+        mock_add_user.assert_not_called()
+        mock_respond.assert_called_once()
+        assert "not allowed" in mock_respond.call_args[1]["text"]
+        assert mock_respond.call_args[1]["receiver_ids"] == ["U123"]
+
+    @pytest.mark.usefixtures("db_session")
+    @patch(f"{_HANDLE_MSG}.handle_regular_answer", return_value=False)
+    @patch(f"{_HANDLE_MSG}.handle_standard_answers", return_value=False)
+    @patch(f"{_HANDLE_MSG}.add_slack_user_if_not_exists")
+    @patch(f"{_HANDLE_MSG}.fetch_ee_implementation_or_noop")
+    @patch(f"{_HANDLE_MSG}.verify_email_domain")
+    @patch(f"{_HANDLE_MSG}.verify_email_is_invited")
+    @patch(f"{_HANDLE_MSG}.get_user_by_email", return_value=None)
+    def test_invited_new_user_provisioned(
+        self,
+        _mock_get_user: MagicMock,
+        mock_verify: MagicMock,
+        mock_domain: MagicMock,
+        mock_fetch_ee: MagicMock,
+        mock_add_user: MagicMock,
+        _mock_standard: MagicMock,
+        _mock_regular: MagicMock,
+    ) -> None:
+        mock_fetch_ee.return_value = lambda **_kw: None
+
+        _call_handle_message(email="new@test.com")
+
+        mock_verify.assert_called_once_with("new@test.com")
+        mock_domain.assert_called_once()
+        mock_add_user.assert_called_once()
+
+    @pytest.mark.usefixtures("db_session")
+    @patch(f"{_HANDLE_MSG}.handle_regular_answer", return_value=False)
+    @patch(f"{_HANDLE_MSG}.handle_standard_answers", return_value=False)
+    @patch(f"{_HANDLE_MSG}.add_slack_user_if_not_exists")
+    @patch(f"{_HANDLE_MSG}.verify_email_is_invited")
+    @patch(f"{_HANDLE_MSG}.get_user_by_email")
+    def test_existing_member_skips_invite_check(
+        self,
+        mock_get_user: MagicMock,
+        mock_verify: MagicMock,
+        _mock_add_user: MagicMock,
+        _mock_standard: MagicMock,
+        _mock_regular: MagicMock,
+    ) -> None:
+        user = MagicMock()
+        user.is_active = True
+        user.account_type = AccountType.BOT
+        mock_get_user.return_value = user
+
+        _call_handle_message()
+
+        mock_verify.assert_not_called()
 
 
 class TestCheckSeatAvailability:
@@ -406,11 +617,6 @@ class TestCheckSeatAvailability:
             assert result.available is True
 
 
-# ---------------------------------------------------------------------------
-# get_used_seats
-# ---------------------------------------------------------------------------
-
-
 class TestGetUsedSeats:
     """Tests for get_used_seats — anonymous user exclusion."""
 
@@ -428,14 +634,9 @@ class TestGetUsedSeats:
         mock_session.execute.assert_called_once()
 
 
-# ---------------------------------------------------------------------------
-# handle_message invocation allowlist (respond_member_group_list as gate)
-# ---------------------------------------------------------------------------
-
-
 class TestHandleMessageInvocationAllowlist:
     """The `respond_member_group_list` field gates bot invocation: non-allowlisted
-    senders are dropped before telemetry fires or a Slack-user account row is
+    senders are dropped before answer processing or a Slack-user account row is
     created (no license seat consumed).
     """
 
@@ -453,14 +654,6 @@ class TestHandleMessageInvocationAllowlist:
             mock_fetch_ee.return_value = lambda **_kw: MagicMock(available=True)
             yield
 
-    @pytest.fixture
-    def db_session(self) -> Generator[MagicMock, None, None]:
-        with patch(f"{_HANDLE_MSG}.get_session_with_current_tenant") as mock:
-            session = MagicMock()
-            mock.return_value.__enter__ = MagicMock(return_value=session)
-            mock.return_value.__exit__ = MagicMock(return_value=False)
-            yield session
-
     def _make_config(
         self, allowlist: list[str] | None = None, **extra: Any
     ) -> MagicMock:
@@ -472,92 +665,79 @@ class TestHandleMessageInvocationAllowlist:
         config.channel_config = channel_config
         return config
 
-    def _call(
-        self,
-        slack_channel_config: MagicMock,
-        client: MagicMock | None = None,
-    ) -> bool:
-        from onyx.onyxbot.slack.handlers.handle_message import handle_message
-
-        return handle_message(
-            message_info=_make_message_info(),
-            slack_channel_config=slack_channel_config,
-            client=client or MagicMock(),
-            feedback_reminder_id=None,
-        )
-
     @pytest.mark.usefixtures("db_session")
-    @patch(f"{_HANDLE_MSG}.slack_usage_report")
-    def test_empty_allowlist_processes_normally(
-        self, mock_usage_report: MagicMock
-    ) -> None:
-        self._call(self._make_config(allowlist=None))
-        mock_usage_report.assert_called_once()
+    @patch(f"{_HANDLE_MSG}.handle_regular_answer", return_value=False)
+    def test_empty_allowlist_processes_normally(self, mock_answer: MagicMock) -> None:
+        _call_handle_message(slack_channel_config=self._make_config(allowlist=None))
+        mock_answer.assert_called_once()
 
     @pytest.mark.usefixtures("db_session")
     @patch(f"{_HANDLE_MSG}.fetch_user_ids_from_groups", return_value=([], []))
     @patch(f"{_HANDLE_MSG}.fetch_slack_user_ids_from_emails")
-    @patch(f"{_HANDLE_MSG}.slack_usage_report")
+    @patch(f"{_HANDLE_MSG}.handle_regular_answer", return_value=False)
     def test_sender_in_allowlist_by_email_processes(
         self,
-        mock_usage_report: MagicMock,
+        mock_answer: MagicMock,
         mock_fetch_emails: MagicMock,
         _mock_fetch_groups: MagicMock,
     ) -> None:
-        # _make_message_info() returns sender_id="U123"
         mock_fetch_emails.return_value = (["U123"], [])
 
-        self._call(self._make_config(allowlist=["allowed@test.com"]))
+        _call_handle_message(
+            slack_channel_config=self._make_config(allowlist=["allowed@test.com"])
+        )
 
-        mock_usage_report.assert_called_once()
+        mock_answer.assert_called_once()
 
     @pytest.mark.usefixtures("db_session")
     @patch(f"{_HANDLE_MSG}.fetch_user_ids_from_groups")
     @patch(f"{_HANDLE_MSG}.fetch_slack_user_ids_from_emails")
-    @patch(f"{_HANDLE_MSG}.slack_usage_report")
+    @patch(f"{_HANDLE_MSG}.handle_regular_answer", return_value=False)
     def test_sender_in_allowlist_by_group_processes(
         self,
-        mock_usage_report: MagicMock,
+        mock_answer: MagicMock,
         mock_fetch_emails: MagicMock,
         mock_fetch_groups: MagicMock,
     ) -> None:
-        # Email lookup fails for the group name, group lookup resolves it to U123
         mock_fetch_emails.return_value = ([], ["sales-team"])
         mock_fetch_groups.return_value = (["U123"], [])
 
-        self._call(self._make_config(allowlist=["sales-team"]))
+        _call_handle_message(
+            slack_channel_config=self._make_config(allowlist=["sales-team"])
+        )
 
-        mock_usage_report.assert_called_once()
+        mock_answer.assert_called_once()
 
     @pytest.mark.usefixtures("db_session")
     @patch(f"{_HANDLE_MSG}.add_slack_user_if_not_exists")
     @patch(f"{_HANDLE_MSG}.fetch_user_ids_from_groups", return_value=([], []))
     @patch(f"{_HANDLE_MSG}.fetch_slack_user_ids_from_emails")
-    @patch(f"{_HANDLE_MSG}.slack_usage_report")
+    @patch(f"{_HANDLE_MSG}.handle_regular_answer", return_value=False)
     def test_sender_not_in_allowlist_is_dropped(
         self,
-        mock_usage_report: MagicMock,
+        mock_answer: MagicMock,
         mock_fetch_emails: MagicMock,
         _mock_fetch_groups: MagicMock,
         mock_add_user: MagicMock,
     ) -> None:
-        # Allowlist resolves to a different user ID than the sender
         mock_fetch_emails.return_value = (["U999"], [])
 
-        result = self._call(self._make_config(allowlist=["allowed@test.com"]))
+        result = _call_handle_message(
+            slack_channel_config=self._make_config(allowlist=["allowed@test.com"])
+        )
 
         assert result is False
-        mock_usage_report.assert_not_called()
+        mock_answer.assert_not_called()
         mock_add_user.assert_not_called()
 
     @pytest.mark.usefixtures("db_session")
     @patch(f"{_HANDLE_MSG}.add_slack_user_if_not_exists")
     @patch(f"{_HANDLE_MSG}.fetch_user_ids_from_groups", return_value=([], []))
     @patch(f"{_HANDLE_MSG}.fetch_slack_user_ids_from_emails")
-    @patch(f"{_HANDLE_MSG}.slack_usage_report")
+    @patch(f"{_HANDLE_MSG}.handle_regular_answer", return_value=False)
     def test_unresolved_allowlist_entries_deny_invocation(
         self,
-        mock_usage_report: MagicMock,
+        mock_answer: MagicMock,
         mock_fetch_emails: MagicMock,
         _mock_fetch_groups: MagicMock,
         mock_add_user: MagicMock,
@@ -565,20 +745,22 @@ class TestHandleMessageInvocationAllowlist:
         # Email never resolves to any Slack user; allowlist non-empty -> deny
         mock_fetch_emails.return_value = ([], ["unknown@test.com"])
 
-        result = self._call(self._make_config(allowlist=["unknown@test.com"]))
+        result = _call_handle_message(
+            slack_channel_config=self._make_config(allowlist=["unknown@test.com"])
+        )
 
         assert result is False
-        mock_usage_report.assert_not_called()
+        mock_answer.assert_not_called()
         mock_add_user.assert_not_called()
 
     @pytest.mark.usefixtures("db_session")
     @patch(f"{_HANDLE_MSG}.add_slack_user_if_not_exists")
     @patch(f"{_HANDLE_MSG}.fetch_user_ids_from_groups", return_value=([], []))
     @patch(f"{_HANDLE_MSG}.fetch_slack_user_ids_from_emails")
-    @patch(f"{_HANDLE_MSG}.slack_usage_report")
+    @patch(f"{_HANDLE_MSG}.handle_regular_answer", return_value=False)
     def test_missing_sender_id_with_allowlist_is_dropped(
         self,
-        mock_usage_report: MagicMock,
+        mock_answer: MagicMock,
         mock_fetch_emails: MagicMock,
         _mock_fetch_groups: MagicMock,
         mock_add_user: MagicMock,
@@ -597,5 +779,5 @@ class TestHandleMessageInvocationAllowlist:
         )
 
         assert result is False
-        mock_usage_report.assert_not_called()
+        mock_answer.assert_not_called()
         mock_add_user.assert_not_called()

@@ -5,8 +5,7 @@ import pytest
 
 from onyx.configs.constants import QAFeedbackType
 from tests.integration.common_utils.managers.query_history import QueryHistoryManager
-from tests.integration.common_utils.test_models import DAQueryHistoryEntry
-from tests.integration.common_utils.test_models import DATestUser
+from tests.integration.common_utils.test_models import DAQueryHistoryEntry, DATestUser
 from tests.integration.tests.query_history.utils import (
     setup_chat_sessions_with_different_feedback,
 )
@@ -32,26 +31,20 @@ def _verify_query_history_pagination(
             user_performing_action=user_performing_action,
         )
 
-        # Verify that the total items is equal to the length of the chat sessions list
         assert paginated_result.total_items == len(chat_sessions)
-        # Verify that the number of items in the page is equal to the page size
         assert len(paginated_result.items) == min(page_size, len(chat_sessions) - i)
-        # Add the retrieved chat sessions to the list of retrieved sessions
         retrieved_sessions.extend(
             [str(session.id) for session in paginated_result.items]
         )
 
-    # Create a set of all the expected chat session IDs
-    all_expected_sessions = set(str(session.id) for session in chat_sessions)
-    # Create a set of all the retrieved chat session IDs
+    all_expected_sessions = {str(session.id) for session in chat_sessions}
     all_retrieved_sessions = set(retrieved_sessions)
 
-    # Verify that the set of retrieved sessions is equal to the set of expected sessions
     assert all_expected_sessions == all_retrieved_sessions
 
 
 @pytest.mark.skipif(
-    os.environ.get("ENABLE_PAID_ENTERPRISE_EDITION_FEATURES", "").lower() != "true",
+    os.environ.get("RUN_EE_TESTS", "").lower() != "true",
     reason="Query history tests are enterprise only",
 )
 def test_query_history_pagination(reset: None) -> None:  # noqa: ARG001
@@ -61,10 +54,9 @@ def test_query_history_pagination(reset: None) -> None:  # noqa: ARG001
     ) = setup_chat_sessions_with_different_feedback()
 
     all_chat_sessions = []
-    for _, chat_sessions in chat_sessions_by_feedback_type.items():
+    for chat_sessions in chat_sessions_by_feedback_type.values():
         all_chat_sessions.extend(chat_sessions)
 
-    # Verify basic pagination with different page sizes
     print("Verifying basic pagination with page size 5")
     _verify_query_history_pagination(
         chat_sessions=all_chat_sessions,
@@ -102,7 +94,6 @@ def test_query_history_pagination(reset: None) -> None:  # noqa: ARG001
         user_performing_action=admin_user,
     )
 
-    # Test with a small page size to verify handling of partial pages
     print("Verifying pagination with page size 3")
     _verify_query_history_pagination(
         chat_sessions=all_chat_sessions,
@@ -110,7 +101,6 @@ def test_query_history_pagination(reset: None) -> None:  # noqa: ARG001
         user_performing_action=admin_user,
     )
 
-    # Test with a page size larger than the total number of items
     print("Verifying pagination with page size 50")
     _verify_query_history_pagination(
         chat_sessions=all_chat_sessions,
