@@ -536,7 +536,10 @@ class OpenURLTool(Tool[OpenURLToolOverrideKwargs]):
                 llm_facing_message=(
                     f"The open_url tool requires a '{URLS_FIELD}' parameter "
                     f"containing an array of URLs. Please provide "
-                    f'like: {{"urls": ["https://example.com"]}}'
+                    f'like: {{"urls": ["https://example.com"]}}. '
+                    "Do NOT use open_url for user-uploaded/attached files "
+                    "(.xlsx, .csv, .pdf, .docx, etc.)—they are already local; "
+                    "use the `python` tool (in current directory '.') or `read_file` instead."
                 ),
             )
 

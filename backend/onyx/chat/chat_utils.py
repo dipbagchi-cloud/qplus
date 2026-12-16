@@ -80,9 +80,11 @@ def build_file_context(
     """
     if file_type.use_metadata_only():
         message_text = (
-            f"File: {filename} (id={tool_file_id})\n"
-            "Use the file_reader or python tools to access "
-            "this file's contents."
+            f"Attached Local File: {filename} (id={tool_file_id})\n"
+            f"This uploaded file is ALREADY saved locally in the `python` tool's "
+            f"working directory as './{filename}'. Do NOT call `open_url` or ask "
+            f"the user for a URL—call the `python` tool (e.g. `pandas.read_excel('{filename}')` "
+            f"or `openpyxl.load_workbook('{filename}')`) or `read_file` with `file_id='{tool_file_id}'`."
         )
         message = ChatMessageSimple(
             message=message_text,
