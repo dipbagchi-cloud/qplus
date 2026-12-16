@@ -772,3 +772,223 @@ textarea {
   border-color: rgba(139, 148, 255, 0.45);
   box-shadow: 0 0 28px rgba(56, 189, 248, 0.28);
 }
+
+/* ============================================================================
+   Q.core Orbital Prism Chat Box Glow (Perimeter Aura + Pointer-Tracking Ring)
+   ============================================================================ */
+
+@property --qcore-glow-angle {
+  syntax: "<angle>";
+  inherits: true;
+  initial-value: 0deg;
+}
+
+@keyframes qcore-glow-orbit {
+  0% {
+    --qcore-glow-angle: 0deg;
+  }
+  100% {
+    --qcore-glow-angle: 360deg;
+  }
+}
+
+@keyframes qcore-glow-breathe {
+  0%,
+  100% {
+    transform: scale(0.996);
+    opacity: var(--qcore-aura-opacity, 0.42);
+  }
+  50% {
+    transform: scale(1.008);
+    opacity: calc(var(--qcore-aura-opacity, 0.42) + 0.16);
+  }
+}
+
+.qcore-chat-glow-shell {
+  --qcore-glow-angle: 0deg;
+  --qcore-glow-x: 50%;
+  --qcore-glow-y: 50%;
+  --qcore-glow-hover: 0;
+  --glow-c1: #343ced;
+  --glow-c2: #38bdf8;
+  --glow-c3: #8b5cf6;
+  --glow-c4: #d8fd49;
+  --glow-spot: rgba(56, 189, 248, 0.72);
+  --qcore-ring-opacity: 0.62;
+  --qcore-aura-opacity: 0.34;
+  --qcore-ring-radius: 21.5px;
+  border-radius: var(--qcore-ring-radius);
+  animation: qcore-glow-orbit 11s linear infinite;
+}
+
+.qcore-chat-glow-shell.qcore-chat-glow-squeezed {
+  --qcore-ring-radius: 17.5px;
+}
+
+.dark .qcore-chat-glow-shell {
+  --qcore-ring-opacity: 0.76;
+  --qcore-aura-opacity: 0.44;
+  --glow-spot: rgba(139, 148, 255, 0.85);
+}
+
+/* Theme-matched accent harmonies */
+html[data-qcore-theme="emerald"] .qcore-chat-glow-shell,
+html[data-qcore-theme="matcha-cream"] .qcore-chat-glow-shell {
+  --glow-c1: #10b981;
+  --glow-c2: #22d3ee;
+  --glow-c3: #84cc16;
+  --glow-c4: #a7f3d0;
+  --glow-spot: rgba(16, 185, 129, 0.75);
+}
+
+html[data-qcore-theme="rosewood"] .qcore-chat-glow-shell,
+html[data-qcore-theme="crimson-velvet"] .qcore-chat-glow-shell {
+  --glow-c1: #f43f5e;
+  --glow-c2: #ec4899;
+  --glow-c3: #a855f7;
+  --glow-c4: #fda4af;
+  --glow-spot: rgba(244, 63, 94, 0.75);
+}
+
+html[data-qcore-theme="nebula"] .qcore-chat-glow-shell {
+  --glow-c1: #f97316;
+  --glow-c2: #fb923c;
+  --glow-c3: #a855f7;
+  --glow-c4: #fde047;
+  --glow-spot: rgba(251, 146, 60, 0.78);
+}
+
+html[data-qcore-theme="lavender-haze"] .qcore-chat-glow-shell {
+  --glow-c1: #7c3aed;
+  --glow-c2: #60a5fa;
+  --glow-c3: #c084fc;
+  --glow-c4: #e0e7ff;
+  --glow-spot: rgba(167, 139, 250, 0.8);
+}
+
+html[data-qcore-theme="glacier"] .qcore-chat-glow-shell,
+html[data-qcore-theme="cyber-slate"] .qcore-chat-glow-shell {
+  --glow-c1: #0284c7;
+  --glow-c2: #38bdf8;
+  --glow-c3: #6366f1;
+  --glow-c4: #bae6fd;
+  --glow-spot: rgba(56, 189, 248, 0.82);
+}
+
+/* State-driven speed & intensity */
+.qcore-chat-glow-shell[data-glow-state="active"] {
+  animation-duration: 6.5s;
+  --qcore-ring-opacity: 0.94;
+  --qcore-aura-opacity: 0.52;
+}
+
+.dark .qcore-chat-glow-shell[data-glow-state="active"] {
+  --qcore-ring-opacity: 1;
+  --qcore-aura-opacity: 0.64;
+}
+
+.qcore-chat-glow-shell[data-glow-state="generating"] {
+  animation-duration: 3.2s;
+  --qcore-ring-opacity: 1;
+  --qcore-aura-opacity: 0.68;
+}
+
+.qcore-chat-glow-shell[data-glow-state="recording"] {
+  animation-duration: 3.6s;
+  --glow-c1: #10b981;
+  --glow-c2: #38bdf8;
+  --glow-c3: #34d399;
+  --glow-c4: #d8fd49;
+  --glow-spot: rgba(52, 211, 153, 0.85);
+  --qcore-ring-opacity: 1;
+  --qcore-aura-opacity: 0.68;
+}
+
+.qcore-chat-glow-shell[data-glow-state="disabled"] {
+  animation-play-state: paused;
+  --qcore-ring-opacity: 0.16;
+  --qcore-aura-opacity: 0.08;
+}
+
+/* Soft 360-degree diffused orbital halo behind the chat box */
+.qcore-chat-glow-aura {
+  position: absolute;
+  inset: -4px;
+  border-radius: calc(var(--qcore-ring-radius) + 4px);
+  z-index: 0;
+  pointer-events: none;
+  opacity: var(--qcore-aura-opacity);
+  filter: blur(13px);
+  background:
+    radial-gradient(
+      240px circle at var(--qcore-glow-x) var(--qcore-glow-y),
+      var(--glow-spot),
+      transparent 72%
+    ),
+    conic-gradient(
+      from var(--qcore-glow-angle),
+      color-mix(in srgb, var(--glow-c1) 82%, transparent) 0deg,
+      color-mix(in srgb, var(--glow-c2) 78%, transparent) 72deg,
+      transparent 135deg,
+      color-mix(in srgb, var(--glow-c3) 76%, transparent) 195deg,
+      color-mix(in srgb, var(--glow-c4) 48%, transparent) 252deg,
+      transparent 310deg,
+      color-mix(in srgb, var(--glow-c1) 82%, transparent) 360deg
+    );
+  transition:
+    opacity 260ms ease,
+    border-radius 180ms ease;
+  will-change: opacity, transform;
+}
+
+.qcore-chat-glow-shell[data-glow-state="generating"] .qcore-chat-glow-aura,
+.qcore-chat-glow-shell[data-glow-state="recording"] .qcore-chat-glow-aura {
+  animation: qcore-glow-breathe 2.2s ease-in-out infinite;
+}
+
+/* Razor-crisp 1.5px luminous perimeter ring with cursor spotlight */
+.qcore-chat-glow-ring {
+  position: absolute;
+  inset: -1.5px;
+  padding: 1.5px;
+  border-radius: var(--qcore-ring-radius);
+  z-index: 2;
+  pointer-events: none;
+  opacity: var(--qcore-ring-opacity);
+  background:
+    radial-gradient(
+      210px circle at var(--qcore-glow-x) var(--qcore-glow-y),
+      rgba(255, 255, 255, calc(0.92 * var(--qcore-glow-hover))),
+      color-mix(in srgb, var(--glow-c2) calc(82% * var(--qcore-glow-hover)), transparent) 38%,
+      transparent 72%
+    ),
+    conic-gradient(
+      from var(--qcore-glow-angle),
+      var(--glow-c1) 0deg,
+      var(--glow-c2) 64deg,
+      rgba(148, 163, 184, 0.22) 126deg,
+      var(--glow-c3) 186deg,
+      var(--glow-c4) 232deg,
+      rgba(148, 163, 184, 0.2) 294deg,
+      var(--glow-c1) 360deg
+    );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  transition:
+    opacity 220ms ease,
+    border-radius 180ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qcore-chat-glow-shell,
+  .qcore-chat-glow-shell[data-glow-state="generating"] .qcore-chat-glow-aura,
+  .qcore-chat-glow-shell[data-glow-state="recording"] .qcore-chat-glow-aura {
+    animation: none;
+  }
+}

@@ -1,4 +1,5 @@
 import { PreviewVariant } from "@/sections/modals/PreviewModal/interfaces";
+import { htmlVariant } from "@/sections/modals/PreviewModal/variants/htmlVariant";
 import { codeVariant } from "@/sections/modals/PreviewModal/variants/codeVariant";
 import { imageVariant } from "@/sections/modals/PreviewModal/variants/imageVariant";
 import { pdfVariant } from "@/sections/modals/PreviewModal/variants/pdfVariant";
@@ -11,6 +12,7 @@ import { docxVariant } from "@/sections/modals/PreviewModal/variants/docxVariant
 
 // Note: Order does matter for the order that filters that are hit
 const PREVIEW_VARIANTS: PreviewVariant[] = [
+  htmlVariant,
   codeVariant,
   imageVariant,
   pdfVariant,

@@ -1,8 +1,10 @@
 import datetime
 import json
+import re
 import time
 from collections.abc import Generator
 from datetime import timedelta
+from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import APIRouter
@@ -889,10 +891,13 @@ def seed_chat_from_slack(
     )
 
 
-@router.get("/file/{file_id:path}", tags=PUBLIC_API_TAGS)
+@router.api_route(
+    "/file/{file_id:path}", methods=["GET", "HEAD"], tags=PUBLIC_API_TAGS
+)
 def fetch_chat_file(
     file_id: str,
     request: Request,
+    download: bool = Query(False),
     user: User = Depends(require_permission(Permission.BASIC_ACCESS)),
     db_session: Session = Depends(get_session),
 ) -> Response:
@@ -912,7 +917,21 @@ def fetch_chat_file(
         raise HTTPException(status_code=404, detail="File not found")
 
     media_type = file_record.file_type
-    file_io = file_store.read_file(file_id, mode="b")
+    display_name = (file_record.display_name or "file").strip() or "file"
+    ascii_fallback = (
+        re.sub(r'[^A-Za-z0-9._ -]', "_", display_name)
+        .replace('"', "")
+        .strip()
+        or "file"
+    )
+    encoded_name = quote(display_name)
+    # Serve HTML as attachment when accessed directly so active scripts cannot run
+    # in the app's own origin; interactive HTML previews use sandboxed iframes.
+    force_attachment = download or media_type in {
+        "text/html",
+        "application/xhtml+xml",
+    }
+    disposition = "attachment" if force_attachment else "inline"
 
     # Files served here are immutable (content-addressed by file_id), so allow long-lived caching.
     # Use `private` because this is behind auth / tenant scoping.
@@ -921,11 +940,22 @@ def fetch_chat_file(
         "Cache-Control": "private, max-age=31536000, immutable",
         "ETag": etag,
         "Vary": "Cookie",
+        "X-File-Name": encoded_name,
+        "Content-Disposition": (
+            f"{disposition}; filename=\"{ascii_fallback}\"; "
+            f"filename*=UTF-8''{encoded_name}"
+        ),
     }
 
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers=cache_headers)
 
+    if request.method == "HEAD":
+        return Response(
+            status_code=200, media_type=media_type, headers=cache_headers
+        )
+
+    file_io = file_store.read_file(file_id, mode="b")
     return StreamingResponse(file_io, media_type=media_type, headers=cache_headers)
 
 

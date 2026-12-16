@@ -95,7 +95,13 @@ class PythonTool(Tool[PythonToolOverrideKwargs]):
 
     NAME = "python"
     DISPLAY_NAME = "Code Interpreter"
-    DESCRIPTION = "Execute Python code in an isolated sandbox environment."
+    DESCRIPTION = (
+        "Execute Python code in an isolated sandbox to analyze attached files in the "
+        "current working directory and generate formatted Excel (.xlsx), Word (.docx), "
+        "PowerPoint (.pptx), PDF (.pdf), HTML reports & interactive dashboards (.html), "
+        "and charts (.png). Write output files to the current working directory to "
+        "return downloadable file links."
+    )
 
     def __init__(self, tool_id: int, emitter: Emitter) -> None:
         super().__init__(emitter=emitter)

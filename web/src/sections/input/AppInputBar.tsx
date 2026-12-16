@@ -239,6 +239,38 @@ const AppInputBar = React.memo(
     const filesWrapperRef = useRef<HTMLDivElement>(null);
     const filesContentRef = useRef<HTMLDivElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
+    const glowShellRef = useRef<HTMLDivElement>(null);
+    const [isFocused, setIsFocused] = useState(false);
+
+    const handleGlowPointerMove = useCallback(
+      (event: React.PointerEvent<HTMLDivElement>) => {
+        const el = glowShellRef.current;
+        if (!el) return;
+        const rect = el.getBoundingClientRect();
+        const x = event.clientX - rect.left;
+        const y = event.clientY - rect.top;
+        el.style.setProperty("--qcore-glow-x", `${x.toFixed(1)}px`);
+        el.style.setProperty("--qcore-glow-y", `${y.toFixed(1)}px`);
+        el.style.setProperty("--qcore-glow-hover", "1");
+      },
+      []
+    );
+
+    const handleGlowPointerLeave = useCallback(() => {
+      const el = glowShellRef.current;
+      if (!el) return;
+      el.style.setProperty("--qcore-glow-hover", "0");
+    }, []);
+
+    const glowState = disabled
+      ? "disabled"
+      : isRecording
+        ? "recording"
+        : isGenerating
+          ? "generating"
+          : isFocused || hasInputText
+            ? "active"
+            : "idle";
     const { sttEnabled } = useVoiceStatus();
     // Show mic button: always if STT configured, or greyed-out for admins to prompt setup
     const showMicButton = sttEnabled || isAdmin;
@@ -822,25 +854,49 @@ const AppInputBar = React.memo(
         />
         <Disabled disabled={disabled} allowClick>
           <div
-            ref={containerRef}
-            id="onyx-chat-input"
+            ref={glowShellRef}
+            data-glow-state={glowState}
+            onPointerMove={handleGlowPointerMove}
+            onPointerLeave={handleGlowPointerLeave}
             className={cn(
-              "relative w-full flex flex-col bg-background-neutral-00 border border-border-01 focus-within:border-theme-primary-05 transition-all duration-150",
+              "qcore-chat-glow-shell relative w-full isolate",
               isSqueezed
-                ? "rounded-2xl shadow-[0_6px_20px_-8px_rgba(10,10,10,0.14)]"
-                : "rounded-20 shadow-[0_14px_38px_-14px_rgba(10,10,10,0.15)] focus-within:shadow-[0_14px_38px_-12px_rgba(52,60,237,0.22)]"
-              // # Note (from @raunakab):
-              //
-              // `shadow-01` extends ~14px below the element (2px offset + 12px blur).
-              // Because the content area in `Root` (app-layouts.tsx) uses `overflow-auto`,
-              // shadows that exceed the container bounds are clipped.
-              //
-              // The 14px breathing room is now applied externally via animated spacer
-              // divs in `AppPage.tsx` (above and below the AppInputBar) so that the
-              // spacing can transition smoothly when switching between search and chat
-              // modes. See the corresponding note there for details.
+                ? "qcore-chat-glow-squeezed"
+                : "qcore-chat-glow-regular"
             )}
           >
+            <div aria-hidden="true" className="qcore-chat-glow-aura" />
+            <div aria-hidden="true" className="qcore-chat-glow-ring" />
+            <div
+              ref={containerRef}
+              id="onyx-chat-input"
+              onFocusCapture={() => setIsFocused(true)}
+              onBlurCapture={(event) => {
+                if (
+                  !event.currentTarget.contains(
+                    event.relatedTarget as Node | null
+                  )
+                ) {
+                  setIsFocused(false);
+                }
+              }}
+              className={cn(
+                "relative z-[1] w-full flex flex-col bg-background-neutral-00 border border-border-01/40 focus-within:border-transparent transition-all duration-200",
+                isSqueezed
+                  ? "rounded-2xl shadow-[0_6px_20px_-8px_rgba(10,10,10,0.14)]"
+                  : "rounded-20 shadow-[0_14px_38px_-14px_rgba(10,10,10,0.14)]"
+                // # Note (from @raunakab):
+                //
+                // `shadow-01` extends ~14px below the element (2px offset + 12px blur).
+                // Because the content area in `Root` (app-layouts.tsx) uses `overflow-auto`,
+                // shadows that exceed the container bounds are clipped.
+                //
+                // The 14px breathing room is now applied externally via animated spacer
+                // divs in `AppPage.tsx` (above and below the AppInputBar) so that the
+                // spacing can transition smoothly when switching between search and chat
+                // modes. See the corresponding note there for details.
+              )}
+            >
             {/* Voice waveform overlay (positioned outside normal flow to avoid resizing input) */}
             {isTTSActuallySpeaking ? (
               <div className="absolute bottom-full mb-1 left-1 z-10">
@@ -1121,6 +1177,7 @@ const AppInputBar = React.memo(
                 onExpand={() => expandTile(tilePopover.tile)}
               />
             )}
+            </div>
           </div>
         </Disabled>
 

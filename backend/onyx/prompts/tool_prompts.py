@@ -53,13 +53,17 @@ You should almost always use open_url after a web_search call. Use this tool whe
 
 PYTHON_TOOL_GUIDANCE = """
 ## python
-Use the `python` tool to execute Python code in an isolated sandbox. The tool will respond with the output of the execution or time out after 60.0 seconds.
-Any files uploaded to the chat will be automatically be available in the execution environment's current directory. \
-The current directory in the file system can be used to save and persist user files. Files written to the current directory will be returned with a `file_link`. \
-Use this to give the user a way to download the file OR to display generated images.
-Internet access for this session is disabled. Do not make external web requests or API calls as they will fail.
-Use `openpyxl` to read and write Excel files. You have access to libraries like numpy, pandas, scipy, matplotlib, and PIL.
-IMPORTANT: each call to this tool is independent. Variables from previous calls will NOT be available in the current call.
+Use the `python` tool to execute Python code in an isolated sandbox whenever the user asks to analyze data, build charts/dashboards, or generate downloadable files (Excel, Word, PowerPoint, PDF, HTML, CSV, images). The tool will respond with execution output or time out after 90.0 seconds.
+- **Attached files are ALREADY local:** Any files uploaded or attached in the chat are automatically placed in the sandbox current working directory (`os.listdir('.')`). NEVER ask the user for a URL or file path for an attached file—call `python` immediately, inspect `os.listdir('.')`, and read the file directly.
+- **Returning files:** Write output files directly into the current working directory (`.`). Every saved file is automatically returned with a `file_link`. Always include the exact markdown `[filename](file_link)` link in your final response.
+- **Formatting & Document Craftsmanship:**
+  - **Excel (`.xlsx`)** via `openpyxl` or `xlsxwriter` + `pandas`: Include clean summary + detail sheets, styled dark/cobalt header fills with bold white text, alternating row fills, auto-fitted column widths with padding, explicit number/currency/percent formats, frozen header panes (`ws.freeze_panes = "A2"`), dynamic Excel formulas (`SUM`, `AVERAGE`), and embedded openpyxl charts (`BarChart`, `LineChart`, `PieChart`) or high-DPI `matplotlib` chart images (`ws.add_image`).
+  - **Word Documents (`.docx`)** via `python-docx` (`from docx import Document`): Create executive layouts with a styled title banner/subtitle, clear section headings, shaded-header formatted tables with cell padding, key-insight callout paragraphs, and embedded `matplotlib`/`seaborn` charts (`doc.add_picture("chart.png", width=Inches(6.2))`).
+  - **PowerPoint Decks (`.pptx`)** via `python-pptx` (`from pptx import Presentation`): Configure 16:9 widescreen (`prs.slide_width = Inches(13.333); prs.slide_height = Inches(7.5)`), use a cohesive executive palette, cover slide, KPI summary cards (rounded rectangle shapes), structured tables, bulleted takeaways, and embedded high-DPI charts (`dpi=180`).
+  - **PDF Reports (`.pdf`)** via `fpdf` (`from fpdf import FPDF`, fpdf2): Build clean multi-section executive PDFs with colored header bars, summary metric boxes, zebra-striped tables, and embedded `matplotlib` charts (`pdf.image(..., w=175)`). Replace Unicode punctuation like em-dashes or curly quotes with ASCII (`-`, `'`, `"`) before writing to core PDF fonts (`Helvetica`/`Times`) so `pdf.output(...)` never raises encoding errors.
+  - **Interactive HTML Reports & Dashboards (`.html`):** Write a complete self-contained `.html` file (e.g. `dashboard.html`) containing modern responsive CSS Grid KPI cards, interactive inline SVG or pure Canvas/JS charts with hover tooltips, search/filterable data tables, clean typography, and `@media print` styling. The frontend renders `.html` outputs as live interactive dashboards and provides one-click download.
+- Internet access inside the sandbox is disabled—never rely on external CDNs (`https://...`) inside generated HTML dashboards or Python scripts (render charts with self-contained inline SVG/JS or embedded base64 PNGs so dashboards work 100% offline).
+- IMPORTANT: Each call to `python` runs in a fresh process. Re-import libraries and write all needed code in each call.
 """.lstrip()
 
 GENERATE_IMAGE_GUIDANCE = """
