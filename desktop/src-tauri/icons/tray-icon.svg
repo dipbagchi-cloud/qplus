@@ -1,11 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
-  <!-- Medium inset/scale for balanced menu bar size -->
-  <g transform="translate(6 6) scale(0.9)">
-    <path
-      fill="black"
-      fill-rule="evenodd"
-      clip-rule="evenodd"
-      d="M28 0 10.869 7.77 28 15.539l17.131-7.77L28 0ZM28 40.461 10.869 48.23 28 56l17.131-7.77L28 40.46ZM48.231 10.869 56 28 48.231 45.131 40.462 28l7.769-17.131ZM15.539 28 7.77 10.869 0 28l7.769 17.131L15.539 28Z"
-    />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect x="4" y="4" width="56" height="56" rx="14" ry="14" fill="#FAF9F5" stroke="#DDD9CE" stroke-width="1.5"/>
+  <g transform="translate(10.6, 10.7) scale(1.14)">
+    <path d="M15.95 3.35C16.55 2.94 17.26 2.72 17.99 2.72H31.25C32.16 2.72 32.53 3.88 31.78 4.4L19.82 12.75H5.48C4.57 12.75 4.2 11.59 4.95 11.07L15.95 3.35Z" fill="#141414"/>
+    <path d="M18.42 14.22H31.25C32.16 14.22 32.53 15.38 31.78 15.9L19.82 24.25H5.48C4.57 24.25 4.2 23.09 4.95 22.57L16.82 14.28C17.29 14.24 17.85 14.22 18.42 14.22Z" fill="#343CED"/>
+    <path d="M18.42 25.72H27.15C28.04 25.72 28.4 26.86 27.67 27.38L18.18 34.04C17.6 34.45 16.9 34.67 16.18 34.67H5.48C4.57 34.67 4.2 33.51 4.95 32.99L16.75 24.75C17.23 25.38 17.79 25.72 18.42 25.72Z" fill="#141414"/>
+    <path d="M30.5 27.2V33.2M27.5 30.2H33.5" stroke="#343CED" stroke-width="2.4" stroke-linecap="round"/>
   </g>
 </svg>
