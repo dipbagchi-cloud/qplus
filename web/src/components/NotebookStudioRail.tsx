@@ -2,8 +2,10 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import type { Route } from "next";
 import { motion, Reorder } from "motion/react";
 import {
+  Activity,
   AudioWaveform,
   BookOpen,
   Cable,
@@ -11,9 +13,10 @@ import {
   FileText,
   GitBranch,
   GripVertical,
-  Layers,
+  LayoutDashboard,
   Sparkles,
   Upload,
+  X,
 } from "lucide-react";
 import { cn } from "@opal/utils";
 
@@ -29,19 +32,19 @@ export interface NotebookStudioRailProps {
 const STUDIO_MODULES = [
   {
     id: "audio-brief",
-    title: "Audio-Style Briefing",
-    subtitle: "Two-host style executive synthesis",
+    title: "Audio Briefing Script",
+    subtitle: "Crisp conversational executive synthesis",
     icon: AudioWaveform,
-    accent: "bg-[#D8FD49] text-[#0A0A0A]",
+    accent: "bg-[#E8F0FE] text-[#1A73E8] dark:bg-[#4285F4]/20 dark:text-[#93C5FD]",
     prompt:
       "Generate a crisp conversational executive briefing script summarizing the key insights, tensions, and decisions from our sources about ",
   },
   {
     id: "mind-map",
     title: "Knowledge Graph Map",
-    subtitle: "Entity & relationship breakdown",
+    subtitle: "Entities, owners & dependency trace",
     icon: GitBranch,
-    accent: "bg-[#ECEEFF] text-[#343CED]",
+    accent: "bg-[#F3E8FD] text-[#8430CE] dark:bg-[#9B72CB]/20 dark:text-[#D8B4FE]",
     prompt:
       "Map out the connected projects, people, tickets, and dependencies across our workspace sources for ",
   },
@@ -50,9 +53,18 @@ const STUDIO_MODULES = [
     title: "Deep Research Brief",
     subtitle: "Structured citations & takeaways",
     icon: FileText,
-    accent: "bg-[#E6FAF0] text-[#0B875B]",
+    accent: "bg-[#E6F4EA] text-[#137333] dark:bg-[#34A853]/20 dark:text-[#86EFAC]",
     prompt:
       "Produce a structured research report with inline source citations and verified recommendations covering ",
+  },
+  {
+    id: "exec-dashboard",
+    title: "Interactive Dashboard",
+    subtitle: "HTML/Excel executive visuals & KPIs",
+    icon: LayoutDashboard,
+    accent: "bg-[#FCE8F3] text-[#BE185D] dark:bg-[#EC4899]/20 dark:text-[#F9A8D4]",
+    prompt:
+      "Build an interactive HTML analytics dashboard and downloadable Excel summary from our workspace data covering ",
   },
 ];
 
@@ -64,7 +76,6 @@ export default function NotebookStudioRail({
   onSelectStudioPrompt,
   onClose,
 }: NotebookStudioRailProps) {
-  const [pulseWave, setPulseWave] = useState(true);
   const [modules, setModules] = useState(STUDIO_MODULES);
 
   useEffect(() => {
@@ -76,13 +87,22 @@ export default function NotebookStudioRail({
           .map((id) => STUDIO_MODULES.find((m) => m.id === id))
           .filter((m): m is (typeof STUDIO_MODULES)[number] => Boolean(m));
         if (sorted.length === STUDIO_MODULES.length) {
-          setModules(sorted);
+          window.setTimeout(() => setModules(sorted), 0);
         }
       }
     } catch {
       // Ignore storage error
     }
   }, []);
+
+  useEffect(() => {
+    if (!onClose) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [onClose]);
 
   const handleReorder = (next: typeof STUDIO_MODULES) => {
     setModules(next);
@@ -95,32 +115,30 @@ export default function NotebookStudioRail({
       // Ignore
     }
   };
+
   const totalSources = connectedSourcesCount + attachedFilesCount;
 
-  // Radial SVG ring geometry
-  const radius = 32;
-  const circumference = 2 * Math.PI * radius;
-  const yieldScore = totalSources > 0 ? 88 : 64;
-  const strokeDashoffset = circumference * (1 - yieldScore / 100);
-
   return (
-    <div className="h-full w-full p-2.5 pl-1.5">
-      <aside
-        aria-label="Notebook Studio and Live Infographics"
-        className="h-full w-full flex flex-col gap-4 p-4 pb-20 overflow-y-auto rounded-20 bg-background-neutral-00/80 backdrop-blur-xl border border-border-01/90 shadow-[0_20px_50px_-18px_rgba(10,10,10,0.14)]"
-      >
-      {/* Studio Header */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="inline-flex h-7 w-7 items-center justify-center rounded-12 bg-[#343CED] text-white shadow-xs">
-            <Sparkles className="h-3.5 w-3.5" />
+    <motion.aside
+      aria-label="Studio Quick Actions Drawer"
+      initial={{ opacity: 0, x: 24 }}
+      animate={{ opacity: 1, x: 0 }}
+      exit={{ opacity: 0, x: 24 }}
+      transition={{ type: "spring", stiffness: 360, damping: 32 }}
+      className="h-full w-full flex flex-col gap-3.5 p-4 overflow-y-auto rounded-2xl bg-white/95 dark:bg-[#121827]/95 backdrop-blur-2xl border border-[#DCE3EE]/90 dark:border-white/15 shadow-[0_24px_60px_-16px_rgba(15,23,42,0.28)]"
+    >
+      {/* Clean Header */}
+      <div className="flex items-center justify-between gap-2 pb-1 border-b border-[#E5E7EB]/80 dark:border-white/10">
+        <div className="flex items-center gap-2.5">
+          <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-[#4285F4] via-[#9B72CB] to-[#EC4899] text-white shadow-xs">
+            <Sparkles className="h-4 w-4" />
           </span>
           <div className="flex flex-col">
-            <span className="text-xs font-bold text-text-05">
-              Notebook Studio
+            <span className="text-xs font-bold text-[#111827] dark:text-white">
+              Synthesis Studio
             </span>
-            <span className="text-[10px] font-medium text-text-03">
-              Live Graphics &amp; Synthesis
+            <span className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+              1-click output templates
             </span>
           </div>
         </div>
@@ -128,205 +146,50 @@ export default function NotebookStudioRail({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Collapse Studio panel"
-            className="rounded-full border border-border-01 bg-background-neutral-00 px-2 py-1 text-[11px] font-semibold text-text-03 hover:text-text-05 cursor-pointer"
+            aria-label="Close Studio drawer"
+            title="Close (Esc)"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#DCE3EE] dark:border-white/15 bg-white dark:bg-white/[0.06] text-[#64748B] hover:text-[#111827] dark:hover:text-white transition cursor-pointer"
           >
-            Hide
+            <X className="h-3.5 w-3.5" />
           </button>
         )}
       </div>
 
-      {/* Infographic Card 1: Radial Context & Token Yield SVG */}
-      <div className="rounded-16 bg-[#0B0B11] text-white border border-[#262632] p-4 flex flex-col gap-3 shadow-md">
-        <div className="flex items-center justify-between">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-[#D8FD49]">
-            Workspace Context Yield
-          </span>
-          <span className="text-[10px] font-mono text-white/60">
-            Live Telemetry
-          </span>
-        </div>
-
-        <div className="flex items-center gap-4">
-          <div className="relative h-20 w-20 shrink-0 flex items-center justify-center">
-            <svg className="h-20 w-20 -rotate-90" viewBox="0 0 80 80">
-              <circle
-                cx="40"
-                cy="40"
-                r={radius}
-                stroke="rgba(255,255,255,0.12)"
-                strokeWidth="7"
-                fill="none"
-              />
-              <motion.circle
-                cx="40"
-                cy="40"
-                r={radius}
-                stroke="url(#studioYieldGrad)"
-                strokeWidth="7"
-                strokeLinecap="round"
-                fill="none"
-                strokeDasharray={circumference}
-                initial={{ strokeDashoffset: circumference }}
-                animate={{ strokeDashoffset }}
-                transition={{ duration: 0.9, ease: "easeOut" }}
-              />
-              <defs>
-                <linearGradient id="studioYieldGrad" x1="0" y1="0" x2="1" y2="1">
-                  <stop offset="0%" stopColor="#343CED" />
-                  <stop offset="100%" stopColor="#D8FD49" />
-                </linearGradient>
-              </defs>
-            </svg>
-            <span className="absolute text-sm font-bold font-mono text-white">
-              {yieldScore}%
-            </span>
+      {/* Compact Live Workspace Strip */}
+      <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-[#DCE3EE]/80 dark:border-white/10 bg-[#F8FAFD] dark:bg-white/[0.04] p-2 text-center">
+        <div>
+          <div className="text-xs font-bold tabular-nums text-[#1A73E8] dark:text-[#93C5FD]">
+            {totalSources}
           </div>
-
-          <div className="flex flex-col gap-1.5 min-w-0 flex-1">
-            <div className="flex justify-between text-xs">
-              <span className="text-white/70">Sources</span>
-              <span className="font-mono font-bold text-[#D8FD49]">
-                {totalSources}
-              </span>
-            </div>
-            <div className="flex justify-between text-xs">
-              <span className="text-white/70">Notebooks</span>
-              <span className="font-mono font-bold text-white">
-                {sessionsCount}
-              </span>
-            </div>
-            <div className="flex justify-between text-xs">
-              <span className="text-white/70">Agents</span>
-              <span className="font-mono font-bold text-white">
-                {agentsCount}
-              </span>
-            </div>
+          <div className="text-[10px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+            Sources
           </div>
         </div>
-      </div>
-
-      {/* Infographic Card 2: Mini Animated Neural Graph SVG */}
-      <div className="rounded-16 bg-background-neutral-00 border border-border-01 p-4 flex flex-col gap-2.5 shadow-xs">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-bold text-text-05 flex items-center gap-1.5">
-            <Layers className="h-3.5 w-3.5 text-[#343CED]" />
-            Context Mesh
-          </span>
-          <button
-            type="button"
-            onClick={() => setPulseWave((v) => !v)}
-            className="text-[10px] font-mono text-text-03 hover:text-[#343CED] cursor-pointer"
-          >
-            {pulseWave ? "Live" : "Paused"}
-          </button>
+        <div>
+          <div className="text-xs font-bold tabular-nums text-[#111827] dark:text-white">
+            {sessionsCount}
+          </div>
+          <div className="text-[10px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+            Chats
+          </div>
         </div>
-
-        <svg viewBox="0 0 260 110" className="w-full h-24 overflow-visible">
-          {/* Connector Curves */}
-          <path
-            d="M36 25 C 85 25, 95 55, 130 55"
-            stroke="#343CED"
-            strokeOpacity="0.4"
-            strokeWidth="2"
-            fill="none"
-          />
-          <path
-            d="M36 85 C 85 85, 95 55, 130 55"
-            stroke="#343CED"
-            strokeOpacity="0.4"
-            strokeWidth="2"
-            fill="none"
-          />
-          <path
-            d="M130 55 C 165 55, 180 25, 224 25"
-            stroke="#343CED"
-            strokeOpacity="0.55"
-            strokeWidth="2"
-            fill="none"
-          />
-          <path
-            d="M130 55 C 165 55, 180 85, 224 85"
-            stroke="#343CED"
-            strokeOpacity="0.55"
-            strokeWidth="2"
-            fill="none"
-          />
-
-          {/* Travelling light pulses */}
-          {pulseWave && (
-            <>
-              <motion.circle
-                cx={36}
-                cy={25}
-                r="3.5"
-                fill="#D8FD49"
-                stroke="#0A0A0A"
-                strokeWidth="1"
-                initial={{ cx: 36, cy: 25 }}
-                animate={{ cx: [36, 130, 224], cy: [25, 55, 25] }}
-                transition={{ duration: 2.2, repeat: Infinity, ease: "easeInOut" }}
-              />
-              <motion.circle
-                cx={36}
-                cy={85}
-                r="3.5"
-                fill="#343CED"
-                initial={{ cx: 36, cy: 85 }}
-                animate={{ cx: [36, 130, 224], cy: [85, 55, 85] }}
-                transition={{
-                  duration: 2.6,
-                  delay: 0.6,
-                  repeat: Infinity,
-                  ease: "easeInOut",
-                }}
-              />
-            </>
-          )}
-
-          {/* Left Source Nodes */}
-          <g>
-            <rect x="6" y="11" width="54" height="26" rx="13" fill="#ECEEFF" stroke="#343CED" strokeOpacity="0.35" />
-            <text x="33" y="28" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#343CED">
-              Apps
-            </text>
-          </g>
-          <g>
-            <rect x="6" y="71" width="54" height="26" rx="13" fill="#EFEBE0" stroke="#CFC9B8" />
-            <text x="33" y="88" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#242422">
-              Files
-            </text>
-          </g>
-
-          {/* Center q.core */}
-          <circle cx="130" cy="55" r="21" fill="#343CED" />
-          <text x="130" y="58" textAnchor="middle" fontSize="9" fontWeight="800" fill="#FFFFFF">
-            q.core
-          </text>
-
-          {/* Right Outputs */}
-          <g>
-            <rect x="196" y="11" width="58" height="26" rx="13" fill="#D8FD49" />
-            <text x="225" y="28" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#0A0A0A">
-              Brief
-            </text>
-          </g>
-          <g>
-            <rect x="196" y="71" width="58" height="26" rx="13" fill="#0A0A0A" />
-            <text x="225" y="88" textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#D8FD49">
-              Cited
-            </text>
-          </g>
-        </svg>
+        <div>
+          <div className="text-xs font-bold tabular-nums text-[#8430CE] dark:text-[#D8B4FE]">
+            {agentsCount}
+          </div>
+          <div className="text-[10px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+            Agents
+          </div>
+        </div>
       </div>
 
       {/* Studio Generators (Drag-and-Drop Reorderable) */}
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between px-0.5">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-text-03">
-            Notebook Studio Outputs
+          <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
+            Output Formats
           </span>
-          <span className="text-[10px] text-text-03">Drag to arrange</span>
+          <span className="text-[10px] text-[#94A3B8]">Drag to reorder</span>
         </div>
         <Reorder.Group
           axis="y"
@@ -342,30 +205,33 @@ export default function NotebookStudioRail({
                 value={mod}
                 className="list-none"
               >
-                <div className="group rounded-16 bg-background-neutral-00 border border-border-01 hover:border-[#343CED] p-2.5 flex items-center gap-2.5 text-left transition-all hover:shadow-xs">
-                  <GripVertical className="h-3.5 w-3.5 text-text-03 opacity-45 group-hover:opacity-100 cursor-grab active:cursor-grabbing shrink-0" />
+                <div className="group rounded-xl bg-white dark:bg-white/[0.04] border border-[#DCE3EE]/90 dark:border-white/10 hover:border-[#4285F4]/60 p-2.5 flex items-center gap-2 text-left transition-all hover:shadow-xs">
+                  <GripVertical className="h-3.5 w-3.5 text-[#94A3B8] opacity-40 group-hover:opacity-100 cursor-grab active:cursor-grabbing shrink-0" />
                   <button
                     type="button"
-                    onClick={() => onSelectStudioPrompt(mod.prompt)}
+                    onClick={() => {
+                      onSelectStudioPrompt(mod.prompt);
+                      onClose?.();
+                    }}
                     className="flex-1 min-w-0 flex items-center gap-2.5 text-left cursor-pointer"
                   >
                     <span
                       className={cn(
-                        "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-12",
+                        "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg",
                         mod.accent
                       )}
                     >
                       <Icon className="h-4 w-4" />
                     </span>
                     <div className="flex-1 min-w-0 flex flex-col">
-                      <span className="text-xs font-bold text-text-05 group-hover:text-[#343CED] dark:group-hover:text-[#8E96FF] truncate">
+                      <span className="text-xs font-semibold text-[#111827] dark:text-white group-hover:text-[#1A73E8] dark:group-hover:text-[#93C5FD] truncate">
                         {mod.title}
                       </span>
-                      <span className="text-[11px] text-text-03 truncate">
+                      <span className="text-[10.5px] text-[#64748B] dark:text-[#94A3B8] truncate">
                         {mod.subtitle}
                       </span>
                     </div>
-                    <ChevronRight className="h-4 w-4 text-text-02 group-hover:text-[#343CED] group-hover:translate-x-0.5 transition-all shrink-0" />
+                    <ChevronRight className="h-3.5 w-3.5 text-[#94A3B8] group-hover:text-[#4285F4] group-hover:translate-x-0.5 transition-all shrink-0" />
                   </button>
                 </div>
               </Reorder.Item>
@@ -374,40 +240,47 @@ export default function NotebookStudioRail({
         </Reorder.Group>
       </div>
 
-      {/* Quick Sources Capsule */}
-      <div className="mt-auto rounded-16 bg-background-neutral-00 border border-border-01 p-3.5 flex flex-col gap-2.5">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-bold text-text-05 flex items-center gap-1.5">
-            <BookOpen className="h-3.5 w-3.5 text-[#343CED]" />
-            Sources Status
+      {/* Compact Footer Links */}
+      <div className="mt-auto pt-2 border-t border-[#E5E7EB]/80 dark:border-white/10 flex flex-col gap-2">
+        <div className="flex items-center justify-between text-[11px] font-semibold text-[#64748B] dark:text-[#94A3B8]">
+          <span className="inline-flex items-center gap-1.5">
+            <BookOpen className="h-3.5 w-3.5 text-[#4285F4]" />
+            Workspace Context
           </span>
-          <span className="text-[11px] font-mono text-text-03">
-            {totalSources} active
-          </span>
+          <Link
+            href={"/app/simulation" as Route}
+            onClick={() => onClose?.()}
+            className="inline-flex items-center gap-1 text-[#EC4899] hover:underline"
+          >
+            <Activity className="h-3 w-3" />
+            Live Sim
+          </Link>
         </div>
+
         <div className="grid grid-cols-2 gap-2">
           <Link
             href="/app/settings/connectors"
-            className="inline-flex items-center justify-center gap-1.5 rounded-12 border border-border-01 bg-background-tint-01 hover:bg-[#ECEEFF] hover:text-[#343CED] py-2 px-2 text-[11px] font-semibold text-text-04 transition-colors"
+            onClick={() => onClose?.()}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#DCE3EE] dark:border-white/15 bg-[#F8FAFD] dark:bg-white/[0.04] hover:border-[#4285F4]/50 py-2 px-2 text-[11px] font-semibold text-[#374151] dark:text-[#E5E7EB] transition-colors"
           >
-            <Cable className="h-3.5 w-3.5" />
+            <Cable className="h-3.5 w-3.5 text-[#4285F4]" />
             <span>Connectors</span>
           </Link>
           <button
             type="button"
-            onClick={() =>
+            onClick={() => {
               onSelectStudioPrompt(
                 "What knowledge sources and uploaded files do I currently have available? "
-              )
-            }
-            className="inline-flex items-center justify-center gap-1.5 rounded-12 bg-[#343CED] hover:bg-[#272EB8] text-white py-2 px-2 text-[11px] font-semibold transition-colors cursor-pointer"
+              );
+              onClose?.();
+            }}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#4285F4] to-[#9B72CB] hover:opacity-95 text-white py-2 px-2 text-[11px] font-semibold transition-opacity cursor-pointer"
           >
             <Upload className="h-3.5 w-3.5" />
             <span>Query Sources</span>
           </button>
         </div>
       </div>
-      </aside>
-    </div>
+    </motion.aside>
   );
 }

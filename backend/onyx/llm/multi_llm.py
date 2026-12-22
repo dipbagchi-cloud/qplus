@@ -495,6 +495,7 @@ class LitellmLLM(LLM):
         max_tokens: int | None = None,
         user_identity: LLMUserIdentity | None = None,
         client: "HTTPHandler | None" = None,
+        pii_restore_out: dict[str, str] | None = None,
     ) -> Union["ModelResponse", "CustomStreamWrapper"]:
         # Lazy loading to avoid memory bloat for non-inference flows
         from litellm.exceptions import RateLimitError
@@ -746,6 +747,28 @@ class LitellmLLM(LLM):
             if is_mistral_model:
                 messages = _fix_tool_user_message_ordering(messages)
 
+            try:
+                from onyx.server.pii_masking.detector import mask_messages_for_llm
+                from onyx.server.pii_masking.store import get_pii_policy
+
+                pii_policy = get_pii_policy()
+                messages, pii_map = mask_messages_for_llm(
+                    messages,
+                    pii_policy,
+                    model_provider=self._model_provider,
+                    api_base=self._api_base,
+                )
+                if (
+                    pii_restore_out is not None
+                    and pii_policy.restore_masked_values_in_answers
+                    and pii_map
+                ):
+                    pii_restore_out.update(pii_map)
+            except Exception:
+                logger.exception(
+                    "Failed to apply PII masking policy; continuing without masking"
+                )
+
             # Only pass tool_choice when tools are present — some providers (e.g. Fireworks)
             # reject requests where tool_choice is explicitly null.
             if tools and tool_choice is not None:
@@ -854,7 +877,9 @@ class LitellmLLM(LLM):
             # into a single ModelResponse via stream_chunk_builder.
             from litellm import CustomStreamWrapper as LiteLLMCustomStreamWrapper
             from litellm import stream_chunk_builder
+            from onyx.server.pii_masking.detector import restore_text
 
+            pii_restore_map: dict[str, str] = {}
             stream_response = cast(
                 LiteLLMCustomStreamWrapper,
                 self._completion(
@@ -869,6 +894,7 @@ class LitellmLLM(LLM):
                     reasoning_effort=reasoning_effort,
                     user_identity=user_identity,
                     client=client,
+                    pii_restore_out=pii_restore_map,
                 ),
             )
             chunks = list(stream_response)
@@ -878,6 +904,16 @@ class LitellmLLM(LLM):
             )
 
             model_response = from_litellm_model_response(response)
+            if pii_restore_map:
+                if model_response.choice.message.content:
+                    model_response.choice.message.content = restore_text(
+                        model_response.choice.message.content, pii_restore_map
+                    )
+                if model_response.choice.message.reasoning_content:
+                    model_response.choice.message.reasoning_content = restore_text(
+                        model_response.choice.message.reasoning_content,
+                        pii_restore_map,
+                    )
 
             # Track LLM cost for Onyx-managed API keys
             if model_response.usage:
@@ -954,6 +990,9 @@ class LitellmLLM(LLM):
                 client = HTTPHandler(timeout=timeout_override or self._timeout)
 
             try:
+                from onyx.server.pii_masking.detector import StreamingPlaceholderRestorer
+
+                pii_restore_map: dict[str, str] = {}
                 response = cast(
                     LiteLLMCustomStreamWrapper,
                     self._completion(
@@ -968,11 +1007,48 @@ class LitellmLLM(LLM):
                         reasoning_effort=reasoning_effort,
                         user_identity=user_identity,
                         client=client,
+                        pii_restore_out=pii_restore_map,
                     ),
+                )
+                content_restorer = (
+                    StreamingPlaceholderRestorer(pii_restore_map)
+                    if pii_restore_map
+                    else None
+                )
+                reasoning_restorer = (
+                    StreamingPlaceholderRestorer(pii_restore_map)
+                    if pii_restore_map
+                    else None
                 )
 
                 for chunk in response:
                     model_response = from_litellm_model_response_stream(chunk)
+                    if content_restorer:
+                        if model_response.choice.delta.content is not None:
+                            model_response.choice.delta.content = (
+                                content_restorer.process_delta(
+                                    model_response.choice.delta.content
+                                )
+                            )
+                        if model_response.choice.finish_reason is not None:
+                            tail = content_restorer.flush()
+                            if tail:
+                                model_response.choice.delta.content = (
+                                    model_response.choice.delta.content or ""
+                                ) + tail
+                    if reasoning_restorer:
+                        if model_response.choice.delta.reasoning_content is not None:
+                            model_response.choice.delta.reasoning_content = (
+                                reasoning_restorer.process_delta(
+                                    model_response.choice.delta.reasoning_content
+                                )
+                            )
+                        if model_response.choice.finish_reason is not None:
+                            r_tail = reasoning_restorer.flush()
+                            if r_tail:
+                                model_response.choice.delta.reasoning_content = (
+                                    model_response.choice.delta.reasoning_content or ""
+                                ) + r_tail
 
                     # Track LLM cost when usage info is available (typically in the last chunk)
                     if model_response.usage:
@@ -980,6 +1056,24 @@ class LitellmLLM(LLM):
 
                     yielded_any = True
                     yield model_response
+
+                final_c = content_restorer.flush() if content_restorer else ""
+                final_r = reasoning_restorer.flush() if reasoning_restorer else ""
+                if final_c or final_r:
+                    from onyx.llm.model_response import Delta
+                    from onyx.llm.model_response import ModelResponseStream
+                    from onyx.llm.model_response import StreamingChoice
+
+                    yield ModelResponseStream(
+                        id="pii-flush",
+                        created="0",
+                        choice=StreamingChoice(
+                            delta=Delta(
+                                content=final_c or None,
+                                reasoning_content=final_r or None,
+                            )
+                        ),
+                    )
                 return
             except retryable_exceptions as e:
                 if yielded_any or attempt >= max_attempts - 1:

@@ -36,7 +36,7 @@ import WorkspaceThemeSwitcher from "@/components/WorkspaceThemeSwitcher";
 import ChatAtmosphereBackdrop from "@/components/ChatAtmosphereBackdrop";
 import FloatingWorkspaceDock from "@/components/FloatingWorkspaceDock";
 import { useUser } from "@/providers/UserProvider";
-import { Plus } from "lucide-react";
+import { Plus, Sparkles } from "lucide-react";
 import MoveCustomAgentChatModal from "@/sections/modals/MoveCustomAgentChatModal";
 import ConfirmationModalLayout from "@/refresh-components/layouts/ConfirmationModalLayout";
 import FrostedDiv from "@/refresh-components/FrostedDiv";
@@ -71,7 +71,11 @@ import { useCustomFooterContent } from "@/lib/app/hooks";
 // Header
 // ---------------------------------------------------------------------------
 
-function Header() {
+function Header({
+  studioControls,
+}: {
+  studioControls: StudioDockControls | null;
+}) {
   const appFocus = useAppFocus();
   const businessTier = useTierAtLeast(Tier.BUSINESS);
   const { state, setAppMode } = useQueryController();
@@ -420,6 +424,30 @@ function Header() {
                 </FrostedDiv>
               )}
 
+              {studioControls?.showStudioToggle && (
+                <button
+                  type="button"
+                  onClick={studioControls.onToggleStudio}
+                  title="Toggle Synthesis Studio drawer"
+                  className={cn(
+                    "hidden sm:inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-all cursor-pointer",
+                    studioControls.studioOpen
+                      ? "bg-[#4285F4] border-[#4285F4] text-white shadow-xs"
+                      : "border-border-01 bg-background-tint-01 hover:border-[#4285F4]/50 text-text-04 hover:text-[#1A73E8]"
+                  )}
+                >
+                  <Sparkles
+                    className={cn(
+                      "h-3.5 w-3.5",
+                      studioControls.studioOpen
+                        ? "text-white"
+                        : "text-[#9B72CB] dark:text-[#D8B4FE]"
+                    )}
+                  />
+                  <span>Studio</span>
+                </button>
+              )}
+
               <Link
                 href="/app"
                 title="New notebook session"
@@ -623,7 +651,7 @@ export default function AppChrome({ children }: AppChromeProps) {
             {!showBackground && <ChatAtmosphereBackdrop />}
 
             {/* Header */}
-            <Header />
+            <Header studioControls={studioControls} />
             <RootLayout.MainContent>{children}</RootLayout.MainContent>
             <Footer />
           </div>

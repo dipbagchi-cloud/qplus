@@ -239,7 +239,7 @@ export default function AppPage({ firstMessage }: ChatPageProps) {
 
   const [presentingDocument, setPresentingDocument] =
     useState<MinimalOnyxDocument | null>(null);
-  const [studioOpen, setStudioOpen] = useState(true);
+  const [studioOpen, setStudioOpen] = useState(false);
   const setStudioDockControls = useSetStudioDockControls();
 
   const llmManager = useLlmManager(currentChatSession ?? undefined, liveAgent);
@@ -806,39 +806,57 @@ export default function AppPage({ firstMessage }: ChatPageProps) {
       <FederatedOAuthModal />
 
       {!(noAgents && !isLoadingAgents) && !isMobile && (
-        <RootLayout.RightPanel>
-          <div
-            className={cn(
-              "overflow-hidden transition-all duration-300 ease-in-out h-full flex",
-              retrievalEnabled && documentSidebarVisible
-                ? "w-100"
-                : !appFocus.isProject() && studioOpen
-                  ? "w-0 lg:w-80 xl:w-88"
-                  : "w-0"
-            )}
-          >
-            {retrievalEnabled && documentSidebarVisible ? (
-              <DocumentsSidebar
-                setPresentingDocument={setPresentingDocument}
-                modal={false}
-                closeSidebar={handleDesktopDocumentSidebarClose}
-                selectedDocuments={selectedDocuments}
-              />
-            ) : !appFocus.isProject() && studioOpen ? (
-              <NotebookStudioRail
-                connectedSourcesCount={sources.length}
-                attachedFilesCount={currentMessageFiles.length}
-                sessionsCount={chatSessions.length}
-                agentsCount={agents.length}
-                onSelectStudioPrompt={(prompt) => {
-                  chatInputBarRef.current?.setText(prompt);
-                  document.getElementById("onyx-chat-input-textbox")?.focus();
-                }}
-                onClose={() => setStudioOpen(false)}
-              />
-            ) : null}
-          </div>
-        </RootLayout.RightPanel>
+        <>
+          <RootLayout.RightPanel>
+            <div
+              className={cn(
+                "overflow-hidden transition-all duration-300 ease-in-out h-full flex",
+                retrievalEnabled && documentSidebarVisible ? "w-100" : "w-0"
+              )}
+            >
+              {retrievalEnabled && documentSidebarVisible ? (
+                <DocumentsSidebar
+                  setPresentingDocument={setPresentingDocument}
+                  modal={false}
+                  closeSidebar={handleDesktopDocumentSidebarClose}
+                  selectedDocuments={selectedDocuments}
+                />
+              ) : null}
+            </div>
+          </RootLayout.RightPanel>
+
+          {/* Non-intrusive Slide-Over Studio Drawer (no layout squeeze!) */}
+          <AnimatePresence>
+            {studioOpen &&
+              !appFocus.isProject() &&
+              !(retrievalEnabled && documentSidebarVisible) && (
+                <>
+                  <motion.div
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    onClick={() => setStudioOpen(false)}
+                    className="fixed inset-0 z-30 bg-slate-950/15 dark:bg-black/35 backdrop-blur-[1px]"
+                  />
+                  <div className="fixed top-14 right-3 bottom-16 z-40 w-[308px] pointer-events-auto">
+                    <NotebookStudioRail
+                      connectedSourcesCount={sources.length}
+                      attachedFilesCount={currentMessageFiles.length}
+                      sessionsCount={chatSessions.length}
+                      agentsCount={agents.length}
+                      onSelectStudioPrompt={(prompt) => {
+                        chatInputBarRef.current?.setText(prompt);
+                        document
+                          .getElementById("onyx-chat-input-textbox")
+                          ?.focus();
+                      }}
+                      onClose={() => setStudioOpen(false)}
+                    />
+                  </div>
+                </>
+              )}
+          </AnimatePresence>
+        </>
       )}
 
       <div className="w-full h-full overflow-hidden">

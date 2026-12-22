@@ -4,9 +4,7 @@ import Link from "next/link";
 import { motion } from "motion/react";
 import AdminSidebar from "@/sections/sidebar/AdminSidebar";
 import AdminControlHub from "@/sections/admin/AdminControlHub";
-import WorkspaceAppLauncher from "@/components/WorkspaceAppLauncher";
 import WorkspaceThemeSwitcher from "@/components/WorkspaceThemeSwitcher";
-import FloatingWorkspaceDock from "@/components/FloatingWorkspaceDock";
 import { useUser } from "@/providers/UserProvider";
 import { usePathname } from "next/navigation";
 import { useSettings } from "@/lib/settings/hooks";
@@ -56,7 +54,8 @@ export default function AdminChrome({ children }: AdminChromeProps) {
   }
 
   return (
-    <RootLayout.Root>
+    <div data-admin-surface="true" className="h-full w-full">
+      <RootLayout.Root>
       {settings.application_status === ApplicationStatus.PAYMENT_REMINDER && (
         <div className="fixed top-2 left-1/2 -translate-x-1/2 bg-status-warning-01 border border-status-warning-02 p-4 rounded-lg shadow-lg z-50 max-w-md text-center">
           <Text font="main-ui-body" color="text-05">
@@ -78,7 +77,7 @@ export default function AdminChrome({ children }: AdminChromeProps) {
         <div className="relative isolate flex-1 flex flex-col min-h-0 overflow-hidden">
         <RootLayout.Header>
           <div className="w-full h-full px-2.5 sm:px-4 pt-2 pb-0.5">
-            <div className="h-full w-full flex items-center justify-between px-4 sm:px-5 rounded-16 bg-background-neutral-00/78 backdrop-blur-xl border border-border-01/85 shadow-[0_10px_28px_-14px_rgba(10,10,10,0.14)]">
+            <div className="h-full w-full flex items-center justify-between px-4 sm:px-5 rounded-2xl bg-white/70 dark:bg-[#111727]/72 backdrop-blur-xl border border-white/60 dark:border-white/12 shadow-[0_8px_28px_-14px_rgba(15,23,42,0.16),inset_0_1px_0_rgba(255,255,255,0.75)]">
             <div className="flex items-center gap-2.5">
               {isMobile && !hasCustomSidebar && (
                 <Button
@@ -87,33 +86,25 @@ export default function AdminChrome({ children }: AdminChromeProps) {
                   onClick={() => setFolded(false)}
                 />
               )}
-              <span className="inline-flex items-center gap-2 rounded-full border border-[#E6E3DA] dark:border-border-01 bg-[#F5F3EC] dark:bg-background-tint-01 text-[#141414] dark:text-text-05 px-3 py-1 text-xs font-semibold tracking-tight">
-                <span className="h-2 w-2 rounded-full bg-[#343CED] dark:bg-[#8B94FF]" />
-                {settings.appName} Admin
+              <span className="inline-flex items-center gap-2 rounded-full border border-white/70 dark:border-white/15 bg-white/70 dark:bg-white/[0.08] backdrop-blur-md text-[#111827] dark:text-white px-3 py-1 text-xs font-semibold tracking-tight shadow-2xs">
+                <span className="h-2 w-2 rounded-full bg-gradient-to-r from-[#4285F4] to-[#9B72CB]" />
+                {settings.appName} Admin Console
               </span>
             </div>
 
             <div className="flex items-center gap-2">
               <Link
-                href="/"
-                className="hidden sm:inline-flex items-center rounded-full border border-[#E6E3DA] dark:border-border-01 bg-[#FAF9F6] dark:bg-background-tint-01 hover:bg-[#EFECE3] dark:hover:bg-background-tint-02 px-3.5 py-1.5 text-xs font-semibold text-text-04 transition-colors"
-              >
-                Home
-              </Link>
-              <Button
                 href="/app"
-                prominence="secondary"
-                size="sm"
-                icon={SvgArrowLeft}
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/70 dark:border-white/15 bg-white/70 dark:bg-white/[0.08] backdrop-blur-md hover:border-[#4285F4]/50 hover:text-[#1A73E8] px-3.5 py-1.5 text-xs font-semibold text-[#374151] dark:text-[#E5E7EB] transition-all shadow-2xs"
               >
-                Back to Main App
-              </Button>
+                <SvgArrowLeft className="h-3.5 w-3.5" />
+                <span>Exit Admin</span>
+              </Link>
               <WorkspaceThemeSwitcher compact />
-              <WorkspaceAppLauncher />
               <Link
                 href="/app/settings/general"
                 title={user?.email ?? "Admin Account"}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#141414] dark:bg-[#343CED] text-white text-xs font-semibold ring-2 ring-[#343CED]/25 hover:opacity-90 transition-opacity"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-[#4285F4] to-[#9B72CB] text-white text-xs font-semibold ring-2 ring-white/60 dark:ring-white/15 hover:opacity-90 transition-opacity shadow-xs"
               >
                 {userInitial}
               </Link>
@@ -123,17 +114,22 @@ export default function AdminChrome({ children }: AdminChromeProps) {
         </RootLayout.Header>
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 z-[-1] overflow-hidden"
+          className="pointer-events-none fixed inset-0 z-[-1] overflow-hidden"
         >
           <motion.div
-            animate={{ x: [0, 30, -15, 0], y: [0, 20, -10, 0], scale: [1, 1.08, 1] }}
+            animate={{ x: [0, 36, -18, 0], y: [0, 22, -12, 0], scale: [1, 1.08, 1] }}
             transition={{ duration: 16, repeat: Infinity, ease: "easeInOut" }}
-            className="absolute -top-24 right-[10%] h-96 w-96 rounded-full bg-[#343CED]/12 dark:bg-[#4850F2]/18 blur-3xl"
+            className="absolute -top-24 right-[8%] h-[28rem] w-[28rem] rounded-full bg-[#4285F4]/20 dark:bg-[#4285F4]/24 blur-3xl"
           />
           <motion.div
-            animate={{ x: [0, -28, 16, 0], y: [0, -18, 12, 0] }}
+            animate={{ x: [0, -30, 18, 0], y: [0, -20, 14, 0] }}
             transition={{ duration: 20, repeat: Infinity, ease: "easeInOut" }}
-            className="absolute bottom-[-10%] left-[12%] h-80 w-80 rounded-full bg-[#6D28D9]/8 dark:bg-[#6D28D9]/12 blur-3xl"
+            className="absolute bottom-[-8%] left-[14%] h-[24rem] w-[24rem] rounded-full bg-[#9B72CB]/18 dark:bg-[#9B72CB]/20 blur-3xl"
+          />
+          <motion.div
+            animate={{ x: [0, 20, -14, 0], y: [0, -16, 12, 0] }}
+            transition={{ duration: 22, repeat: Infinity, ease: "easeInOut" }}
+            className="absolute top-[38%] left-[42%] h-[20rem] w-[20rem] rounded-full bg-[#EC4899]/10 dark:bg-[#EC4899]/14 blur-3xl"
           />
         </div>
         <RootLayout.MainContent>
@@ -141,8 +137,8 @@ export default function AdminChrome({ children }: AdminChromeProps) {
           {content}
         </RootLayout.MainContent>
         </div>
-        <FloatingWorkspaceDock />
       </RootLayout.App>
     </RootLayout.Root>
+    </div>
   );
 }

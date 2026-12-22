@@ -1,13 +1,13 @@
 "use client";
 
 import { use } from "react";
-import EditGroupPage from "@/refresh-pages/admin/GroupsPage/EditGroupPage";
+import MembersAndGroupsPage from "@/refresh-pages/admin/MembersAndGroupsPage";
 
-export default function EditGroupRoute({
+export default function EeEditGroupAdminRoutePage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
   const { id } = use(params);
-  return <EditGroupPage groupId={Number(id)} />;
+  return <MembersAndGroupsPage initialTab="groups" initialEditGroupId={id} />;
 }

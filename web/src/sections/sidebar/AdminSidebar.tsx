@@ -11,7 +11,7 @@ import { useUser } from "@/providers/UserProvider";
 import { UserRole } from "@/lib/types";
 import { Settings, Tier } from "@/lib/settings/types";
 import { tierAtLeast } from "@/lib/tiers";
-import { InputTypeIn, SidebarTab, Tooltip } from "@opal/components";
+import { InputTypeIn, SidebarTab } from "@opal/components";
 import {
   SvgArrowLeft,
   SvgArrowUpCircle,
@@ -31,7 +31,7 @@ import { IconFunctionComponent } from "@opal/types";
 import AccountPopover from "@/sections/sidebar/AccountPopover";
 import { renderAppLogo } from "@/sections/sidebar/SidebarWrapper";
 import { useShowLogoWhenFolded } from "@/lib/sidebar/hooks";
-import { cn, markdown } from "@opal/utils";
+import { cn } from "@opal/utils";
 
 const SECTIONS = {
   INSIGHTS: "Insights",
@@ -121,10 +121,12 @@ function buildItems(
     requiredTier: Tier,
     extraEnabled = true
   ) => {
+    if (!(tierAtLeast(tier, requiredTier) && extraEnabled)) {
+      return;
+    }
     items.push({
       ...sidebarItem(route),
       section,
-      disabled: !(tierAtLeast(tier, requiredTier) && extraEnabled),
       requiredTier,
     });
   };
@@ -188,8 +190,8 @@ function buildItems(
       Tier.ENTERPRISE,
       hooksEnabled
     );
-    add(SECTIONS.ACCESS_AND_EXTENSIONS, ADMIN_ROUTES.USERS);
-    addGated(SECTIONS.ACCESS_AND_EXTENSIONS, ADMIN_ROUTES.GROUPS, Tier.BUSINESS);
+    add(SECTIONS.ACCESS_AND_EXTENSIONS, ADMIN_ROUTES.GROUPS);
+    add(SECTIONS.ACCESS_AND_EXTENSIONS, ADMIN_ROUTES.ROLES);
     addGated(SECTIONS.ACCESS_AND_EXTENSIONS, ADMIN_ROUTES.SCIM, Tier.ENTERPRISE);
     add(SECTIONS.ACCESS_AND_EXTENSIONS, ADMIN_ROUTES.SLACK_BOTS);
     add(SECTIONS.ACCESS_AND_EXTENSIONS, ADMIN_ROUTES.DISCORD_BOTS);
@@ -226,6 +228,10 @@ function buildItems(
         Tier.ENTERPRISE
       );
     }
+    add(
+      SECTIONS.WORKSPACE_AND_GOVERNANCE,
+      ADMIN_ROUTES.PII_MASKING
+    );
     add(
       SECTIONS.WORKSPACE_AND_GOVERNANCE,
       ADMIN_ROUTES.SECURITY_HARDENING
@@ -337,13 +343,13 @@ export default function AdminSidebar() {
           </SidebarTab>
         ) : (
           <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between rounded-12 border border-[#E6E3DA] dark:border-border-01 bg-[#F5F3EC] dark:bg-background-tint-01 px-3 py-1.5">
-              <span className="text-[11px] font-semibold tracking-wide text-[#141414] dark:text-text-05">
-                Admin
+            <div className="flex items-center justify-between rounded-xl border border-white/60 dark:border-white/12 bg-white/65 dark:bg-white/[0.06] backdrop-blur-md px-3 py-1.5 shadow-2xs">
+              <span className="text-[11px] font-bold tracking-wide text-[#111827] dark:text-white">
+                Admin Console
               </span>
-              <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-[#343CED] dark:text-[#8B94FF]">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#343CED] dark:bg-[#8B94FF]" />
-                Console
+              <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-[#4285F4] dark:text-[#93C5FD]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#4285F4] animate-pulse" />
+                Live
               </span>
             </div>
             <InputTypeIn
@@ -382,27 +388,6 @@ export default function AdminSidebar() {
                     (item.link === ADMIN_ROUTES.INDEX_SETTINGS.path &&
                       pathname === ADMIN_ROUTES.INDEX_SETTINGS.path);
 
-                  if (item.disabled) {
-                    const tip = markdown(
-                      item.requiredTier === Tier.ENTERPRISE
-                        ? "Available on the [Enterprise plan](/admin/billing)."
-                        : "Available on the [Business or Enterprise plan](/admin/billing)."
-                    );
-                    return (
-                      <Tooltip key={item.link} tooltip={tip} side="right">
-                        <div className="flex items-center justify-between gap-2 rounded-12 px-2.5 py-1.5 text-xs text-text-02 opacity-65 cursor-not-allowed">
-                          <span className="inline-flex items-center gap-2.5 min-w-0">
-                            <Icon size={15} className="shrink-0" />
-                            <span className="truncate">{item.name}</span>
-                          </span>
-                          <span className="rounded-full border border-border-01 bg-background-tint-01 px-1.5 py-0.2 text-[9px] font-semibold uppercase tracking-wide text-text-03 shrink-0">
-                            {item.requiredTier === Tier.ENTERPRISE ? "ENT" : "BIZ"}
-                          </span>
-                        </div>
-                      </Tooltip>
-                    );
-                  }
-
                   return (
                     <Link
                       key={item.link}
@@ -416,7 +401,7 @@ export default function AdminSidebar() {
                               accent.activeText,
                               "font-semibold ring-1 ring-current/20"
                             )
-                          : "font-medium text-text-04 hover:bg-[#F3F0E8]/80 dark:hover:bg-background-tint-02 hover:text-text-05"
+                          : "font-medium text-text-04 hover:bg-white/60 dark:hover:bg-white/[0.06] hover:text-text-05"
                       )}
                     >
                       <span className="inline-flex items-center gap-2.5 min-w-0">
@@ -448,13 +433,13 @@ export default function AdminSidebar() {
 
       <SidebarLayouts.Footer>
         {!folded && (
-          <div className="border-t border-[#E6E3DA] dark:border-border-01 pt-2 mb-1">
+          <div className="border-t border-white/50 dark:border-white/10 pt-2 mb-1">
             <Link
               href="/app"
-              className="flex items-center gap-2.5 rounded-12 px-2.5 py-2 text-[13px] font-semibold text-[#141414] dark:text-text-05 bg-[#F5F3EC]/80 hover:bg-[#ECE8DD] dark:bg-background-tint-01 dark:hover:bg-background-tint-02 border border-[#E6E3DA] dark:border-border-01 transition-colors"
+              className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-semibold text-[#111827] dark:text-white bg-white/65 hover:bg-white/90 dark:bg-white/[0.06] dark:hover:bg-white/10 backdrop-blur-md border border-white/60 dark:border-white/12 transition-all shadow-2xs"
             >
-              <SvgArrowLeft size={15} className="text-[#343CED] dark:text-[#8B94FF] shrink-0" />
-              <span>Back to Main App</span>
+              <SvgArrowLeft size={15} className="text-[#4285F4] dark:text-[#93C5FD] shrink-0" />
+              <span>Exit to Main App</span>
             </Link>
           </div>
         )}

@@ -992,3 +992,125 @@ html[data-qcore-theme="cyber-slate"] .qcore-chat-glow-shell {
     animation: none;
   }
 }
+
+/* ── Admin Console Glassmorphism Surface & Popups ────────────────────────── */
+[data-admin-surface="true"] {
+  background:
+    radial-gradient(960px 540px at 8% -10%, rgba(66, 133, 244, 0.14), transparent 62%),
+    radial-gradient(840px 500px at 92% 4%, rgba(155, 114, 203, 0.14), transparent 58%),
+    radial-gradient(760px 520px at 55% 108%, rgba(52, 168, 83, 0.08), transparent 60%),
+    linear-gradient(180deg, #f3f6fc 0%, #eef2fa 100%);
+}
+
+.dark [data-admin-surface="true"] {
+  background:
+    radial-gradient(960px 540px at 8% -10%, rgba(66, 133, 244, 0.22), transparent 62%),
+    radial-gradient(840px 500px at 92% 4%, rgba(155, 114, 203, 0.18), transparent 58%),
+    radial-gradient(760px 520px at 55% 108%, rgba(236, 72, 153, 0.1), transparent 60%),
+    linear-gradient(180deg, #090d18 0%, #0d1323 100%);
+}
+
+[data-admin-surface="true"] [class*="sidebar-root"],
+[data-admin-surface="true"] aside {
+  background: rgba(255, 255, 255, 0.62) !important;
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  border-color: rgba(255, 255, 255, 0.65) !important;
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.55);
+}
+
+.dark [data-admin-surface="true"] [class*="sidebar-root"],
+.dark [data-admin-surface="true"] aside {
+  background: rgba(15, 22, 38, 0.68) !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.06);
+}
+
+[data-admin-surface="true"] .card[data-variant="primary"],
+[data-admin-surface="true"] .card[data-variant="borderless"],
+[data-admin-surface="true"] section.rounded-2xl,
+[data-admin-surface="true"] section.rounded-xl {
+  background: rgba(255, 255, 255, 0.68) !important;
+  backdrop-filter: blur(18px) saturate(155%);
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
+  border-color: rgba(255, 255, 255, 0.72) !important;
+  box-shadow:
+    0 12px 32px -16px rgba(15, 23, 42, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  transition:
+    box-shadow 180ms ease,
+    border-color 180ms ease,
+    transform 180ms ease;
+}
+
+.dark [data-admin-surface="true"] .card[data-variant="primary"],
+.dark [data-admin-surface="true"] .card[data-variant="borderless"],
+.dark [data-admin-surface="true"] section.rounded-2xl,
+.dark [data-admin-surface="true"] section.rounded-xl {
+  background: rgba(17, 24, 41, 0.68) !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  box-shadow:
+    0 14px 36px -16px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+[data-admin-surface="true"] [aria-label="admin-page-title"] {
+  padding: 0.75rem 1rem;
+  border-radius: 1rem;
+  background: rgba(255, 255, 255, 0.62);
+  backdrop-filter: blur(16px) saturate(150%);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  box-shadow: 0 8px 24px -14px rgba(15, 23, 42, 0.14);
+}
+
+.dark [data-admin-surface="true"] [aria-label="admin-page-title"] {
+  background: rgba(17, 24, 41, 0.65);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+[data-admin-surface="true"] table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+[data-admin-surface="true"] table thead th {
+  background: rgba(241, 245, 252, 0.78);
+  backdrop-filter: blur(8px);
+}
+
+.dark [data-admin-surface="true"] table thead th {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+[data-admin-surface="true"] table tbody tr {
+  transition: background-color 140ms ease;
+}
+
+[data-admin-surface="true"] table tbody tr:hover {
+  background: rgba(66, 133, 244, 0.05);
+}
+
+.dark [data-admin-surface="true"] table tbody tr:hover {
+  background: rgba(96, 165, 250, 0.08);
+}
+
+body:has([data-admin-surface="true"]) [role="dialog"],
+body:has([data-admin-surface="true"]) [data-radix-popper-content-wrapper] > div {
+  background: rgba(255, 255, 255, 0.84) !important;
+  backdrop-filter: blur(24px) saturate(170%) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(170%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.72) !important;
+  box-shadow:
+    0 24px 60px -16px rgba(15, 23, 42, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85) !important;
+}
+
+.dark body:has([data-admin-surface="true"]) [role="dialog"],
+.dark body:has([data-admin-surface="true"]) [data-radix-popper-content-wrapper] > div {
+  background: rgba(15, 22, 38, 0.84) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  box-shadow:
+    0 24px 60px -16px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1) !important;
+}

@@ -28,7 +28,6 @@ import {
   Terminal,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { VectorNotebookHero } from "@/components/InnerPageVectors";
 import { cn } from "@opal/utils";
 
 export interface WelcomeMessageProps {
@@ -466,10 +465,6 @@ export default function WelcomeMessage({
               : agent?.description ||
                 "Focused AI partner ready to query, reason, and synthesize across your authorized tools."}
           </p>
-        </div>
-
-        <div className="hidden md:block shrink-0">
-          <VectorNotebookHero className="h-24 w-44" />
         </div>
       </div>
 

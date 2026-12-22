@@ -144,8 +144,14 @@ export const ADMIN_ROUTES = {
   GROUPS: {
     path: "/admin/groups",
     icon: SvgUsers,
-    title: "Manage User Groups",
-    sidebarLabel: "Groups",
+    title: "Members & groups",
+    sidebarLabel: "Members & groups",
+  },
+  ROLES: {
+    path: "/admin/roles",
+    icon: SvgShield,
+    title: "Roles",
+    sidebarLabel: "Roles",
   },
   CHAT_PREFERENCES: {
     path: "/admin/configuration/chat-preferences",
@@ -296,6 +302,12 @@ export const ADMIN_ROUTES = {
     icon: SvgShield,
     title: "Security & Hardening",
     sidebarLabel: "Security & Hardening",
+  },
+  PII_MASKING: {
+    path: "/admin/pii-masking",
+    icon: SvgShield,
+    title: "PII masking",
+    sidebarLabel: "PII masking",
   },
   // Prefix-only entries used for layout matching — not rendered as sidebar
   // items or page headers.

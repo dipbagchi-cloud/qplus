@@ -325,8 +325,10 @@ const ModalContent = React.forwardRef<
 
     const cardClasses = cn(
       "overflow-hidden",
-      background === "gray" ? "bg-background-tint-01" : "bg-background-tint-00",
-      "border rounded-16 shadow-2xl",
+      background === "gray"
+        ? "bg-background-tint-01/88"
+        : "bg-background-tint-00/88",
+      "backdrop-blur-2xl border border-white/50 dark:border-white/15 rounded-2xl shadow-[0_24px_60px_-14px_rgba(15,23,42,0.28)]",
       "flex flex-col",
       heightClasses[height]
     );

@@ -3,7 +3,21 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { Route } from "next";
-import { Check, ChevronLeft, ChevronRight, Sparkles } from "lucide-react";
+import {
+  BookOpen,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  GitBranch,
+  Globe,
+  Link2,
+  Rocket,
+  Sparkles,
+  TerminalSquare,
+  Wand2,
+  Workflow,
+  Wrench,
+} from "lucide-react";
 import { cn } from "@opal/utils";
 import {
   useAgentCatalog,
@@ -515,36 +529,161 @@ const BUILDER_STEPS: {
   num: number;
   title: string;
   subtitle: string;
+  Icon: typeof Sparkles;
+  gradient: string;
+  activeBg: string;
+  ring: string;
 }[] = [
   {
     id: "identity",
     num: 1,
     title: "Identity",
     subtitle: "Name, role & persona",
+    Icon: Sparkles,
+    gradient: "from-[#4285F4] to-[#6366F1]",
+    activeBg:
+      "border-[#4285F4]/40 bg-gradient-to-r from-[#4285F4]/10 via-[#6366F1]/5 to-transparent",
+    ring: "shadow-[0_6px_18px_-6px_rgba(66,133,244,0.45)]",
   },
   {
     id: "knowledge",
     num: 2,
     title: "Knowledge",
     subtitle: "Docs & data sources",
+    Icon: BookOpen,
+    gradient: "from-[#10B981] to-[#06B6D4]",
+    activeBg:
+      "border-[#10B981]/40 bg-gradient-to-r from-[#10B981]/10 via-[#06B6D4]/5 to-transparent",
+    ring: "shadow-[0_6px_18px_-6px_rgba(16,185,129,0.45)]",
   },
   {
     id: "tools",
     num: 3,
     title: "Tools",
     subtitle: "Actions & connectors",
+    Icon: Wrench,
+    gradient: "from-[#9B72CB] to-[#EC4899]",
+    activeBg:
+      "border-[#9B72CB]/40 bg-gradient-to-r from-[#9B72CB]/12 via-[#EC4899]/5 to-transparent",
+    ring: "shadow-[0_6px_18px_-6px_rgba(155,114,203,0.45)]",
   },
   {
     id: "deploy",
     num: 4,
     title: "Deploy",
     subtitle: "Model, sharing & rules",
+    Icon: Rocket,
+    gradient: "from-[#F59E0B] to-[#EF4444]",
+    activeBg:
+      "border-[#F59E0B]/40 bg-gradient-to-r from-[#F59E0B]/10 via-[#EF4444]/5 to-transparent",
+    ring: "shadow-[0_6px_18px_-6px_rgba(245,158,11,0.45)]",
   },
   {
     id: "workflow",
     num: 5,
     title: "Workflow",
     subtitle: "Tasks & schedules",
+    Icon: Workflow,
+    gradient: "from-[#0EA5E9] to-[#343CED]",
+    activeBg:
+      "border-[#0EA5E9]/40 bg-gradient-to-r from-[#0EA5E9]/10 via-[#343CED]/5 to-transparent",
+    ring: "shadow-[0_6px_18px_-6px_rgba(14,165,233,0.45)]",
+  },
+];
+
+interface GeminiStudioPreset {
+  id: string;
+  label: string;
+  tagline: string;
+  gradient: string;
+  pillTint: string;
+  name: string;
+  description: string;
+  instructions: string;
+  starters: string[];
+  enableKnowledge?: boolean;
+  tools: {
+    code_interpreter?: boolean;
+    web_search?: boolean;
+    open_url?: boolean;
+    image_generation?: boolean;
+  };
+}
+
+const GEMINI_STUDIO_PRESETS: GeminiStudioPreset[] = [
+  {
+    id: "analyst",
+    label: "Dashboard & Data Gem",
+    tagline: "Excel, charts & live HTML",
+    gradient: "from-[#4285F4] to-[#06B6D4]",
+    pillTint: "border-[#4285F4]/30 bg-[#4285F4]/8 hover:bg-[#4285F4]/14 text-[#1A73E8] dark:text-[#8AB4F8]",
+    name: "Executive Data & Dashboard Gem",
+    description:
+      "Transforms uploaded spreadsheets and metrics into interactive HTML dashboards, formatted Excel workbooks, and PDF briefings.",
+    instructions:
+      "You are an executive analytics and visualization specialist. When files are attached, inspect them immediately using the `python` tool in the current working directory. Produce clean KPI summaries, interactive self-contained HTML dashboards, styled Excel workbooks, and executive PDF reports with clear takeaways.",
+    starters: [
+      "Build an interactive HTML leadership dashboard from my attached Excel file",
+      "Create a formatted multi-sheet Excel report with charts and variance formulas",
+      "Generate an executive PDF summary highlighting top risks and growth drivers",
+    ],
+    enableKnowledge: true,
+    tools: { code_interpreter: true },
+  },
+  {
+    id: "research",
+    label: "Deep Research Gem",
+    tagline: "Web + workspace synthesis",
+    gradient: "from-[#10B981] to-[#0EA5E9]",
+    pillTint: "border-[#10B981]/30 bg-[#10B981]/8 hover:bg-[#10B981]/14 text-[#0F9D58] dark:text-[#6EE7B7]",
+    name: "Strategic Research Gem",
+    description:
+      "Synthesizes internal knowledge bases with live web intelligence into cited, decision-ready briefs.",
+    instructions:
+      "You are a strategic research partner. Cross-check internal documents with authoritative live web sources, open key URLs for depth, cite every factual claim inline, and structure insights with clear executive recommendations.",
+    starters: [
+      "Compare our latest product roadmap against top market competitors",
+      "Summarize recent industry trends and cite primary sources",
+      "Draft an executive briefing memo from our internal docs",
+    ],
+    enableKnowledge: true,
+    tools: { web_search: true, open_url: true },
+  },
+  {
+    id: "slides",
+    label: "Deck & Docs Studio",
+    tagline: "PPTX slides & Word briefs",
+    gradient: "from-[#9B72CB] to-[#EC4899]",
+    pillTint: "border-[#9B72CB]/35 bg-[#9B72CB]/10 hover:bg-[#9B72CB]/16 text-[#7C3AED] dark:text-[#D8B4FE]",
+    name: "Presentation & Document Studio",
+    description:
+      "Crafts polished 16:9 PowerPoint decks, structured Word proposals, and crisp client-ready PDFs.",
+    instructions:
+      "You are a presentation and document designer. Use the `python` tool (`python-pptx`, `python-docx`, `fpdf`, `matplotlib`) to build cohesive, visually balanced slide decks, executive Word documents, and formatted PDFs ready for immediate download.",
+    starters: [
+      "Create a 6-slide 16:9 PowerPoint deck summarizing Q4 performance",
+      "Generate a styled Word proposal document with KPI tables and roadmap",
+      "Turn these notes into an executive one-pager PDF",
+    ],
+    tools: { code_interpreter: true, web_search: true },
+  },
+  {
+    id: "creative",
+    label: "Creative Studio Gem",
+    tagline: "Copy, concepts & visuals",
+    gradient: "from-[#F59E0B] to-[#EA4335]",
+    pillTint: "border-[#F59E0B]/35 bg-[#F59E0B]/10 hover:bg-[#F59E0B]/16 text-[#D97706] dark:text-[#FCD34D]",
+    name: "Creative Launch Partner",
+    description:
+      "Brainstorms campaigns, product messaging, launch copy, and visual concepts with energetic polish.",
+    instructions:
+      "You are a creative director and launch strategist. Offer bold, memorable headlines, distinct tonal options, structured campaign angles, and crisp visual prompts tailored to the audience.",
+    starters: [
+      "Brainstorm 5 bold launch taglines and hero copy concepts",
+      "Write a product announcement email sequence for enterprise leaders",
+      "Design a launch narrative with key talking points and FAQs",
+    ],
+    tools: { web_search: true, image_generation: true },
   },
 ];
 
@@ -1536,9 +1675,11 @@ export default function AgentEditorPage({
                     {/* Agent Form Content with 5-Step Vertical Stepper */}
                     <SettingsLayouts.Body>
                       {selectedTemplate && (
-                        <div className="mb-4 rounded-12 border border-[#0969DA]/30 bg-[#0969DA]/5 px-4 py-2.5 flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-2 text-xs text-text-04">
-                            <Sparkles className="h-4 w-4 text-[#0969DA] shrink-0" />
+                        <div className="mb-4 rounded-16 border border-[#4285F4]/30 bg-gradient-to-r from-[#4285F4]/10 via-[#9B72CB]/10 to-[#D96570]/10 px-4 py-3 flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-2.5 text-xs text-text-04">
+                            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#4285F4] to-[#9B72CB] text-white shadow-xs">
+                              <Sparkles className="h-3.5 w-3.5" />
+                            </span>
                             <span>
                               Pre-filled from{" "}
                               <strong>{selectedTemplate.name}</strong> (
@@ -1550,24 +1691,243 @@ export default function AgentEditorPage({
                           <button
                             type="button"
                             onClick={() => setActiveStep("workflow")}
-                            className="shrink-0 text-xs font-semibold text-[#0969DA] hover:underline"
+                            className="shrink-0 rounded-full bg-background-neutral-00/90 border border-[#4285F4]/30 px-3 py-1 text-xs font-semibold text-[#1A73E8] dark:text-[#8AB4F8] hover:bg-background-neutral-00 transition-colors cursor-pointer"
                           >
                             Jump to Workflow →
                           </button>
                         </div>
                       )}
 
+                      {/* Google Gemini-style Vibrant Gem Studio Hero */}
+                      {(() => {
+                        const activeBuilderStep =
+                          BUILDER_STEPS[activeStepIdx] ?? BUILDER_STEPS[0];
+                        const enabledActionCount = [
+                          values.image_generation,
+                          values.web_search,
+                          values.open_url,
+                          values.code_interpreter,
+                          values.coding_agent,
+                        ].filter(Boolean).length;
+                        const stepProgressPct = Math.round(
+                          ((activeStepIdx + 1) / BUILDER_STEPS.length) * 100
+                        );
+
+                        return (
+                          <div className="relative mb-6 overflow-hidden rounded-2xl border border-[#4285F4]/25 bg-gradient-to-br from-[#4285F4]/10 via-[#9B72CB]/8 to-[#D96570]/10 p-4 sm:p-5 shadow-[0_14px_40px_-18px_rgba(66,133,244,0.32)]">
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute -top-20 -right-16 h-56 w-56 rounded-full bg-gradient-to-br from-[#4285F4]/25 via-[#9B72CB]/20 to-transparent blur-2xl"
+                            />
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute -bottom-24 left-12 h-52 w-52 rounded-full bg-gradient-to-tr from-[#06B6D4]/20 via-[#10B981]/15 to-transparent blur-2xl"
+                            />
+
+                            <div className="relative flex flex-col gap-4">
+                              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                                <div className="flex items-center gap-3.5 min-w-0">
+                                  <div className="relative shrink-0 rounded-2xl p-[2px] bg-gradient-to-br from-[#4285F4] via-[#9B72CB] to-[#D96570] shadow-[0_8px_22px_-6px_rgba(155,114,203,0.5)]">
+                                    <div className="flex h-13 w-13 items-center justify-center rounded-[14px] bg-background-neutral-00">
+                                      <CustomAgentAvatar
+                                        size={34}
+                                        src={
+                                          values.uploaded_image_id &&
+                                          existingAgent?.id != null
+                                            ? buildAgentAvatarUrl(
+                                                existingAgent.id
+                                              )
+                                            : undefined
+                                        }
+                                        iconName={values.icon_name ?? undefined}
+                                        name={values.name || "Gem Agent"}
+                                      />
+                                    </div>
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-[#4285F4] via-[#9B72CB] to-[#D96570] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white shadow-2xs">
+                                        <Sparkles className="h-3 w-3" />
+                                        Q.core Gem Studio
+                                      </span>
+                                      <span className="text-[11px] font-medium text-text-03">
+                                        Step {activeStepIdx + 1} of{" "}
+                                        {BUILDER_STEPS.length} ·{" "}
+                                        {activeBuilderStep?.title}
+                                      </span>
+                                    </div>
+                                    <h2 className="mt-1 truncate text-base sm:text-lg font-bold tracking-tight text-text-05">
+                                      {values.name?.trim() ||
+                                        (existingAgent
+                                          ? "Customize your AI Gem"
+                                          : "Design a custom AI Gem")}
+                                    </h2>
+                                    <p className="truncate text-xs text-text-03">
+                                      {values.description?.trim() ||
+                                        "Shape personality, connect knowledge & tools, and automate workflows."}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                {/* Live capability pills */}
+                                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                  <span
+                                    className={cn(
+                                      "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold",
+                                      values.enable_knowledge
+                                        ? "border-[#10B981]/35 bg-[#10B981]/12 text-[#0F9D58] dark:text-[#6EE7B7]"
+                                        : "border-border-01 bg-background-neutral-00/75 text-text-03"
+                                    )}
+                                  >
+                                    <BookOpen className="h-3 w-3" />
+                                    Knowledge{" "}
+                                    {values.enable_knowledge ? "On" : "Off"}
+                                  </span>
+                                  <span
+                                    className={cn(
+                                      "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold",
+                                      enabledActionCount > 0
+                                        ? "border-[#9B72CB]/35 bg-[#9B72CB]/12 text-[#7C3AED] dark:text-[#D8B4FE]"
+                                        : "border-border-01 bg-background-neutral-00/75 text-text-03"
+                                    )}
+                                  >
+                                    <Wrench className="h-3 w-3" />
+                                    {enabledActionCount} Action
+                                    {enabledActionCount === 1 ? "" : "s"}
+                                  </span>
+                                  <span
+                                    className={cn(
+                                      "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold",
+                                      workflowDraft.schedule_enabled
+                                        ? "border-[#0EA5E9]/35 bg-[#0EA5E9]/12 text-[#0284C7] dark:text-[#7DD3FC]"
+                                        : "border-border-01 bg-background-neutral-00/75 text-text-03"
+                                    )}
+                                  >
+                                    <Workflow className="h-3 w-3" />
+                                    {workflowDraft.schedule_enabled
+                                      ? "Scheduled"
+                                      : "On-demand"}
+                                  </span>
+                                </div>
+                              </div>
+
+                              {/* Quick-start Gem Preset Strip */}
+                              {!existingAgent && !selectedTemplate && (
+                                <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-border-01/50">
+                                  <span className="text-[11px] font-semibold text-text-03 mr-1">
+                                    Quick-start Gem:
+                                  </span>
+                                  {GEMINI_STUDIO_PRESETS.map((preset) => (
+                                    <button
+                                      key={preset.id}
+                                      type="button"
+                                      onClick={() => {
+                                        setFieldValue("name", preset.name);
+                                        setFieldValue(
+                                          "description",
+                                          preset.description
+                                        );
+                                        setFieldValue(
+                                          "instructions",
+                                          preset.instructions
+                                        );
+                                        const filledStarters = Array.from(
+                                          {
+                                            length:
+                                              STARTER_MESSAGES_EXAMPLES.length,
+                                          },
+                                          (_, i) => preset.starters[i] ?? ""
+                                        );
+                                        setFieldValue(
+                                          "starter_messages",
+                                          filledStarters
+                                        );
+                                        if (preset.enableKnowledge) {
+                                          setFieldValue(
+                                            "enable_knowledge",
+                                            true
+                                          );
+                                        }
+                                        if (
+                                          preset.tools.code_interpreter &&
+                                          codeInterpreterTool
+                                        ) {
+                                          setFieldValue(
+                                            "code_interpreter",
+                                            true
+                                          );
+                                        }
+                                        if (
+                                          preset.tools.web_search &&
+                                          webSearchTool
+                                        ) {
+                                          setFieldValue("web_search", true);
+                                        }
+                                        if (
+                                          preset.tools.open_url &&
+                                          openURLTool
+                                        ) {
+                                          setFieldValue("open_url", true);
+                                        }
+                                        if (
+                                          preset.tools.image_generation &&
+                                          isImageGenerationAvailable
+                                        ) {
+                                          setFieldValue(
+                                            "image_generation",
+                                            true
+                                          );
+                                        }
+                                        toast.success(
+                                          `Loaded "${preset.label}" starter`
+                                        );
+                                      }}
+                                      className={cn(
+                                        "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-all cursor-pointer",
+                                        preset.pillTint
+                                      )}
+                                      title={preset.tagline}
+                                    >
+                                      <span
+                                        className={cn(
+                                          "h-2 w-2 rounded-full bg-gradient-to-r",
+                                          preset.gradient
+                                        )}
+                                      />
+                                      <span>{preset.label}</span>
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+
+                              {/* Step progress ribbon */}
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-background-neutral-00/80 border border-border-01/40">
+                                <div
+                                  className={cn(
+                                    "h-full rounded-full bg-gradient-to-r transition-all duration-300",
+                                    activeBuilderStep?.gradient ??
+                                      "from-[#4285F4] via-[#9B72CB] to-[#D96570]"
+                                  )}
+                                  style={{ width: `${stepProgressPct}%` }}
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })()}
+
                       <div className="flex flex-col lg:flex-row gap-6 items-start w-full">
-                        {/* Left 5-Step Vertical Stepper */}
+                        {/* Left 5-Step Vibrant Gem Stepper */}
                         <aside
                           aria-label="Agent builder steps"
-                          className="w-full lg:w-60 shrink-0 flex lg:flex-col gap-1.5 overflow-x-auto pb-1 lg:pb-0"
+                          className="w-full lg:w-64 shrink-0 flex lg:flex-col gap-2 overflow-x-auto pb-1 lg:pb-0"
                         >
                           {BUILDER_STEPS.map((step, idx) => {
                             const isCurrent = activeStep === step.id;
                             const isCompleted =
                               idx < activeStepIdx ||
                               (existingAgent != null && !isCurrent);
+                            const StepIcon = step.Icon;
 
                             return (
                               <button
@@ -1575,24 +1935,26 @@ export default function AgentEditorPage({
                                 type="button"
                                 onClick={() => setActiveStep(step.id)}
                                 className={cn(
-                                  "flex items-center gap-3 rounded-12 px-3.5 py-2.5 text-left transition-all shrink-0 lg:w-full border",
+                                  "flex items-center gap-3 rounded-2xl px-3.5 py-3 text-left transition-all duration-200 shrink-0 lg:w-full border cursor-pointer",
                                   isCurrent
-                                    ? "bg-background-neutral-00 border-border-01 shadow-sm"
-                                    : "border-transparent hover:bg-background-tint-01/70"
+                                    ? `${step.activeBg} ${step.ring}`
+                                    : "border-border-01/50 bg-background-neutral-00/60 hover:bg-background-tint-01 hover:border-border-01"
                                 )}
                               >
                                 <span
                                   className={cn(
-                                    "flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold transition-colors",
-                                    isCurrent || isCompleted
-                                      ? "bg-[#0969DA] text-white"
-                                      : "bg-background-tint-02 text-text-03"
+                                    "flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-xs font-semibold transition-all",
+                                    isCurrent
+                                      ? `bg-gradient-to-br ${step.gradient} text-white shadow-xs`
+                                      : isCompleted
+                                        ? "bg-[#10B981]/15 text-[#0F9D58] dark:text-[#6EE7B7] border border-[#10B981]/30"
+                                        : "bg-background-tint-02 text-text-03"
                                   )}
                                 >
                                   {isCompleted ? (
-                                    <Check className="h-3.5 w-3.5 stroke-[2.5]" />
+                                    <Check className="h-4 w-4 stroke-[2.5]" />
                                   ) : (
-                                    step.num
+                                    <StepIcon className="h-4 w-4" />
                                   )}
                                 </span>
                                 <div className="min-w-0">
@@ -1604,7 +1966,7 @@ export default function AgentEditorPage({
                                         : "text-text-04"
                                     )}
                                   >
-                                    {step.title}
+                                    {step.num}. {step.title}
                                   </div>
                                   <div className="text-[11px] text-text-03 truncate">
                                     {step.subtitle}
@@ -1618,70 +1980,75 @@ export default function AgentEditorPage({
                         {/* Right Step Content */}
                         <div className="flex-1 min-w-0 w-full flex flex-col gap-6">
                           {activeStep === "identity" && (
-                            <>
-                      <GeneralLayouts.Section
-                        flexDirection="row"
-                        gap={2.5}
-                        alignItems="start"
-                      >
-                        <GeneralLayouts.Section>
-                          <InputVertical withLabel="name" title="Name">
-                            <InputTypeInField
-                              name="name"
-                              placeholder="Name your agent"
-                            />
-                          </InputVertical>
+                            <div className="flex flex-col gap-5">
+                              <div className="relative overflow-hidden rounded-2xl border border-border-01/80 bg-background-neutral-00/95 p-5 shadow-[0_14px_34px_-18px_rgba(66,133,244,0.22)]">
+                                <div
+                                  aria-hidden="true"
+                                  className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[#4285F4] via-[#9B72CB] to-[#D96570]"
+                                />
+                                <GeneralLayouts.Section
+                                  flexDirection="row"
+                                  gap={2.5}
+                                  alignItems="start"
+                                >
+                                  <GeneralLayouts.Section>
+                                    <InputVertical withLabel="name" title="Name">
+                                      <InputTypeInField
+                                        name="name"
+                                        placeholder="Name your Gem (e.g. Executive Data Analyst)"
+                                      />
+                                    </InputVertical>
 
-                          <InputVertical
-                            withLabel="description"
-                            title="Description"
-                            suffix="optional"
-                          >
-                            <InputTextAreaField
-                              name="description"
-                              placeholder="What does this agent do?"
-                            />
-                          </InputVertical>
-                        </GeneralLayouts.Section>
+                                    <InputVertical
+                                      withLabel="description"
+                                      title="Description"
+                                      suffix="optional"
+                                    >
+                                      <InputTextAreaField
+                                        name="description"
+                                        placeholder="Describe what makes this Gem special and how it helps users..."
+                                      />
+                                    </InputVertical>
+                                  </GeneralLayouts.Section>
 
-                        <GeneralLayouts.Section width="fit">
-                          <InputVertical
-                            withLabel="agent_avatar"
-                            title="Agent Avatar"
-                          >
-                            <AgentIconEditor existingAgent={existingAgent} />
-                          </InputVertical>
-                        </GeneralLayouts.Section>
-                      </GeneralLayouts.Section>
+                                  <GeneralLayouts.Section width="fit">
+                                    <InputVertical
+                                      withLabel="agent_avatar"
+                                      title="Agent Avatar"
+                                    >
+                                      <AgentIconEditor
+                                        existingAgent={existingAgent}
+                                      />
+                                    </InputVertical>
+                                  </GeneralLayouts.Section>
+                                </GeneralLayouts.Section>
+                              </div>
 
-                      <Divider
-                        paddingParallel="fit"
-                        paddingPerpendicular="fit"
-                      />
+                              <div className="relative overflow-hidden rounded-2xl border border-border-01/80 bg-background-neutral-00/95 p-5 shadow-[0_14px_34px_-18px_rgba(155,114,203,0.18)]">
+                                <GeneralLayouts.Section>
+                                  <InputVertical
+                                    withLabel="instructions"
+                                    title="Instructions"
+                                    suffix="optional"
+                                    description="Define persona, tone, reasoning style, and formatting expectations."
+                                  >
+                                    <InputTextAreaField
+                                      name="instructions"
+                                      placeholder="Think step by step and show reasoning for complex problems. Use specific examples. Emphasize action items, and use a clear executive tone."
+                                    />
+                                  </InputVertical>
 
-                      <GeneralLayouts.Section>
-                        <InputVertical
-                          withLabel="instructions"
-                          title="Instructions"
-                          suffix="optional"
-                          description="Add instructions to tailor the response for this agent."
-                        >
-                          <InputTextAreaField
-                            name="instructions"
-                            placeholder="Think step by step and show reasoning for complex problems. Use specific examples. Emphasize action items, and leave blanks for the human to fill in when you have unknown. Use a polite enthusiastic tone."
-                          />
-                        </InputVertical>
-
-                        <InputVertical
-                          withLabel="starter_messages"
-                          title="Conversation Starters"
-                          description="Example messages that help users understand what this agent can do and how to interact with it effectively."
-                          suffix="optional"
-                        >
-                          <AgentStarterMessages />
-                        </InputVertical>
-                      </GeneralLayouts.Section>
-                            </>
+                                  <InputVertical
+                                    withLabel="starter_messages"
+                                    title="Conversation Starters"
+                                    description="Quick prompt pills shown when someone opens this Gem."
+                                    suffix="optional"
+                                  >
+                                    <AgentStarterMessages />
+                                  </InputVertical>
+                                </GeneralLayouts.Section>
+                              </div>
+                            </div>
                           )}
 
                           {activeStep === "knowledge" && (
@@ -1824,92 +2191,162 @@ export default function AgentEditorPage({
                           {activeStep === "tools" && (
                       <SimpleCollapsible defaultOpen>
                         <SimpleCollapsible.Header
-                          title="Actions"
-                          description="Tools and capabilities available for this agent to use."
+                          title="Actions & Superpowers"
+                          description="Enable expressive tools and external connectors for your Gem."
                         />
                         <SimpleCollapsible.Content>
-                          <GeneralLayouts.Section gap={0.5}>
+                          <GeneralLayouts.Section gap={0.75}>
                             <Disabled
                               disabled={!isImageGenerationAvailable}
                               tooltip={imageGenerationDisabledTooltip}
                             >
-                              <Card border="solid" rounding="lg">
-                                <InputHorizontal
-                                  withLabel="image_generation"
-                                  title="Image Generation"
-                                  description="Generate and manipulate images using AI-powered tools."
-                                  disabled={!isImageGenerationAvailable}
-                                >
-                                  <SwitchField
-                                    name="image_generation"
-                                    disabled={!isImageGenerationAvailable}
-                                  />
-                                </InputHorizontal>
-                              </Card>
+                              <div
+                                className={cn(
+                                  "rounded-2xl border p-0.5 transition-all",
+                                  values.image_generation
+                                    ? "border-[#EC4899]/40 bg-gradient-to-r from-[#EC4899]/10 via-[#9B72CB]/8 to-transparent shadow-[0_10px_24px_-16px_rgba(236,72,153,0.45)]"
+                                    : "border-border-01 bg-background-neutral-00"
+                                )}
+                              >
+                                <div className="flex items-center gap-3 px-3.5 py-2">
+                                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#EC4899] to-[#9B72CB] text-white shadow-2xs">
+                                    <Wand2 className="h-4 w-4" />
+                                  </span>
+                                  <div className="flex-1 min-w-0">
+                                    <InputHorizontal
+                                      withLabel="image_generation"
+                                      title="Image Generation"
+                                      description="Generate and manipulate images using AI-powered tools."
+                                      disabled={!isImageGenerationAvailable}
+                                    >
+                                      <SwitchField
+                                        name="image_generation"
+                                        disabled={!isImageGenerationAvailable}
+                                      />
+                                    </InputHorizontal>
+                                  </div>
+                                </div>
+                              </div>
                             </Disabled>
 
                             <Disabled disabled={!webSearchTool}>
-                              <Card border="solid" rounding="lg">
-                                <InputHorizontal
-                                  withLabel="web_search"
-                                  title="Web Search"
-                                  description="Search the web for real-time information and up-to-date results."
-                                  disabled={!webSearchTool}
-                                >
-                                  <SwitchField
-                                    name="web_search"
-                                    disabled={!webSearchTool}
-                                  />
-                                </InputHorizontal>
-                              </Card>
+                              <div
+                                className={cn(
+                                  "rounded-2xl border p-0.5 transition-all",
+                                  values.web_search
+                                    ? "border-[#4285F4]/40 bg-gradient-to-r from-[#4285F4]/10 via-[#06B6D4]/8 to-transparent shadow-[0_10px_24px_-16px_rgba(66,133,244,0.45)]"
+                                    : "border-border-01 bg-background-neutral-00"
+                                )}
+                              >
+                                <div className="flex items-center gap-3 px-3.5 py-2">
+                                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#4285F4] to-[#06B6D4] text-white shadow-2xs">
+                                    <Globe className="h-4 w-4" />
+                                  </span>
+                                  <div className="flex-1 min-w-0">
+                                    <InputHorizontal
+                                      withLabel="web_search"
+                                      title="Web Search"
+                                      description="Search the web for real-time information and up-to-date results."
+                                      disabled={!webSearchTool}
+                                    >
+                                      <SwitchField
+                                        name="web_search"
+                                        disabled={!webSearchTool}
+                                      />
+                                    </InputHorizontal>
+                                  </div>
+                                </div>
+                              </div>
                             </Disabled>
 
                             <Disabled disabled={!openURLTool}>
-                              <Card border="solid" rounding="lg">
-                                <InputHorizontal
-                                  withLabel="open_url"
-                                  title="Open URL"
-                                  description="Fetch and read content from web URLs."
-                                  disabled={!openURLTool}
-                                >
-                                  <SwitchField
-                                    name="open_url"
-                                    disabled={!openURLTool}
-                                  />
-                                </InputHorizontal>
-                              </Card>
+                              <div
+                                className={cn(
+                                  "rounded-2xl border p-0.5 transition-all",
+                                  values.open_url
+                                    ? "border-[#6366F1]/40 bg-gradient-to-r from-[#6366F1]/10 via-[#4285F4]/8 to-transparent shadow-[0_10px_24px_-16px_rgba(99,102,241,0.45)]"
+                                    : "border-border-01 bg-background-neutral-00"
+                                )}
+                              >
+                                <div className="flex items-center gap-3 px-3.5 py-2">
+                                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#6366F1] to-[#4F46E5] text-white shadow-2xs">
+                                    <Link2 className="h-4 w-4" />
+                                  </span>
+                                  <div className="flex-1 min-w-0">
+                                    <InputHorizontal
+                                      withLabel="open_url"
+                                      title="Open URL"
+                                      description="Fetch and read content from public web URLs."
+                                      disabled={!openURLTool}
+                                    >
+                                      <SwitchField
+                                        name="open_url"
+                                        disabled={!openURLTool}
+                                      />
+                                    </InputHorizontal>
+                                  </div>
+                                </div>
+                              </div>
                             </Disabled>
 
                             <Disabled disabled={!codeInterpreterTool}>
-                              <Card border="solid" rounding="lg">
-                                <InputHorizontal
-                                  withLabel="code_interpreter"
-                                  title="Code Interpreter"
-                                  description="Generate and run code."
-                                  disabled={!codeInterpreterTool}
-                                >
-                                  <SwitchField
-                                    name="code_interpreter"
-                                    disabled={!codeInterpreterTool}
-                                  />
-                                </InputHorizontal>
-                              </Card>
+                              <div
+                                className={cn(
+                                  "rounded-2xl border p-0.5 transition-all",
+                                  values.code_interpreter
+                                    ? "border-[#10B981]/45 bg-gradient-to-r from-[#10B981]/12 via-[#06B6D4]/8 to-transparent shadow-[0_10px_24px_-16px_rgba(16,185,129,0.45)]"
+                                    : "border-border-01 bg-background-neutral-00"
+                                )}
+                              >
+                                <div className="flex items-center gap-3 px-3.5 py-2">
+                                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#10B981] to-[#0D9488] text-white shadow-2xs">
+                                    <TerminalSquare className="h-4 w-4" />
+                                  </span>
+                                  <div className="flex-1 min-w-0">
+                                    <InputHorizontal
+                                      withLabel="code_interpreter"
+                                      title="Code Interpreter & File Studio"
+                                      description="Generate formatted Excel, Word, PowerPoint, PDF files, charts, and live HTML dashboards."
+                                      disabled={!codeInterpreterTool}
+                                    >
+                                      <SwitchField
+                                        name="code_interpreter"
+                                        disabled={!codeInterpreterTool}
+                                      />
+                                    </InputHorizontal>
+                                  </div>
+                                </div>
+                              </div>
                             </Disabled>
 
                             <Disabled disabled={!codingAgentTool}>
-                              <Card border="solid" rounding="lg">
-                                <InputHorizontal
-                                  withLabel="coding_agent"
-                                  title="Coding Agent"
-                                  description="Investigate a GitHub repository and answer questions about its code."
-                                  disabled={!codingAgentTool}
-                                >
-                                  <SwitchField
-                                    name="coding_agent"
-                                    disabled={!codingAgentTool}
-                                  />
-                                </InputHorizontal>
-                              </Card>
+                              <div
+                                className={cn(
+                                  "rounded-2xl border p-0.5 transition-all",
+                                  values.coding_agent
+                                    ? "border-[#F59E0B]/40 bg-gradient-to-r from-[#F59E0B]/10 via-[#EA4335]/8 to-transparent shadow-[0_10px_24px_-16px_rgba(245,158,11,0.45)]"
+                                    : "border-border-01 bg-background-neutral-00"
+                                )}
+                              >
+                                <div className="flex items-center gap-3 px-3.5 py-2">
+                                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#F59E0B] to-[#EA580C] text-white shadow-2xs">
+                                    <GitBranch className="h-4 w-4" />
+                                  </span>
+                                  <div className="flex-1 min-w-0">
+                                    <InputHorizontal
+                                      withLabel="coding_agent"
+                                      title="Coding Agent"
+                                      description="Investigate a GitHub repository and answer questions about its code."
+                                      disabled={!codingAgentTool}
+                                    >
+                                      <SwitchField
+                                        name="coding_agent"
+                                        disabled={!codingAgentTool}
+                                      />
+                                    </InputHorizontal>
+                                  </div>
+                                </div>
+                              </div>
                             </Disabled>
 
                             {/* Tools */}
@@ -2163,7 +2600,7 @@ export default function AgentEditorPage({
                                       BUILDER_STEPS[activeStepIdx + 1];
                                     if (next) setActiveStep(next.id);
                                   }}
-                                  className="inline-flex items-center gap-1.5 rounded-08 bg-[#0969DA] hover:bg-[#0550AE] text-white px-3.5 py-1.5 text-xs font-semibold transition-colors"
+                                  className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#4285F4] via-[#6366F1] to-[#9B72CB] hover:brightness-110 text-white px-4 py-2 text-xs font-semibold shadow-[0_8px_22px_-6px_rgba(66,133,244,0.5)] transition-all cursor-pointer"
                                 >
                                   Next: {BUILDER_STEPS[activeStepIdx + 1]?.title}
                                   <ChevronRight className="h-3.5 w-3.5" />
@@ -2179,8 +2616,9 @@ export default function AgentEditorPage({
                                     hasUploadingFiles
                                   }
                                   onClick={() => void submitForm()}
-                                  className="inline-flex items-center gap-1.5 rounded-08 bg-[#0969DA] hover:bg-[#0550AE] text-white px-4 py-1.5 text-xs font-semibold disabled:opacity-40 transition-colors"
+                                  className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#4285F4] via-[#9B72CB] to-[#D96570] hover:brightness-110 text-white px-5 py-2 text-xs font-semibold shadow-[0_8px_24px_-6px_rgba(155,114,203,0.55)] disabled:opacity-40 transition-all cursor-pointer"
                                 >
+                                  <Sparkles className="h-3.5 w-3.5" />
                                   {existingAgent
                                     ? "Save Agent & Workflow"
                                     : "Create Agent & Workflow"}

@@ -4,6 +4,7 @@ import { useCallback, memo, useMemo, useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import type { Route } from "next";
 import {
+  Activity,
   Bot,
   Cable,
   ChevronRight,
@@ -889,6 +890,21 @@ const AppSidebar = memo(function AppSidebarInner() {
                 </Link>
               </Tooltip>
 
+              <Tooltip tooltip="Live Simulation" side="right">
+                <Link
+                  href={"/app/simulation" as Route}
+                  aria-label="Live Simulation"
+                  className={cn(
+                    "inline-flex h-9 w-9 items-center justify-center rounded-full transition-all duration-150 hover:scale-[1.07]",
+                    pathname === "/app/simulation"
+                      ? "bg-[#FCE8F3] text-[#BE185D] ring-2 ring-[#EC4899]/45 shadow-xs"
+                      : "bg-gradient-to-br from-[#E8F0FE] to-[#FCE8F3] text-[#9B72CB] hover:from-[#D2E3FC] hover:to-[#FBCFE8] dark:from-[#4285F4]/20 dark:to-[#EC4899]/20 dark:text-[#F9A8D4]"
+                  )}
+                >
+                  <Activity className="h-[17px] w-[17px]" />
+                </Link>
+              </Tooltip>
+
               {isOnyxCraftEnabled && buildButton}
 
               <div className="w-6 h-px bg-[#DCE3EE]/90 dark:bg-white/10 my-0.5" />
@@ -1102,6 +1118,33 @@ const AppSidebar = memo(function AppSidebarInner() {
                         <SlidersHorizontal className="h-3.5 w-3.5" />
                       </span>
                       <span className="truncate">Customize AI</span>
+                    </span>
+                  </Link>
+
+                  <Link
+                    href={"/app/simulation" as Route}
+                    className={cn(
+                      "group flex items-center justify-between gap-2 rounded-full px-2 py-1.5 text-[13px] leading-[18px] tracking-[-0.006em] transition-all duration-150",
+                      pathname === "/app/simulation"
+                        ? "bg-gradient-to-r from-[#E8F0FE] to-[#FCE8F3] text-[#111827] font-semibold shadow-2xs dark:from-[#4285F4]/25 dark:to-[#EC4899]/25 dark:text-white"
+                        : "font-medium text-[#3C4043] dark:text-[#E3E3E3] hover:bg-[#E9EEF6] dark:hover:bg-white/[0.06]"
+                    )}
+                  >
+                    <span className="inline-flex items-center gap-2.5 truncate">
+                      <span
+                        className={cn(
+                          "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-transform duration-150 group-hover:scale-105",
+                          pathname === "/app/simulation"
+                            ? "bg-white text-[#EC4899] dark:bg-[#EC4899]/35 dark:text-[#F9A8D4]"
+                            : "bg-gradient-to-br from-[#E8F0FE] to-[#FCE8F3] text-[#9B72CB] dark:from-[#4285F4]/20 dark:to-[#EC4899]/20 dark:text-[#F9A8D4]"
+                        )}
+                      >
+                        <Activity className="h-3.5 w-3.5" />
+                      </span>
+                      <span className="truncate">Live Simulation</span>
+                    </span>
+                    <span className="rounded-full bg-gradient-to-r from-[#4285F4]/15 to-[#EC4899]/15 text-[#BE185D] dark:text-[#F9A8D4] px-2 py-[1px] text-[9.5px] font-semibold uppercase tracking-[0.04em]">
+                      Live
                     </span>
                   </Link>
 
